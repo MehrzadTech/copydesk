@@ -1,0 +1,242 @@
+package pk.mehrzad.copydesk.core.owner
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.util.concurrent.TimeUnit
+
+/**
+ * Owner mode's link to the CopyDesk cloud (backend/src/worker.js, docs/BACKEND_ARCHITECTURE.md).
+ * Owner signs in with Google; the phone keeps only the session token, the shop list and the
+ * last snapshot. Customer data arrives only if the owner switched ledger sync on at the PC.
+ */
+class CloudException(message: String, val status: Int = 0, val code: String = "") : Exception(message) {
+    val signedOut: Boolean get() = status == 401
+    val notSetUp: Boolean get() = code == "google_not_configured"
+}
+
+data class CloudShop(
+    val id: String,
+    val name: String,
+    val city: String,
+    val plan: Plan,
+    val ledgerSync: Boolean,
+    val validUntil: LocalDate?,
+)
+
+data class CloudSession(
+    val token: String,
+    val email: String,
+    val name: String,
+    val shops: List<CloudShop>,
+)
+
+class CloudApi(
+    baseUrl: String,
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build(),
+) {
+    private val base = baseUrl.trimEnd('/')
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+
+    /** Exchanges a Google ID token for a CopyDesk session. */
+    fun signInWithGoogle(idToken: String, deviceName: String): CloudSession {
+        val body = JsonObject().apply {
+            addProperty("id_token", idToken)
+            addProperty("device_name", deviceName.take(60))
+        }
+        val o = call("POST", "/v1/auth/google", body, null)
+        return CloudSession(
+            token = o.str("token"),
+            email = o.obj("account").str("email"),
+            name = o.obj("account").str("name"),
+            shops = shops(o.arr("shops")),
+        )
+    }
+
+    /** Current account and shops (also tells whether the session still works). */
+    fun me(token: String): CloudSession {
+        val o = call("GET", "/v1/owner/me", null, token)
+        return CloudSession(token, o.obj("account").str("email"), o.obj("account").str("name"), shops(o.arr("shops")))
+    }
+
+    fun snapshotJson(token: String, shopId: String, day: LocalDate): String =
+        raw("GET", "/v1/owner/shops/$shopId/snapshot?day=$day", null, token)
+
+    fun signOut(token: String) {
+        try {
+            call("POST", "/v1/auth/logout", JsonObject(), token)
+        } catch (_: Exception) {
+            // Signing out on the phone works even if the server can't be reached.
+        }
+    }
+
+    private fun shops(a: JsonArray?): List<CloudShop> = a?.map { e ->
+        val s = e.asJsonObject
+        CloudShop(
+            id = s.str("id"),
+            name = s.str("name"),
+            city = s.str("city"),
+            plan = Plan.fromId(s.strOrNull("plan")),
+            ledgerSync = s.bool("ledger_sync"),
+            validUntil = s.strOrNull("valid_until")?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+        )
+    } ?: emptyList()
+
+    private fun call(method: String, path: String, body: JsonObject?, token: String?): JsonObject =
+        JsonParser.parseString(raw(method, path, body, token)).asJsonObject
+
+    private fun raw(method: String, path: String, body: JsonObject?, token: String?): String {
+        val rb = Request.Builder().url(base + path).header("Accept", "application/json")
+        if (token != null) rb.header("Authorization", "Bearer $token")
+        rb.method(method, body?.toString()?.toRequestBody(jsonType))
+        http.newCall(rb.build()).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            if (!r.isSuccessful) {
+                val err = runCatching { JsonParser.parseString(text).asJsonObject.obj("error") }.getOrNull()
+                throw CloudException(
+                    err?.strOrNull("message") ?: "The CopyDesk server answered ${r.code}.",
+                    r.code,
+                    err?.strOrNull("code") ?: "",
+                )
+            }
+            return text
+        }
+    }
+}
+
+/** Where the last snapshot of each shop is kept, so owner mode opens offline. */
+interface SnapshotCache {
+    fun read(shopId: String): String?
+    fun write(shopId: String, json: String)
+}
+
+/** Turns the cloud's snapshot JSON into the owner-mode models. */
+object SnapshotParser {
+    fun parse(json: String, today: LocalDate, zone: ZoneId, offline: Boolean = false): OwnerSnapshot {
+        val o = JsonParser.parseString(json).asJsonObject
+        val shop = o.obj("shop")
+        val plan = Plan.fromId(shop.strOrNull("plan"))
+        val day = o.strOrNull("day")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: today
+        val t = o.obj("totals")
+        val totals = DayTotals(
+            date = day,
+            jobs = t.int("jobs"),
+            opening = t.long("opening"),
+            cashIn = t.long("cash_in"),
+            cashOut = t.long("cash_out"),
+            digitalIn = t.long("digital_in"),
+            newUdhaar = t.long("new_udhaar"),
+            udhaarTotal = t.long("udhaar_total"),
+            closed = t.bool("closed"),
+            counted = t.longOrNull("counted"),
+        )
+        val jobs = o.arr("tokens")?.map { e ->
+            val j = e.asJsonObject
+            JobLine(
+                tokenNo = j.int("token_no"),
+                time = j.strOrNull("time")?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: LocalTime.MIDNIGHT,
+                services = j.str("services").ifBlank { "Token ${j.int("token_no")}" },
+                total = j.long("total"),
+                paid = j.long("paid"),
+                status = runCatching { JobStatus.valueOf(j.str("status").uppercase()) }.getOrDefault(JobStatus.WAITING),
+            )
+        } ?: emptyList()
+        val udhaar = o.arr("ledger")?.map { e ->
+            val u = e.asJsonObject
+            UdhaarBalance(
+                displayName = u.str("name"),
+                balance = u.long("balance"),
+                updatedOn = u.strOrNull("updated_on")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: day,
+            )
+        } ?: emptyList()
+        val devices = o.arr("devices")?.map { e ->
+            val d = e.asJsonObject
+            DeviceInfo(
+                name = d.str("name"),
+                kind = when (d.str("kind")) { "desktop" -> DeviceKind.DESKTOP; "capture" -> DeviceKind.CAPTURE; else -> DeviceKind.OWNER },
+                lastSeen = instant(d.strOrNull("last_seen"), zone),
+            )
+        } ?: emptyList()
+        val l = o.objOrNull("licence")
+        val licence = LicenceInfo(
+            plan = if (l != null) Plan.fromId(l.strOrNull("plan")) else plan,
+            validUntil = l?.strOrNull("valid_until")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: today,
+            graceDays = l?.int("grace_days") ?: 0,
+            devices = devices,
+            stopped = l?.strOrNull("status") == "revoked",
+            lastCheckIn = instant(l?.strOrNull("last_checkin_at"), zone),
+        )
+        val alerts = OwnerAlerts.from(licence, totals, today).toMutableList()
+        if (l == null) alerts += Alert("No licence yet", "Activate CopyDesk on the shop PC with the key from Mehrzad Technologies.", AlertLevel.WARN)
+        return OwnerSnapshot(
+            shop = ShopInfo(shop.str("name"), shop.str("city"), plan),
+            totals = totals,
+            jobs = jobs,
+            ledgerSyncOn = shop.bool("ledger_sync"),
+            udhaar = udhaar,
+            licence = licence,
+            alerts = alerts,
+            syncedAt = instant(o.strOrNull("synced_at"), zone),
+            hasData = o.bool("has_data"),
+            offline = offline,
+        )
+    }
+
+    private fun instant(s: String?, zone: ZoneId): LocalDateTime? = s?.let {
+        runCatching { LocalDateTime.ofInstant(Instant.parse(it), zone) }.getOrNull()
+    }
+}
+
+/**
+ * Owner mode from the cloud. [token] and [shopId] are read on each load, so signing in, out or
+ * picking another shop takes effect at the next refresh.
+ */
+class CloudOwnerRepository(
+    private val api: CloudApi,
+    private val token: () -> String?,
+    private val shopId: () -> String?,
+    private val cache: SnapshotCache,
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
+) : OwnerRepository {
+    override val isSample: Boolean = false
+
+    override suspend fun load(today: LocalDate): OwnerSnapshot {
+        val t = token() ?: throw CloudException("Sign in to see your shop.", 401, "signed_out")
+        val shop = shopId() ?: throw CloudException("No shop is linked to this account yet.", 404, "no_shop")
+        return try {
+            val json = api.snapshotJson(t, shop, today)
+            cache.write(shop, json)
+            SnapshotParser.parse(json, today, zone())
+        } catch (e: IOException) {
+            val cached = cache.read(shop) ?: throw CloudException("No internet, and nothing saved on this phone yet.", 0, "offline")
+            SnapshotParser.parse(cached, today, zone(), offline = true)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- small JSON helpers
+
+private fun JsonObject.el(k: String): JsonElement? = get(k)?.takeUnless { it.isJsonNull }
+internal fun JsonObject.str(k: String): String = el(k)?.asString ?: ""
+internal fun JsonObject.strOrNull(k: String): String? = el(k)?.asString
+internal fun JsonObject.int(k: String): Int = el(k)?.asInt ?: 0
+internal fun JsonObject.long(k: String): Long = el(k)?.asLong ?: 0L
+internal fun JsonObject.longOrNull(k: String): Long? = el(k)?.asLong
+internal fun JsonObject.bool(k: String): Boolean = el(k)?.let { if (it.asJsonPrimitive.isBoolean) it.asBoolean else it.asInt != 0 } ?: false
+internal fun JsonObject.obj(k: String): JsonObject = el(k)?.asJsonObject ?: JsonObject()
+internal fun JsonObject.objOrNull(k: String): JsonObject? = el(k)?.asJsonObject
+internal fun JsonObject.arr(k: String): JsonArray? = el(k)?.asJsonArray

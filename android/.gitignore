@@ -8,3 +8,6 @@ captures/
 .cxx/
 *.jks
 *.keystore
+
+# The test-only debug key is kept on purpose (keystore/README.md).
+!keystore/debug.keystore

@@ -9,6 +9,18 @@ enum class Plan(val label: String, val ownerMode: Boolean) {
     ID_DESK("ID Desk", false),
     COUNTER("Counter", true),
     PRO("Pro", true),
+    TRIAL("Free trial", true),
+    ;
+
+    companion object {
+        /** Plan ids used by the desktop licence and the cloud. */
+        fun fromId(id: String?): Plan = when (id) {
+            "id_desk" -> ID_DESK
+            "pro" -> PRO
+            "trial" -> TRIAL
+            else -> COUNTER
+        }
+    }
 }
 
 /** Same statuses as the desktop counter. */
@@ -49,7 +61,7 @@ data class JobLine(
 
 data class UdhaarBalance(val displayName: String, val balance: Long, val updatedOn: LocalDate)
 
-enum class LicenceState(val label: String) { VALID("Active"), GRACE("Grace period"), EXPIRED("Expired") }
+enum class LicenceState(val label: String) { VALID("Active"), GRACE("Grace period"), EXPIRED("Expired"), STOPPED("Stopped") }
 
 enum class DeviceKind(val label: String) { DESKTOP("Shop PC"), CAPTURE("Capture phone"), OWNER("Owner phone") }
 
@@ -60,9 +72,13 @@ data class LicenceInfo(
     val validUntil: LocalDate,
     val graceDays: Int,
     val devices: List<DeviceInfo>,
+    /** Mehrzad Technologies stopped the licence (or it moved to another PC). */
+    val stopped: Boolean = false,
+    val lastCheckIn: LocalDateTime? = null,
 ) {
     /** Same rule as the desktop licence: valid, then a grace period, then expired. */
     fun state(today: LocalDate): LicenceState = when {
+        stopped -> LicenceState.STOPPED
         !today.isAfter(validUntil) -> LicenceState.VALID
         !today.isAfter(validUntil.plusDays(graceDays.toLong())) -> LicenceState.GRACE
         else -> LicenceState.EXPIRED
@@ -84,11 +100,15 @@ data class OwnerSnapshot(
     val licence: LicenceInfo,
     val alerts: List<Alert>,
     val syncedAt: LocalDateTime?,
+    /** False when the shop PC has sent nothing for this day yet. */
+    val hasData: Boolean = true,
+    /** True when the phone is offline and this is the last copy it saved. */
+    val offline: Boolean = false,
 )
 
 /**
- * Where owner mode gets its numbers. The plan's source is the cloud (Firebase: shops,
- * licences, devices, daily_totals, ledger_sync). [isSample] makes the UI show a banner.
+ * Where owner mode gets its numbers: the CopyDesk cloud ([CloudOwnerRepository]) or the
+ * sample data demo ([SampleOwnerRepository]). [isSample] makes the UI show a banner.
  */
 interface OwnerRepository {
     val isSample: Boolean
@@ -110,6 +130,7 @@ object OwnerAlerts {
                 AlertLevel.WARN,
             )
             LicenceState.EXPIRED -> out += Alert("Licence expired", "New jobs are locked on the PC. Ledger and backup still work.", AlertLevel.BAD)
+            LicenceState.STOPPED -> out += Alert("Licence stopped", "Mehrzad Technologies stopped this licence or it moved to another PC. Contact them to restart it.", AlertLevel.BAD)
         }
         totals.difference?.let { diff ->
             if (diff != 0L) out += Alert("Cash drawer difference", "Counted cash differs from expected by Rs ${kotlin.math.abs(diff)}.", AlertLevel.WARN)

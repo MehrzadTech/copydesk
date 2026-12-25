@@ -16,6 +16,7 @@ kotlin {
 dependencies {
     api(libs.okhttp)
     api(libs.kotlinx.coroutines.core)
+    implementation(libs.gson)
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
 }

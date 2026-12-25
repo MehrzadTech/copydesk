@@ -14,8 +14,24 @@ android {
         applicationId = "pk.mehrzad.copydesk"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+
+        // CopyDesk cloud API (backend/) and the Google OAuth **Web** client id it accepts.
+        // Fill GOOGLE_WEB_CLIENT_ID after creating it in Google Cloud console (backend/README.md, step 2).
+        buildConfigField("String", "CLOUD_URL", "\"https://copydesk-api.mehrzad.pk\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"\"")
+    }
+
+    signingConfigs {
+        // A fixed debug key kept in the repo, so every test APK has the same SHA-1
+        // (Google sign-in needs it). It is only for testing; never use it for the Play Store.
+        getByName("debug") {
+            storeFile = rootProject.file("keystore/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
@@ -71,6 +87,10 @@ dependencies {
     implementation(libs.mlkit.barcode.scanning)
 
     implementation(libs.kotlinx.coroutines.android)
+
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid)
 
     testImplementation(libs.junit)
 }

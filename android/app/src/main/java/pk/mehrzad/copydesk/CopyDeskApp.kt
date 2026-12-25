@@ -7,9 +7,12 @@ import kotlinx.coroutines.SupervisorJob
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import pk.mehrzad.copydesk.capture.CaptureFiles
+import pk.mehrzad.copydesk.core.owner.CloudApi
+import pk.mehrzad.copydesk.core.owner.CloudOwnerRepository
 import pk.mehrzad.copydesk.core.owner.OwnerRepository
 import pk.mehrzad.copydesk.core.owner.SampleOwnerRepository
 import pk.mehrzad.copydesk.core.queue.SendQueue
+import pk.mehrzad.copydesk.data.OwnerAccountStore
 import pk.mehrzad.copydesk.data.Prefs
 import pk.mehrzad.copydesk.link.LinkManager
 
@@ -25,8 +28,11 @@ class AppContainer(app: Application) {
     val captureExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
-    /** Sample data until the CopyDesk cloud account (Firebase) is connected. */
-    val owner: OwnerRepository = SampleOwnerRepository()
+    /** Owner mode: the CopyDesk cloud (copydesk-api.mehrzad.pk) after Google sign-in, or the sample-data demo. */
+    val cloud = CloudApi(BuildConfig.CLOUD_URL)
+    val ownerAccount = OwnerAccountStore(app)
+    val cloudOwner: OwnerRepository = CloudOwnerRepository(cloud, { ownerAccount.token }, { ownerAccount.selectedShopId }, ownerAccount)
+    val sampleOwner: OwnerRepository = SampleOwnerRepository()
 }
 
 class CopyDeskApp : Application() {

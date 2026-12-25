@@ -39,7 +39,7 @@ app (docs/ARCHITECTURE.md, desktop/app/ui/theme.py).
 │  queue/     SendQueue: one-at-a-time sender, retry, delete-after-send         │
 │  capture/   JobKind, CaptureState (front→back, pages, photo), AutoShutter,    │
 │             LumaGrid, FrameGeometry                                           │
-│  owner/     owner-mode models, OwnerRepository, SampleOwnerRepository         │
+│  owner/     owner-mode models, CloudApi, CloudOwnerRepository, sample data    │
 │  util/      Money (Rs formatting)                                             │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -83,11 +83,23 @@ Bluetooth (plan's fallback) is not in v0.1: the desktop server has no Bluetooth 
 
 ### Owner mode and the cloud
 
-Owner mode reads through one interface, `OwnerRepository.load(today)`. The plan puts its data in
-Firebase (accounts, shops, licences, devices, daily_totals, ledger_sync). This build has no
-Firebase project, so it ships `SampleOwnerRepository` and every owner screen shows a "Sample
-data" banner. A `FirebaseOwnerRepository` replaces it later without UI changes. The PC's local
-server exposes no owner data, so owner mode does not read from the PC in v0.1.
+Owner mode reads through one interface, `OwnerRepository.load(today)`:
+
+* `CloudOwnerRepository` (core/owner/CloudOwner.kt) reads `GET /v1/owner/shops/{id}/snapshot`
+  from the CopyDesk cloud (`https://copydesk-api.mehrzad.pk`, backend/, docs/BACKEND_ARCHITECTURE.md)
+  and keeps the last answer per shop, so owner mode opens offline with a banner.
+* `SampleOwnerRepository` stays as the "Try it with sample data" demo.
+
+Sign-in: Google through Android's Credential Manager (`auth/GoogleSignIn.kt`) gives an ID token;
+`POST /v1/auth/google` returns a 90-day CopyDesk session. The phone keeps only the session token,
+the shop list and the last snapshot (`data/OwnerAccountStore.kt`, private storage, backups off).
+A shop appears when its owner email (set by Mehrzad Technologies) matches the Google account.
+The Web OAuth client id goes in `GOOGLE_WEB_CLIENT_ID` (app/build.gradle.kts); until it is set
+the sign-in button is off and the demo is offered. Debug APKs are signed with the fixed key in
+`android/keystore/` so the Android OAuth client's SHA-1 stays the same.
+
+The PC's local server still exposes no owner data: owner numbers come only from the cloud, which
+the PC fills when online (desktop/app/sync/cloud.py).
 
 ### Folder layout (inside the agreed monorepo)
 
@@ -201,10 +213,10 @@ card being flipped or swapped, before it can fire again, so front and back come 
 Cards are white with a 1 dp line border and 12 dp corners; buttons have 8 dp corners; chips are
 the status colour at 13 % on its own colour text, like the desktop.
 
-### Known gaps in v0.1
+### Known gaps (v0.2)
 
-* Owner mode uses sample data: sign-in (phone or email OTP) and live totals need the Firebase
-  project and a `FirebaseOwnerRepository`.
+* Owner mode needs the Google OAuth client ids (backend/README.md) before sign-in works; until
+  then only the sample-data demo runs. Renewal inside the app and push alerts are not built.
 * Bluetooth transfer is not built (the desktop has no Bluetooth side yet).
 * The capture link is plain HTTP on the LAN with the QR key as the secret, exactly as the
   desktop serves it; the plan's encrypted link needs a matching desktop change.
