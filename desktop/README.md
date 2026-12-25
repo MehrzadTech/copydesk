@@ -58,6 +58,22 @@ Rules built in: 15-day grace after expiry with a banner, then new jobs lock whil
 statements and backups stay open; a clock moved back more than 2 days is refused; an edited
 licence or one for another PC is refused.
 
+### Online activation and the cloud (v0.2)
+
+With internet there is a shorter way: issue a licence in the cloud
+(`python admin-tools/cloud_admin.py issue --shop JAC-0001`, see `backend/README.md`) and send the shop
+the 25-character activation key. The shop types it in Settings › Licence and updates ›
+**Activate online**; the cloud binds it to that PC and returns a signed licence that works offline.
+
+When the PC is online, CopyDesk checks the licence once a day (renewals arrive by themselves, and a
+licence that was stopped or moved to another PC locks new jobs) and sends the owner's phone the day's
+totals and token list every 15 minutes. Customer names and balances are sent only if the owner ticks
+ledger sync in the same tab. Scans, photos, ID numbers, form values and phone numbers are never sent
+(`app/sync/cloud.py`). With no internet nothing changes: the shop keeps working.
+
+Licences signed offline with `licence_tool.py` keep working and are registered in the cloud at their
+first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS`.
+
 ## 3. Daily use (the screens)
 
 * **Counter** — token queue, job tiles, today's cash, and the job ticket (add items, take
@@ -126,7 +142,7 @@ can choose 1–72 hours, never off); no CNIC number field, no OCR of ID numbers,
 ID; consent line on every ticket; owner PIN and audit entry for exports; screen locks when
 idle; backups never contain ID images.
 
-## 7. Known limits of v0.1
+## 7. Known limits
 
 See the end of `docs/ARCHITECTURE.md`. Real scanners, printers, duplex alignment on actual
 paper, webcams and the Windows-only code paths need testing on shop PCs before the pilot.
