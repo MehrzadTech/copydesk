@@ -1,0 +1,11 @@
+---
+// The CopyDesk mark, redrawn as SVG from desktop/assets/icons/copydesk.png.
+interface Props { size?: number }
+const { size = 36 } = Astro.props;
+---
+<svg width={size} height={size} viewBox="0 0 512 512" role="img" aria-label="CopyDesk logo">
+  <rect x="16" y="16" width="480" height="480" rx="96" fill="#0F1B3D" />
+  <rect x="150" y="120" width="240" height="280" rx="22" fill="#E6EEFF" />
+  <rect x="122" y="152" width="236" height="276" rx="22" fill="#fff" stroke="#2447A8" stroke-width="12" />
+  <text x="240" y="358" text-anchor="middle" font-family="Inter, Segoe UI, Arial, sans-serif" font-weight="800" font-size="210" fill="#2447A8">C</text>
+</svg>

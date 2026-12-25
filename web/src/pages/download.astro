@@ -1,0 +1,42 @@
+---
+import Base from '../layouts/Base.astro';
+import Cta from '../components/Cta.astro';
+import { site } from '../data/site';
+---
+<Base title="Download" description="CopyDesk downloads for Windows and Android open with version 1.0. Pilot shops get the app installed over AnyDesk.">
+  <section class="section alt">
+    <div class="wrap">
+      <span class="eyebrow">Download</span>
+      <h1>Downloads open with version 1.0</h1>
+      <p class="lead">
+        CopyDesk is in its pilot phase. Pilot shops get the Windows app and the Android app installed by our team,
+        over AnyDesk or in person, so there is nothing to download yet.
+      </p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="wrap grid g2">
+      <div class="card">
+        <div class="icon" aria-hidden="true">🖥️</div>
+        <h2 style="font-size:1.3rem">Windows desktop app</h2>
+        <p class="muted">For Windows 10 and 11. Runs fully offline once activated.</p>
+        <p><strong>Status:</strong> pilot. Public installer planned for {site.launch}.</p>
+        <button class="btn btn-ghost" disabled aria-disabled="true">Coming {site.launch}</button>
+      </div>
+      <div class="card">
+        <div class="icon" aria-hidden="true">📱</div>
+        <h2 style="font-size:1.3rem">Android app</h2>
+        <p class="muted">Capture mode for the shop’s phones, owner mode for the owner. Android 8 and later.</p>
+        <p><strong>Status:</strong> pilot. Installed during setup for pilot shops.</p>
+        <button class="btn btn-ghost" disabled aria-disabled="true">Coming {site.launch}</button>
+      </div>
+    </div>
+    <div class="wrap" style="margin-top:24px">
+      <p class="note info">
+        Only download CopyDesk from this website or get it from the Mehrzad Technologies team. Updates and portal
+        preset packs carry our digital signature, and the app refuses packs without it.
+      </p>
+    </div>
+  </section>
+  <Cta title="Want it on your counter now?" text="Join the pilot and we’ll install it for you, free for 14 days." />
+</Base>

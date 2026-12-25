@@ -1,0 +1,40 @@
+---
+import Logo from './Logo.astro';
+import { site } from '../data/site';
+const year = new Date().getFullYear();
+---
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <a class="brand" href="/"><Logo size={32} /><span>CopyDesk<small>by Mehrzad Technologies</small></span></a>
+        <p style="margin-top:14px;max-width:30rem">
+          Offline counter software for Pakistan’s photostate shops. Customer ID images stay on the shop PC and
+          delete themselves within 24 hours.
+        </p>
+        <p class="small">CopyDesk is not affiliated with NADRA or any government body.</p>
+      </div>
+      <div>
+        <h3>Product</h3>
+        <ul>
+          <li><a href="/features/">Features</a></li>
+          <li><a href="/pricing/">Pricing</a></li>
+          <li><a href="/download/">Download</a></li>
+          <li><a href="/pilot/">Pilot programme</a></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Company</h3>
+        <ul>
+          <li><a href="/contact/">Contact</a></li>
+          <li><a href="/privacy/">Privacy policy</a></li>
+          <li><a href={site.parentUrl}>Mehrzad Technologies</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>© {year} {site.company}. All rights reserved.</span>
+      <span>Made in Pakistan for Pakistani shops.</span>
+    </div>
+  </div>
+</footer>

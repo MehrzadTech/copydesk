@@ -1,0 +1,15 @@
+---
+import type { Module } from '../data/modules';
+interface Props { m: Module }
+const { m } = Astro.props;
+---
+<article class="card">
+  <div class="icon" aria-hidden="true">{m.icon}</div>
+  <h3>{m.name} {m.nameUr && <span class="ur muted small" lang="ur"> · {m.nameUr}</span>}</h3>
+  <p class="muted">{m.what}</p>
+  {m.before && (
+    <div class="time" aria-label={`From ${m.before} by hand to ${m.after} with CopyDesk`}>
+      <span class="from">{m.before}</span><span aria-hidden="true">→</span><span class="to">{m.after}</span>
+    </div>
+  )}
+</article>

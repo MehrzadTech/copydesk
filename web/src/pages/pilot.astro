@@ -1,0 +1,106 @@
+---
+import Base from '../layouts/Base.astro';
+import { site } from '../data/site';
+import { plans } from '../data/plans';
+const ready = Boolean(site.whatsapp || site.email);
+---
+<Base title="Join the pilot" description="Apply to be one of 20 CopyDesk pilot shops in Karachi and Jacobabad. Free 14-day trial, installed over AnyDesk.">
+  <section class="section alt">
+    <div class="wrap split" style="align-items:start">
+      <div>
+        <span class="eyebrow">Pilot programme</span>
+        <h1>Be one of the first {site.pilotShops} shops</h1>
+        <p class="lead">We are starting with {site.pilotShops} photostate shops in {site.pilotCities.join(' and ')}, before version 1.0 in {site.launch}.</p>
+        <ol class="steps" style="margin-top:24px">
+          <li><strong>Demo.</strong> A 2-minute demo on your own scanner or phone: a CNIC copy, then a passport photo.</li>
+          <li><strong>Trial.</strong> 14 days of the full Counter plan, installed over AnyDesk the same day.</li>
+          <li><strong>Feedback.</strong> A WhatsApp check-in on day 10, with your own job count from the app.</li>
+          <li><strong>Founding price.</strong> No installation fee and your yearly price fixed for 2 years.</li>
+        </ol>
+        <p class="ur" lang="ur" style="font-size:1.15rem">ٹرائل مفت ہے، انٹرنیٹ کے بغیر چلتا ہے، اور اردو و سندھی میں ہے۔</p>
+      </div>
+
+      <div class="card">
+        <h2 style="font-size:1.35rem">Apply for the pilot</h2>
+        {!ready && (
+          <p class="note" id="not-ready">
+            Pilot sign-up opens soon. Please check back in a few days, or follow Mehrzad Technologies for the launch.
+          </p>
+        )}
+        <form id="pilot-form" data-wa={site.whatsapp} data-email={site.email} novalidate>
+          <div class="field"><label for="shop">Shop name</label><input id="shop" name="shop" required autocomplete="organization" /></div>
+          <div class="field"><label for="owner">Your name</label><input id="owner" name="owner" required autocomplete="name" /></div>
+          <div class="field"><label for="phone">WhatsApp number</label><input id="phone" name="phone" required inputmode="tel" autocomplete="tel" placeholder="03xx xxxxxxx" pattern="[0-9 +-]{10,15}" /></div>
+          <div class="field">
+            <label for="city">City or town</label>
+            <input id="city" name="city" required list="cities" autocomplete="address-level2" />
+            <datalist id="cities"><option>Karachi</option><option>Jacobabad</option><option>Larkana</option><option>Shikarpur</option><option>Sukkur</option><option>Hyderabad</option></datalist>
+          </div>
+          <div class="field">
+            <label for="setup">Your setup <span class="opt">(optional)</span></label>
+            <select id="setup" name="setup">
+              <option value="">Choose one</option>
+              <option>1 PC, 1 copier</option>
+              <option>1 PC, 2 or more copiers</option>
+              <option>2 or more PCs</option>
+              <option>Laptop only</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="plan">Plan you’d like to try</label>
+            <select id="plan" name="plan">
+              {plans.map((p) => <option value={p.id} selected={p.recommended}>{p.name}</option>)}
+            </select>
+          </div>
+          <div class="field"><label for="notes">Jobs you do most <span class="opt">(optional)</span></label><textarea id="notes" name="notes" rows="3" placeholder="CNIC copies, passport photos, job forms, typing…"></textarea></div>
+          <div class="field"><label class="check"><input type="checkbox" id="agree" name="agree" required /> <span>Mehrzad Technologies may contact me on WhatsApp about the pilot.</span></label></div>
+          <p id="form-error" class="small" style="color:var(--bad)" role="alert" hidden></p>
+          <button class="btn btn-primary" type="submit" style="width:100%" disabled={!ready}>{site.whatsapp ? 'Send on WhatsApp' : 'Send by email'}</button>
+          <p class="muted small" style="margin-top:12px">
+            Your details go only to Mehrzad Technologies, in a message you send from your own phone or email. This website stores nothing.
+          </p>
+        </form>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<script>
+  const form = document.getElementById('pilot-form') as HTMLFormElement | null;
+  const plan = new URLSearchParams(location.search).get('plan');
+  const planSel = document.getElementById('plan') as HTMLSelectElement | null;
+  if (plan && planSel && [...planSel.options].some((o) => o.value === plan)) planSel.value = plan;
+
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const err = document.getElementById('form-error')!;
+    if (!form.checkValidity()) {
+      err.textContent = 'Please fill in your shop name, your name, WhatsApp number and city, and tick the box.';
+      err.hidden = false;
+      form.reportValidity();
+      return;
+    }
+    err.hidden = true;
+    const d = new FormData(form);
+    const v = (k: string) => String(d.get(k) ?? '').trim();
+    const planName = planSel?.selectedOptions[0]?.text ?? '';
+    const lines = [
+      'CopyDesk pilot application',
+      `Shop: ${v('shop')}`,
+      `Owner: ${v('owner')}`,
+      `WhatsApp: ${v('phone')}`,
+      `City: ${v('city')}`,
+      v('setup') && `Setup: ${v('setup')}`,
+      `Plan: ${planName}`,
+      v('notes') && `Jobs: ${v('notes')}`,
+    ].filter(Boolean);
+    const text = lines.join('\n');
+    const wa = form.dataset.wa;
+    const email = form.dataset.email;
+    if (wa) {
+      window.location.href = `https://wa.me/${wa}?text=${encodeURIComponent(text)}`;
+    } else if (email) {
+      window.location.href = `mailto:${email}?subject=${encodeURIComponent('CopyDesk pilot: ' + v('shop'))}&body=${encodeURIComponent(text)}`;
+    }
+  });
+</script>

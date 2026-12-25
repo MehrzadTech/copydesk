@@ -1,0 +1,82 @@
+---
+import Base from '../layouts/Base.astro';
+import { site } from '../data/site';
+---
+<Base title="Privacy policy" description="How CopyDesk handles customer ID images, shop data and this website. Scans stay on the shop PC and are deleted within 24 hours.">
+  <section class="section alt">
+    <div class="wrap">
+      <span class="eyebrow">Privacy</span>
+      <h1>Privacy policy</h1>
+      <p class="lead">CopyDesk treats every customer ID image as something dangerous to keep. This page explains what the software and this website do with data.</p>
+      <p class="muted small">Last updated: {site.lastUpdated}</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap prose">
+      <h2>In short</h2>
+      <ul class="ticks">
+        <li>Customer CNIC images, scans and photos stay on the shop’s own PC. CopyDesk never uploads them.</li>
+        <li>They are deleted automatically 24 hours after each job.</li>
+        <li>CopyDesk has no field for CNIC numbers and does not read ID numbers from images.</li>
+        <li>This website uses no cookies, no analytics and no advertising trackers.</li>
+      </ul>
+
+      <h2>Who we are</h2>
+      <p>CopyDesk is made by {site.company}, Pakistan. In this policy, “we” means {site.company}, “the shop” means a photostate or computer shop that uses CopyDesk, and “customer” means a person who brings documents to the shop.</p>
+
+      <h2>Customer ID images and documents</h2>
+      <p>When a shop makes a CNIC copy, passport photo, scan or PDF, the images are kept in a job folder on the shop PC.</p>
+      <ul>
+        <li><strong>Automatic deletion.</strong> Job files are deleted 24 hours after each job. The shop owner can shorten this time, but cannot switch deletion off or extend it beyond 72 hours. Staff can also delete a job’s files at once from the job ticket.</li>
+        <li><strong>Never uploaded.</strong> ID images, scans, photos and form contents are never sent to our servers, are never included in backups and are never part of update packs.</li>
+        <li><strong>No ID database.</strong> There is no CNIC number field, no reading of ID numbers from images and no search by ID number.</li>
+        <li><strong>Purpose stamp.</strong> The shop can print “For [purpose] only, [date]” across ID copies, in line with NADRA’s advice on misuse of copies.</li>
+        <li><strong>Audit log.</strong> Every print, export and share of an ID file is written to a log on the shop PC that the owner can review.</li>
+        <li><strong>Consent line.</strong> Job tickets state what was copied and that soft copies are deleted within 24 hours.</li>
+      </ul>
+
+      <h2>The Android app</h2>
+      <p>In capture mode, the shop’s phone sends card and page photos straight to the shop PC over the shop’s own Wi-Fi, hotspot or USB cable. The phone talks only to the PC it was paired with, using a key from the pairing QR code, and only to addresses inside the shop’s own network. Photos are not saved to the phone’s gallery and are deleted from the phone as soon as the PC has received them. The app needs the camera permission only to scan the pairing code and take these photos.</p>
+      <p>In owner mode, the owner sees the shop’s daily totals. See “Shop data” below.</p>
+
+      <h2>Shop data</h2>
+      <p>The shop’s ledger (tokens, prices, payments and udhaar balances) is kept on the shop PC. Customer records hold only a display name and an optional phone number, for regular customers, schools and offices. Walk-in jobs need no customer details at all. Ledger backups made by CopyDesk are encrypted.</p>
+      <p>When the shop PC is online, it sends us only:</p>
+      <ul>
+        <li>the licence ID, a one-way hashed hardware ID and the app version, to activate and check the licence and to deliver signed updates; and</li>
+        <li>for the Counter and Pro plans with owner mode, the day’s totals (number of jobs, cash, digital payments and total udhaar), so the owner can see them on their phone.</li>
+      </ul>
+      <p>Customer names and phone numbers are not sent unless the owner switches on ledger sync to see each customer’s udhaar balance on their phone. ID images are never sent in any case.</p>
+
+      <h2>Shop owner account</h2>
+      <p>A shop account holds the owner’s name, phone number or email address, the shop’s name and city, and the licence details. We use it to issue and renew licences, send renewal and update notices, and give support. Payments are made by cash, JazzCash, Easypaisa, Raast or bank transfer; we do not store card or bank account numbers.</p>
+
+      <h2>Remote support</h2>
+      <p>Our staff connect to a shop PC with AnyDesk only when the owner approves the session on screen. During support we do not open customer job folders or export customer data, and each session is recorded in the shop’s audit log.</p>
+
+      <h2>This website</h2>
+      <p>This website is a set of static pages. It sets no cookies and runs no analytics or advertising scripts. The pilot form does not send anything to a server: it opens WhatsApp or your email app with your details filled in, and nothing is sent unless you press send there. Our hosting provider may keep standard technical logs, such as IP addresses and request times, to keep the site secure and working.</p>
+
+      <h2>Sharing</h2>
+      <p>We do not sell or rent any data. We share data only with service providers that host our servers or deliver messages for us, and where the law requires it.</p>
+
+      <h2>Retention</h2>
+      <p>Licence and account records are kept while the shop holds a licence and for up to 2 years after it ends, unless the law requires longer. A shop owner can ask us to delete their account at any time.</p>
+
+      <h2>Your choices</h2>
+      <p>Shop owners can ask to see, correct or delete their account data. Customers whose documents were handled by a shop should contact that shop first; because ID images are deleted within 24 hours and never reach us, we hold no copies of them.</p>
+
+      <h2>Law</h2>
+      <p>Pakistan’s Personal Data Protection Bill has not yet been enacted. CopyDesk follows the rules above as if such a law were already in force.</p>
+
+      <h2>Changes and contact</h2>
+      <p>We will post any change to this policy on this page with a new date.
+        {site.email
+          ? <>For privacy questions, email <a href={`mailto:${site.email}`}>{site.email}</a>.</>
+          : <>For privacy questions, use the details on our <a href="/contact/">contact page</a>.</>}
+      </p>
+      <p class="muted small">CopyDesk is not affiliated with NADRA or any government body.</p>
+    </div>
+  </section>
+</Base>

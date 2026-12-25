@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://copydesk.mehrzad.pk/sitemap-index.xml

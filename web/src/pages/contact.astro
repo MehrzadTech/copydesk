@@ -1,0 +1,40 @@
+---
+import Base from '../layouts/Base.astro';
+import Cta from '../components/Cta.astro';
+import { site, waLink, mailLink } from '../data/site';
+const wa = waLink('Assalam o Alaikum, I have a question about CopyDesk.');
+const mail = mailLink('CopyDesk enquiry');
+---
+<Base title="Contact" description="Contact Mehrzad Technologies about CopyDesk: demos, the pilot programme, pricing and support.">
+  <section class="section alt">
+    <div class="wrap">
+      <span class="eyebrow">Contact</span>
+      <h1>Talk to the CopyDesk team</h1>
+      <p class="lead">Ask for a demo at your counter, join the pilot, or get help with an installed shop.</p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="wrap grid g3">
+      <div class="card">
+        <div class="icon" aria-hidden="true">💬</div>
+        <h2 style="font-size:1.2rem">WhatsApp</h2>
+        {wa ? <a class="btn btn-primary" href={wa}>Message us on WhatsApp</a> : <p class="muted">Our WhatsApp number will be listed here soon.</p>}
+      </div>
+      <div class="card">
+        <div class="icon" aria-hidden="true">✉️</div>
+        <h2 style="font-size:1.2rem">Email</h2>
+        {mail ? <a href={mail}>{site.email}</a> : <p class="muted">Our support email will be listed here soon.</p>}
+      </div>
+      <div class="card">
+        <div class="icon" aria-hidden="true">📍</div>
+        <h2 style="font-size:1.2rem">Where we work</h2>
+        <p class="muted">{site.location}. Installations over AnyDesk anywhere in Pakistan, and in person in Karachi and Jacobabad.</p>
+        {site.facebook && <a href={site.facebook}>Facebook page</a>}
+      </div>
+    </div>
+    <div class="wrap" style="margin-top:24px">
+      <p class="muted">Support hours and response times will be confirmed at launch. {site.company} · <a href={site.parentUrl}>mehrzad.pk</a></p>
+    </div>
+  </section>
+  <Cta />
+</Base>

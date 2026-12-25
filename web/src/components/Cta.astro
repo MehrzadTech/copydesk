@@ -1,0 +1,18 @@
+---
+interface Props { title?: string; text?: string }
+const {
+  title = 'Be one of the first 20 pilot shops',
+  text = 'Free 14-day trial, installed over AnyDesk. Founding shops pay no installation fee.',
+} = Astro.props;
+---
+<section class="section">
+  <div class="wrap">
+    <div class="cta">
+      <div>
+        <h2>{title}</h2>
+        <p>{text}</p>
+      </div>
+      <a class="btn btn-light" href="/pilot/">Join the pilot</a>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,138 @@
+---
+import Base from '../layouts/Base.astro';
+import ModuleCard from '../components/ModuleCard.astro';
+import Cta from '../components/Cta.astro';
+import { site } from '../data/site';
+import { mvpModules, stats } from '../data/modules';
+import { plans, rs } from '../data/plans';
+---
+<Base>
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <p class="ur" lang="ur">{site.taglineUr}</p>
+        <h1>CNIC copy in 30 seconds. Passport photo in one minute.</h1>
+        <p class="lead">
+          CopyDesk is the counter software for Pakistan’s photostate shops. It turns the slowest daily jobs,
+          ID copies, passport photos, portal uploads and the udhaar register, into one-minute tasks, with
+          no Photoshop and no internet.
+        </p>
+        <div class="btn-row">
+          <a class="btn btn-light" href="/pilot/">Join the free pilot</a>
+          <a class="btn btn-ghost" href="/features/">See what it does</a>
+        </div>
+        <ul class="badges" aria-label="Highlights">
+          <li>Works fully offline</li>
+          <li>Windows 10 and 11</li>
+          <li>Android capture app</li>
+          <li>Urdu, Sindhi, English</li>
+        </ul>
+      </div>
+      <div>
+        <img class="hero-shot" src="/img/desktop-counter.webp" width="1200" height="659"
+          alt="CopyDesk counter screen with today’s tokens, job buttons and a job ticket" fetchpriority="high" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section dark" style="padding:36px 0">
+    <div class="wrap grid g4 stats">
+      {stats.map((s) => <div class="stat"><strong>{s.value}</strong><span>{s.label}</span></div>)}
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="center">
+        <span class="eyebrow">Version 1.0</span>
+        <h2>Six jobs every shop does many times a day</h2>
+        <p class="lead">
+          The first release covers the ID-and-photo desk and the counter. Times below are field estimates:
+          by hand today, then with CopyDesk.
+        </p>
+      </div>
+      <div class="grid g3" style="margin-top:32px">
+        {mvpModules.map((m) => <ModuleCard m={m} />)}
+      </div>
+      <p class="center" style="margin-top:24px"><a href="/features/">See every module, including the Urdu forms library →</a></p>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="wrap split">
+      <div>
+        <span class="eyebrow">Phone + PC</span>
+        <h2>The shop’s phone becomes the scanner</h2>
+        <p class="lead">Most shops have a phone. Not every shop has a flatbed scanner.</p>
+        <ol class="steps">
+          <li><strong>Pair once.</strong> Scan the QR code on the shop PC with the CopyDesk Android app.</li>
+          <li><strong>Shoot the card.</strong> Front and back, with auto-capture. Nothing goes to the gallery.</li>
+          <li><strong>Print.</strong> The PC crops each side to true size and lays it out for one double-sided print.</li>
+        </ol>
+        <p class="muted small">Photos travel over the shop’s own Wi-Fi, hotspot or USB cable. No internet needed.</p>
+      </div>
+      <div class="phones">
+        <img src="/img/android-capture-hub.webp" width="420" height="887" loading="lazy" alt="Android app capture hub connected to the shop PC" />
+        <img src="/img/android-camera-id-card.webp" width="420" height="887" loading="lazy" alt="Android camera screen lining up an ID card" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap split rev">
+      <div>
+        <span class="eyebrow">Privacy first</span>
+        <h2>Your customers’ ID data never leaves your shop</h2>
+        <ul class="ticks">
+          <li>CNIC images and photos stay on the shop PC. No upload, no cloud.</li>
+          <li>Soft copies delete themselves 24 hours after each job. The owner can shorten this, never switch it off.</li>
+          <li>No CNIC number field and no search by ID number.</li>
+          <li>Optional “For [purpose] only” stamp across every ID copy.</li>
+          <li>Every print and export of an ID file is written to an audit log.</li>
+        </ul>
+        <a class="btn btn-ghost" href="/privacy/">Read the privacy policy</a>
+      </div>
+      <div>
+        <img class="shot" src="/img/desktop-id-copy.webp" width="1200" height="659" loading="lazy" alt="CopyDesk ID copy screen with front and back of a card" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="wrap">
+      <div class="center">
+        <span class="eyebrow">Built for every counter</span>
+        <h2>From Saddar to a Jacobabad village</h2>
+      </div>
+      <div class="grid g3" style="margin-top:28px">
+        <div class="card"><h3>Busy city shops</h3><p class="muted">Near universities, courts, NADRA and passport offices. Speed on ID copies, photos and portal uploads, a token queue and staff PINs.</p></div>
+        <div class="card"><h3>Small-town shops</h3><p class="muted">Jacobabad, Larkana, Sukkur and beyond. Urdu and Sindhi applications, form-season checklists and an udhaar register, through load-shedding and patchy signal.</p></div>
+        <div class="card"><h3>Village points</h3><p class="muted">One PC or laptop and the owner’s phone as the camera. Works for days with no internet, on a 4 GB RAM PC.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="center">
+        <span class="eyebrow">Simple pricing</span>
+        <h2>One yearly licence per PC</h2>
+        <p class="lead">Or a monthly code for shops that prefer to pay month by month.</p>
+      </div>
+      <div class="grid g3" style="margin-top:28px">
+        {plans.map((p) => (
+          <div class={`card plan${p.recommended ? ' rec' : ''}`}>
+            {p.recommended && <span class="tag">Most shops</span>}
+            <h3>{p.name}</h3>
+            <p class="price">{rs(p.yearly)} <small>/ year</small></p>
+            <p class="alt-price">or {rs(p.monthly)} for 30 days</p>
+            <p class="muted">{p.summary}</p>
+          </div>
+        ))}
+      </div>
+      <p class="center" style="margin-top:20px"><a href="/pricing/">Full pricing, fees and payment options →</a></p>
+    </div>
+  </section>
+
+  <Cta />
+</Base>

@@ -1,0 +1,99 @@
+---
+import Base from '../layouts/Base.astro';
+import ModuleCard from '../components/ModuleCard.astro';
+import Cta from '../components/Cta.astro';
+import { mvpModules, phase2, phase3, android } from '../data/modules';
+---
+<Base title="Features" description="Every CopyDesk module: ID copy maker, passport photo desk, portal presets, scan to PDF, print inbox, counter and udhaar ledger, Urdu forms, and the Android capture and owner app.">
+  <section class="section alt">
+    <div class="wrap">
+      <span class="eyebrow">Features</span>
+      <h1>One counter app for the shop’s most repeated jobs</h1>
+      <p class="lead">
+        CopyDesk has three connected parts: the Windows desktop app does the work, the Android app captures
+        cards and keeps the owner informed, and this website handles licences and downloads. The shop’s daily
+        work never depends on the internet.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <h2>Windows desktop app · version 1.0</h2>
+      <p class="lead">Runs on Windows 10 and 11, including the common 4 GB RAM shop PC. Works with the shop’s phone, a flatbed scanner (WIA) or a USB webcam, and any Windows printer.</p>
+      <div class="grid g3" style="margin-top:28px">
+        {mvpModules.map((m) => <ModuleCard m={m} />)}
+      </div>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="wrap split">
+      <div>
+        <h2>The counter screen</h2>
+        <ul class="ticks">
+          <li>A token for every customer, with a status colour: waiting, working, ready, delivered.</li>
+          <li>Each job adds its line and price to the token’s ticket automatically.</li>
+          <li>Cash, digital payments and udhaar in one place, with a daily cash close.</li>
+          <li>Owner and operator PINs: operators run jobs, only the owner changes prices and settings.</li>
+          <li>Job tickets print a consent line: what was copied and that soft copies are deleted within 24 hours.</li>
+        </ul>
+      </div>
+      <img class="shot" src="/img/desktop-ledger.webp" width="1200" height="659" loading="lazy" alt="CopyDesk udhaar ledger screen" />
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap split rev">
+      <div>
+        <h2>Portal presets</h2>
+        <p class="muted">Every form season, shops resize photos, signatures and thumb impressions to each portal’s pixel and KB limit by trial and error. CopyDesk does it in one click, and new presets arrive as signed update packs before each season.</p>
+        <p class="muted small">Presets cover FPSC, PPSC, SPSC, NTS, boards and universities. Portal limits change, so always check the portal’s own instructions too.</p>
+      </div>
+      <img class="shot" src="/img/desktop-portal-presets.webp" width="1200" height="659" loading="lazy" alt="CopyDesk portal presets screen" />
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="wrap">
+      <h2>Android app</h2>
+      <p class="lead">One app, two modes. Included with every plan.</p>
+      <div class="grid g2" style="margin-top:24px">
+        <div class="card">
+          <h3>Capture mode</h3>
+          <ul class="ticks">{android.capture.map((t) => <li>{t}</li>)}</ul>
+        </div>
+        <div class="card">
+          <h3>Owner mode</h3>
+          <ul class="ticks">{android.owner.map((t) => <li>{t}</li>)}</ul>
+          <p class="muted small">Owner mode sees totals and names only. ID images never leave the shop PC.</p>
+        </div>
+      </div>
+      <div class="phones" style="margin-top:28px">
+        <img src="/img/android-pair.webp" width="420" height="887" loading="lazy" alt="Pairing the phone with the shop PC by QR code" />
+        <img src="/img/android-owner-today.webp" width="420" height="887" loading="lazy" alt="Owner mode showing today’s tokens and cash" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <h2>Coming next: typing and forms</h2>
+      <p class="lead">Templates in Urdu, Sindhi and English, so applications are filled in, not typed from scratch.</p>
+      <div class="grid g3" style="margin-top:24px">{phase2.map((m) => <ModuleCard m={m} />)}</div>
+      <div class="split" style="margin-top:40px;align-items:start">
+        <img class="shot" src="/img/desktop-forms.webp" width="1200" height="659" loading="lazy" alt="CopyDesk forms library screen" />
+        <div>
+          <h2>Then: batch and design work</h2>
+          <div class="grid" style="margin-top:16px">{phase3.map((m) => <ModuleCard m={m} />)}</div>
+        </div>
+      </div>
+      <p class="note info" style="margin-top:32px">
+        CopyDesk does not make NADRA applications, land records, e-stamp papers, money transfers or bill payments,
+        and it refuses any design that copies an official ID, certificate or letterhead.
+      </p>
+    </div>
+  </section>
+
+  <Cta />
+</Base>
