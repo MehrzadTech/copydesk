@@ -1,0 +1,284 @@
+// Runs the real Worker in Miniflare (workerd) with a local D1. `npm test`
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { generateKeyPairSync, createSign, randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..");
+const ADMIN = "test-admin-token-0123456789abcdef";
+const CLIENT_ID = "test-web-client.apps.googleusercontent.com";
+
+const ed = generateKeyPairSync("ed25519");
+const edPriv = ed.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
+const edPub = ed.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const jwk = { ...rsa.publicKey.export({ format: "jwk" }), kid: "test-kid", alg: "RS256", use: "sig" };
+
+function googleToken(claims, kid = "test-kid", key = rsa.privateKey) {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const head = enc({ alg: "RS256", kid, typ: "JWT" });
+  const body = enc({ iss: "https://accounts.google.com", aud: CLIENT_ID, iat: now, exp: now + 3600,
+    email_verified: true, ...claims });
+  const s = createSign("RSA-SHA256").update(head + "." + body).sign(key).toString("base64url");
+  return head + "." + body + "." + s;
+}
+
+let server = null;
+let base = "";
+const state = mkdtempSync(join(tmpdir(), "copydesk-api-"));
+
+function writeVars(trusted) {
+  const vars = {
+    ADMIN_TOKEN: ADMIN, LICENCE_SIGNING_KEY: edPriv, SIGNING_PUBLIC_KEY: edPub, SIGNING_KEY_ID: "mt-cloud-2027",
+    GOOGLE_CLIENT_IDS: CLIENT_ID, GOOGLE_JWKS: JSON.stringify({ keys: [jwk] }), TRUSTED_KEYS: JSON.stringify(trusted),
+  };
+  writeFileSync(join(state, ".dev.vars"), Object.entries(vars).map(([k, v]) => k + "='" + v + "'").join("\n") + "\n");
+}
+
+function wrangler(args, opts = {}) {
+  return spawn(process.execPath, [join(root, "node_modules", "wrangler", "bin", "wrangler.js"), ...args],
+    { cwd: root, env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" }, ...opts });
+}
+
+function runOnce(args) {
+  return new Promise((resolve, reject) => {
+    const p = wrangler(args, { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    p.on("exit", (code) => (code === 0 ? resolve(out) : reject(new Error(out))));
+  });
+}
+
+async function startServer(trusted) {
+  if (server) await stopServer();
+  writeVars(trusted);
+  const port = 18700 + Math.floor(Math.random() * 1000);
+  server = wrangler(["dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", join(state, "persist"),
+    "--env-file", join(state, ".dev.vars"), "--show-interactive-dev-session=false"], { stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  server.stdout.on("data", (d) => { log += d; if (process.env.SHOWLOG) process.stderr.write(d); });
+  server.stderr.on("data", (d) => { log += d; if (process.env.SHOWLOG) process.stderr.write(d); });
+  base = "http://127.0.0.1:" + port;
+  for (let i = 0; i < 120; i++) {
+    try {
+      const r = await fetch(base + "/v1/health");
+      if (r.ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error("wrangler dev did not start:\n" + log);
+}
+
+async function stopServer() {
+  if (!server) return;
+  const p = server;
+  server = null;
+  await new Promise((resolve) => { p.on("exit", resolve); p.kill("SIGTERM"); setTimeout(resolve, 5000); });
+}
+
+async function call(method, path, { body, token, headers } = {}) {
+  const h = { ...(headers || {}) };
+  if (body !== undefined) h["content-type"] = "application/json";
+  if (token) h.authorization = "Bearer " + token;
+  const r = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await r.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { data = text; }
+  return { status: r.status, data };
+}
+
+const MACHINE = "ABCD-EFGH-IJKL-MNOP";
+const shared = {};
+
+before(async () => {
+  await runOnce(["d1", "execute", "copydesk-db", "--local", "--persist-to", join(state, "persist"), "--file", join(root, "schema.sql")]);
+  await startServer({});
+});
+
+after(async () => { await stopServer(); });
+
+test("health answers", async () => {
+  const r = await call("GET", "/v1/health");
+  assert.equal(r.status, 200);
+  assert.equal(r.data.ok, true);
+});
+
+test("admin routes need the admin token", async () => {
+  assert.equal((await call("GET", "/v1/admin/shops")).status, 401);
+  assert.equal((await call("GET", "/v1/admin/shops", { token: "wrong" })).status, 401);
+  assert.equal((await call("GET", "/v1/admin/shops", { token: ADMIN })).status, 200);
+});
+
+test("full flow: shop, licence, activation, check-in, sync, owner sign-in, snapshot, renew, revoke", async () => {
+  let r = await call("POST", "/v1/admin/shops", { token: ADMIN, body: { name: "Talani Photostate", city: "Jacobabad",
+    owner_email: "Owner@Example.com", plan: "counter" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const shopId = r.data.shop.id;
+  assert.equal(shopId, "JAC-0001");
+
+  r = await call("POST", "/v1/admin/licences", { token: ADMIN, body: { shop_id: shopId, months: 12 } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const key = r.data.activation_key;
+  const licenceId = r.data.licence_id;
+  assert.match(key, /^[0-9A-Z]{5}(-[0-9A-Z]{5}){4}$/);
+
+  r = await call("POST", "/v1/desktop/activate", { body: { activation_key: "bad", machine_code: MACHINE } });
+  assert.equal(r.status, 400);
+
+  r = await call("POST", "/v1/desktop/activate", { body: { activation_key: key.toLowerCase().replace(/-/g, " "),
+    machine_code: MACHINE, app_version: "0.2.0", device_name: "Counter PC" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.licence.body.machine_fingerprint, MACHINE);
+  assert.equal(r.data.licence.body.issuer_key_id, "mt-cloud-2027");
+  assert.ok(r.data.code.startsWith("CDL1-"));
+  let deviceKey = r.data.device_key;
+  const lic = r.data.licence;
+  shared.signed = lic;
+  shared.code = r.data.code;
+
+  // Same key on another PC is refused; on the same PC it is fine again.
+  r = await call("POST", "/v1/desktop/activate", { body: { activation_key: key, machine_code: "ZZZZ-ZZZZ-ZZZZ-ZZZZ" } });
+  assert.equal(r.status, 409);
+
+  r = await call("POST", "/v1/desktop/checkin", { token: deviceKey, body: { licence: lic, machine_code: MACHINE, app_version: "0.2.0" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.status, "ok");
+  assert.equal(r.data.device_key, undefined);
+
+  // Edited licence is refused.
+  const edited = JSON.parse(JSON.stringify(lic));
+  edited.body.valid_until = "2099-01-01";
+  r = await call("POST", "/v1/desktop/checkin", { body: { licence: edited, machine_code: MACHINE } });
+  assert.equal(r.status, 400);
+
+  const today = (await call("GET", "/v1/health")).data.today;
+  r = await call("POST", "/v1/desktop/sync", { token: deviceKey, body: {
+    days: [{ day: today, totals: { jobs: 6, delivered: 3, billed: 1540, opening: 2000, cash_in: 850, cash_out: 150,
+      digital_in: 500, new_udhaar: 300, udhaar_received: 0, udhaar_total: 9640, closed: false, counted: null,
+      customer_phone: "03001234567" },
+      tokens: [{ token_no: 1, time: "09:05", services: "ID copy x4", total: 180, paid: 180, status: "delivered", customer_name: "Ali" },
+               { token_no: 2, time: "09:40", services: "B&W photocopy x35", total: 350, paid: 0, status: "ready" }] }],
+    ledger_sync: true, ledger: [{ name: "Al-Noor Academy", balance: 2350, phone: "0300" }],
+    capture_devices: [{ name: "Shop phone 1", last_seen: new Date().toISOString() }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.saved, [today]);
+
+  r = await call("POST", "/v1/desktop/sync", { token: "cdk_wrong", body: { days: [] } });
+  assert.equal(r.status, 401);
+
+  // Owner signs in with Google; shop links by owner email.
+  r = await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "g-1", email: "owner@example.com", name: "Rashid" }), device_name: "Owner Pixel" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const session = r.data.token;
+  assert.equal(r.data.shops.length, 1);
+  assert.equal(r.data.shops[0].id, shopId);
+
+  // Wrong audience, bad signature and unverified email are refused.
+  assert.equal((await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "g-2", email: "x@example.com", aud: "other" }) } })).status, 401);
+  const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+  assert.equal((await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "g-2", email: "x@example.com" }, "test-kid", other) } })).status, 401);
+  assert.equal((await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "g-3", email: "y@example.com", email_verified: false }) } })).status, 401);
+
+  r = await call("GET", "/v1/owner/shops/" + shopId + "/snapshot", { token: session });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.totals.cash_in, 850);
+  assert.equal(r.data.totals.udhaar_total, 9640);
+  assert.equal(r.data.tokens.length, 2);
+  assert.equal(r.data.ledger[0].name, "Al-Noor Academy");
+  assert.equal(r.data.licence.state, "valid");
+  const text = JSON.stringify(r.data);
+  assert.ok(!text.includes("03001234567") && !text.includes("Ali\"") && !text.includes("\"0300\""), "private fields must be dropped");
+  assert.ok(r.data.devices.some((d) => d.kind === "desktop" && d.name === "Counter PC"));
+  assert.ok(r.data.devices.some((d) => d.kind === "capture"));
+  assert.ok(r.data.devices.some((d) => d.kind === "owner" && d.name === "Owner Pixel"));
+
+  // Another owner can't see this shop.
+  r = await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "g-9", email: "else@example.com" }) } });
+  assert.equal((await call("GET", "/v1/owner/shops/" + shopId + "/snapshot", { token: r.data.token })).status, 404);
+
+  // Ledger sync switched off wipes the rows.
+  r = await call("POST", "/v1/desktop/sync", { token: deviceKey, body: { days: [], ledger_sync: false } });
+  assert.equal(r.status, 200);
+  r = await call("GET", "/v1/owner/shops/" + shopId + "/snapshot", { token: session });
+  assert.equal(r.data.ledger.length, 0);
+  assert.equal(r.data.shop.ledger_sync, false);
+
+  // Renew: the next check-in gets a new signed licence.
+  r = await call("POST", "/v1/admin/licences/" + licenceId + "/renew", { token: ADMIN, body: { months: 12, plan: "pro" } });
+  assert.equal(r.status, 200);
+  r = await call("POST", "/v1/desktop/checkin", { token: deviceKey, body: { licence: lic, machine_code: MACHINE } });
+  assert.equal(r.data.status, "renewed");
+  assert.equal(r.data.licence.body.plan, "pro");
+  assert.ok(r.data.licence.body.valid_until > lic.body.valid_until);
+  shared.renewed = r.data.licence;
+
+  // Check-in without a device key hands out a new one, and the old key stops working.
+  r = await call("POST", "/v1/desktop/checkin", { body: { licence: shared.renewed, machine_code: MACHINE } });
+  assert.equal(r.data.status, "ok");
+  assert.ok(r.data.device_key);
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: deviceKey, body: { days: [] } })).status, 401);
+  deviceKey = r.data.device_key;
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: deviceKey, body: { days: [] } })).status, 200);
+
+  // Owner removes a device.
+  r = await call("GET", "/v1/owner/shops/" + shopId + "/snapshot", { token: session });
+  const cap = r.data.devices.find((d) => d.kind === "capture");
+  assert.equal((await call("DELETE", "/v1/owner/shops/" + shopId + "/devices/" + cap.id, { token: session })).status, 200);
+
+  // Transfer: old PC is told the licence moved.
+  r = await call("POST", "/v1/admin/licences/" + licenceId + "/transfer", { token: ADMIN, body: {} });
+  assert.equal(r.status, 200);
+  const newKey = r.data.activation_key;
+  r = await call("POST", "/v1/desktop/checkin", { body: { licence: shared.renewed, machine_code: MACHINE } });
+  assert.equal(r.data.status, "revoked");
+  r = await call("POST", "/v1/desktop/activate", { body: { activation_key: newKey, machine_code: "QRST-UVWX-YZ23-4567" } });
+  assert.equal(r.status, 200);
+  assert.equal((await call("POST", "/v1/desktop/activate", { body: { activation_key: key, machine_code: MACHINE } })).status, 404);
+
+  // Revoke.
+  r = await call("POST", "/v1/admin/licences/" + licenceId + "/revoke", { token: ADMIN, body: {} });
+  assert.equal(r.status, 200);
+  const moved = (await call("POST", "/v1/desktop/activate", { body: { activation_key: newKey, machine_code: "QRST-UVWX-YZ23-4567" } }));
+  assert.equal(moved.status, 403);
+
+  // Sign out.
+  assert.equal((await call("POST", "/v1/auth/logout", { token: session })).status, 200);
+  assert.equal((await call("GET", "/v1/owner/me", { token: session })).status, 401);
+
+  const out = process.env.COPYDESK_LICENCE_OUT;
+  if (out) writeFileSync(out, JSON.stringify({ public_key: edPub, signed: shared.signed, code: shared.code, renewed: shared.renewed }));
+});
+
+test("offline-signed licence with a trusted key registers at first check-in; unknown key is reported", async () => {
+  const adm = generateKeyPairSync("ed25519");
+  const admPub = adm.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+  const { sign } = await import("node:crypto");
+  const canon = (v) => Array.isArray(v) ? "[" + v.map(canon).join(",") + "]" : v && typeof v === "object"
+    ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canon(v[k])).join(",") + "}" : JSON.stringify(v);
+  const body = { shop_id: "LAR-0001", shop_name: "Larkana Copy Centre", machine_fingerprint: "WXYZ-WXYZ-WXYZ-WXYZ", plan: "id_desk",
+    modules: ["id_copy"], issued_on: "2026-12-01", valid_until: "2027-12-01", grace_days: 15, issuer_key_id: "mt-2027" };
+  const signed = { body, signature: sign(null, Buffer.from(canon(body)), adm.privateKey).toString("base64") };
+  let r = await call("POST", "/v1/desktop/checkin", { body: { licence: signed, machine_code: body.machine_fingerprint } });
+  assert.equal(r.data.status, "unknown");
+  await startServer({ "mt-2027": admPub });
+  r = await call("POST", "/v1/desktop/checkin", { body: { licence: signed, machine_code: body.machine_fingerprint } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.registered, true);
+  assert.ok(r.data.device_key);
+  r = await call("GET", "/v1/admin/shops", { token: ADMIN });
+  assert.ok(r.data.shops.some((s) => s.id === "LAR-0001"));
+});
+
+test("activation is rate limited per address", async () => {
+  let last;
+  for (let i = 0; i < 12; i++) last = await call("POST", "/v1/desktop/activate", {
+    body: { activation_key: "AAAAA-AAAAA-AAAAA-AAAAA-AAAAA", machine_code: MACHINE } });
+  assert.equal(last.status, 429);
+});

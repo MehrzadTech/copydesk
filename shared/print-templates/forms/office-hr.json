@@ -1,0 +1,75 @@
+{
+  "category": {"id": "office", "name_en": "Office and HR", "name_ur": "دفتری"},
+  "templates": [
+    {
+      "id": "hr-leave-en", "language": "en", "title": "Leave application (employee)",
+      "keywords": "leave office employee casual medical chutti",
+      "fields": [
+        {"key": "manager", "label": "To", "default": "The Manager"},
+        {"key": "office", "label": "Office / company"},
+        {"key": "name", "label": "Employee name"},
+        {"key": "designation", "label": "Designation"},
+        {"key": "kind", "label": "Kind of leave", "default": "casual"},
+        {"key": "days", "label": "Number of days"},
+        {"key": "from_date", "label": "From", "type": "date"},
+        {"key": "reason", "label": "Reason"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\n{manager},\n{office}.\n\n# Subject: Application for {kind} leave\n\nDear Sir / Madam,\n\nI request {kind} leave for {days} day(s) from {from_date} because of {reason}. My pending work has been handed over and I can be reached on my mobile if needed.\n\nThank you.\n\n{name}\n{designation}\nDate: {date}"
+    },
+    {
+      "id": "hr-joining-en", "language": "en", "title": "Joining report",
+      "keywords": "joining report duty office",
+      "fields": [
+        {"key": "officer", "label": "To", "default": "The Head of Office"},
+        {"key": "office", "label": "Office"},
+        {"key": "name", "label": "Name"},
+        {"key": "designation", "label": "Post"},
+        {"key": "order_ref", "label": "Appointment / transfer order reference"},
+        {"key": "join_date", "label": "Joining date", "type": "date"},
+        {"key": "time", "label": "Time", "default": "forenoon"}
+      ],
+      "body": "To,\n{officer},\n{office}.\n\n# Subject: Joining report\n\nSir / Madam,\n\nIn compliance with order {order_ref}, I report for duty as {designation} today, {join_date}, in the {time}.\n\n{name}\n{designation}"
+    },
+    {
+      "id": "hr-resignation-en", "language": "en", "title": "Resignation letter",
+      "keywords": "resignation istifa job leave",
+      "fields": [
+        {"key": "manager", "label": "To"},
+        {"key": "company", "label": "Company"},
+        {"key": "name", "label": "Name"},
+        {"key": "designation", "label": "Designation"},
+        {"key": "last_day", "label": "Last working day", "type": "date"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\n{manager},\n{company}.\n\n# Subject: Resignation\n\nDear {manager},\n\nPlease accept my resignation from the post of {designation}. My last working day will be {last_day}, as per my notice period. I will hand over my work fully before I leave.\n\nThank you for the opportunity to work here.\n\n{name}\nDate: {date}"
+    },
+    {
+      "id": "hr-noc-request-en", "language": "en", "title": "NOC request (employee)",
+      "keywords": "noc no objection certificate request higher studies job",
+      "fields": [
+        {"key": "officer", "label": "To"},
+        {"key": "office", "label": "Office"},
+        {"key": "name", "label": "Name"},
+        {"key": "designation", "label": "Designation"},
+        {"key": "purpose", "label": "NOC needed for", "default": "applying for higher studies"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\n{officer},\n{office}.\n\n# Subject: Request for No Objection Certificate\n\nSir / Madam,\n\nI, {name}, working as {designation}, request a No Objection Certificate for {purpose}. This will not affect my duties.\n\nI shall be grateful.\n\n{name}\n{designation}\nDate: {date}"
+    },
+    {
+      "id": "hr-experience-request-en", "language": "en", "title": "Experience letter request",
+      "keywords": "experience letter request job certificate",
+      "fields": [
+        {"key": "officer", "label": "To", "default": "The HR Manager"},
+        {"key": "company", "label": "Company"},
+        {"key": "name", "label": "Name"},
+        {"key": "designation", "label": "Post held"},
+        {"key": "from_date", "label": "Worked from"},
+        {"key": "to_date", "label": "Worked until"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\n{officer},\n{company}.\n\n# Subject: Request for experience letter\n\nDear Sir / Madam,\n\nI worked at {company} as {designation} from {from_date} to {to_date}. Please issue an experience letter for this period, which I need for job applications.\n\nThank you.\n\n{name}\nDate: {date}"
+    }
+  ]
+}

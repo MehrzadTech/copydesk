@@ -1,0 +1,179 @@
+"""Card edge detection, perspective correction and clean-up (OpenCV).
+
+Input: a photo or scan (BGR numpy array). Output: the card flattened to its true size at
+`dpi` pixels per inch, ready to place at exact millimetres.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+CARD_SIZES_MM = {
+    "ID-1": (85.6, 54.0),   # CNIC, SNIC, NICOP, licence, student, bank cards
+    "ID-2": (105.0, 74.0),
+    "ID-3": (125.0, 88.0),  # passport data page
+}
+
+
+@dataclass
+class CardResult:
+    image: np.ndarray            # flattened card, BGR, true size at dpi
+    corners: np.ndarray | None   # 4x2 float32 in source pixels (tl, tr, br, bl), None if not found
+    found: bool
+    kind: str                    # ID-1 / ID-2 / ID-3 / custom
+    size_mm: tuple[float, float]
+    confidence: float            # 0..1
+
+
+def order_corners(pts: np.ndarray) -> np.ndarray:
+    pts = np.asarray(pts, dtype=np.float32).reshape(4, 2)
+    s = pts.sum(axis=1)
+    d = np.diff(pts, axis=1).ravel()
+    tl, br = pts[np.argmin(s)], pts[np.argmax(s)]
+    tr, bl = pts[np.argmin(d)], pts[np.argmax(d)]
+    return np.array([tl, tr, br, bl], dtype=np.float32)
+
+
+def _quad_size(c: np.ndarray) -> tuple[float, float]:
+    tl, tr, br, bl = c
+    w = (np.linalg.norm(tr - tl) + np.linalg.norm(br - bl)) / 2
+    h = (np.linalg.norm(bl - tl) + np.linalg.norm(br - tr)) / 2
+    return float(w), float(h)
+
+
+def guess_kind(aspect: float) -> tuple[str, float]:
+    """Return (kind, closeness 0..1) for a width/height aspect ratio >= 1."""
+    best, score = "custom", 0.0
+    for k, (w, h) in CARD_SIZES_MM.items():
+        r = w / h
+        diff = abs(aspect - r) / r
+        s = max(0.0, 1.0 - diff / 0.12)
+        if s > score:
+            best, score = k, s
+    return (best if score > 0.0 else "custom"), score
+
+
+def find_card_corners(img: np.ndarray, min_area_ratio: float = 0.08) -> tuple[np.ndarray | None, float]:
+    """Find the four corners of the largest card-like quadrilateral. Returns (corners, score)."""
+    h0, w0 = img.shape[:2]
+    scale = 1000.0 / max(h0, w0) if max(h0, w0) > 1000 else 1.0
+    small = cv2.resize(img, (int(w0 * scale), int(h0 * scale))) if scale != 1.0 else img.copy()
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small
+    gray = cv2.GaussianBlur(gray, (5, 5), 0)
+    area_img = gray.shape[0] * gray.shape[1]
+
+    masks = []
+    edges = cv2.Canny(gray, 30, 110)
+    masks.append(cv2.dilate(edges, np.ones((5, 5), np.uint8), iterations=2))
+    _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    masks.append(cv2.morphologyEx(otsu, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)))
+    masks.append(cv2.morphologyEx(255 - otsu, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)))
+
+    best, best_score = None, 0.0
+    for m in masks:
+        contours, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for cnt in sorted(contours, key=cv2.contourArea, reverse=True)[:5]:
+            area = cv2.contourArea(cnt)
+            ratio = area / area_img
+            if ratio < min_area_ratio or ratio > 0.98:
+                continue
+            peri = cv2.arcLength(cnt, True)
+            approx = cv2.approxPolyDP(cnt, 0.02 * peri, True)
+            if len(approx) == 4 and cv2.isContourConvex(approx):
+                quad = approx.reshape(4, 2).astype(np.float32)
+                rectness = 1.0
+            else:
+                quad = cv2.boxPoints(cv2.minAreaRect(cnt)).astype(np.float32)
+                rectness = area / max(cv2.contourArea(quad), 1.0)
+                if rectness < 0.85:
+                    continue
+            c = order_corners(quad)
+            w, h = _quad_size(c)
+            aspect = max(w, h) / max(min(w, h), 1.0)
+            _, close = guess_kind(aspect)
+            score = 0.45 * rectness + 0.35 * close + 0.2 * min(1.0, ratio / 0.3)
+            if score > best_score:
+                best, best_score = c / scale, score
+    return best, best_score
+
+
+def flatten(img: np.ndarray, corners: np.ndarray, size_mm: tuple[float, float], dpi: int = 300) -> np.ndarray:
+    w_px = int(round(size_mm[0] / 25.4 * dpi))
+    h_px = int(round(size_mm[1] / 25.4 * dpi))
+    c = order_corners(corners)
+    w, h = _quad_size(c)
+    if h > w:  # card photographed in portrait: rotate corner order so the long side is horizontal
+        c = np.array([c[3], c[0], c[1], c[2]], dtype=np.float32)
+    dst = np.array([[0, 0], [w_px - 1, 0], [w_px - 1, h_px - 1], [0, h_px - 1]], dtype=np.float32)
+    m = cv2.getPerspectiveTransform(c, dst)
+    return cv2.warpPerspective(img, m, (w_px, h_px), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def reduce_glare(img: np.ndarray) -> np.ndarray:
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    mask = cv2.inRange(hsv, (0, 0, 245), (180, 40, 255))
+    frac = mask.mean() / 255.0
+    if 0.0005 < frac < 0.15:
+        mask = cv2.dilate(mask, np.ones((3, 3), np.uint8), iterations=2)
+        img = cv2.inpaint(img, mask, 5, cv2.INPAINT_TELEA)
+    return img
+
+
+def enhance(img: np.ndarray, grey: bool = False, glare: bool = True) -> np.ndarray:
+    if glare:
+        img = reduce_glare(img)
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    l = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(l)
+    img = cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2BGR)
+    blur = cv2.GaussianBlur(img, (0, 0), 1.2)
+    img = cv2.addWeighted(img, 1.5, blur, -0.5, 0)
+    if grey:
+        img = cv2.cvtColor(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    return img
+
+
+def process_card(img: np.ndarray, kind: str | None = None, dpi: int = 300, grey: bool = False,
+                 custom_mm: tuple[float, float] | None = None) -> CardResult:
+    """Full pipeline: corners → perspective fix → true size → clean-up."""
+    corners, score = find_card_corners(img)
+    if corners is None:
+        h, w = img.shape[:2]
+        corners = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32)
+        found = False
+    else:
+        found = True
+    w, h = _quad_size(corners)
+    aspect = max(w, h) / max(min(w, h), 1.0)
+    auto_kind, _ = guess_kind(aspect)
+    if kind == "custom" and custom_mm:
+        size = custom_mm
+        k = "custom"
+    elif kind in CARD_SIZES_MM:
+        size, k = CARD_SIZES_MM[kind], kind
+    elif auto_kind in CARD_SIZES_MM:
+        size, k = CARD_SIZES_MM[auto_kind], auto_kind
+    else:
+        size, k = CARD_SIZES_MM["ID-1"], "ID-1"
+    flat = flatten(img, corners, size, dpi)
+    return CardResult(enhance(flat, grey), corners if found else None, found, k, size, score if found else 0.0)
+
+
+def load_image(path: str) -> np.ndarray:
+    """cv2.imread fails on non-ASCII Windows paths; read bytes instead."""
+    data = np.fromfile(path, dtype=np.uint8)
+    img = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError(f"Cannot read image: {path}")
+    return img
+
+
+def save_image(path: str, img: np.ndarray, quality: int = 92) -> None:
+    ext = "." + path.rsplit(".", 1)[-1].lower()
+    params = [cv2.IMWRITE_JPEG_QUALITY, quality] if ext in (".jpg", ".jpeg") else []
+    ok, buf = cv2.imencode(ext, img, params)
+    if not ok:
+        raise ValueError("Could not encode image")
+    buf.tofile(path)

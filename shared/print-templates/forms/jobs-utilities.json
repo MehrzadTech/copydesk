@@ -1,0 +1,49 @@
+{
+  "category": {"id": "jobs", "name_en": "Jobs and utilities", "name_ur": "ملازمت اور یوٹیلیٹی"},
+  "templates": [
+    {
+      "id": "job-cover-letter-en", "language": "en", "title": "Job cover letter",
+      "keywords": "cover letter job application cv",
+      "fields": [
+        {"key": "employer", "label": "Employer"},
+        {"key": "post", "label": "Post applied for"},
+        {"key": "ad_ref", "label": "Advertisement (paper / date)"},
+        {"key": "name", "label": "Your name"},
+        {"key": "qualification", "label": "Qualification"},
+        {"key": "experience", "label": "Experience (one line)"},
+        {"key": "phone", "label": "Mobile"},
+        {"key": "email", "label": "Email"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\nThe Recruitment Officer,\n{employer}.\n\n# Subject: Application for the post of {post}\n\nDear Sir / Madam,\n\nWith reference to your advertisement in {ad_ref}, I wish to apply for the post of {post}. I hold {qualification}. {experience}\n\nMy CV is attached. I would be glad to come for a test or interview at your convenience.\n\nYours sincerely,\n\n{name}\nMobile: {phone}\nEmail: {email}\nDate: {date}"
+    },
+    {
+      "id": "util-new-connection-ur", "language": "ur", "title": "نئے کنکشن کی درخواست",
+      "keywords": "new connection bijli gas pani connection نیا کنکشن",
+      "fields": [
+        {"key": "officer", "label": "بخدمت"},
+        {"key": "office", "label": "دفتر"},
+        {"key": "kind", "label": "کنکشن", "default": "بجلی"},
+        {"key": "name", "label": "نام"},
+        {"key": "address", "label": "پتہ", "type": "multiline"},
+        {"key": "phone", "label": "موبائل"},
+        {"key": "date", "label": "تاریخ", "type": "date"}
+      ],
+      "body": "بخدمت {officer}\n{office}\n\n# عنوان: نئے {kind} کنکشن کی درخواست\n\nجنابِ عالی!\n\nگزارش ہے کہ میں نے {address} پر رہائش اختیار کی ہے۔ مجھے {kind} کا نیا کنکشن درکار ہے۔ مطلوبہ کاغذات لف ہیں۔\n\nلہٰذا استدعا ہے کہ کنکشن جلد لگایا جائے۔\n\nالعارض\n{name}\nموبائل: {phone}\nتاریخ: {date}"
+    },
+    {
+      "id": "util-new-connection-en", "language": "en", "title": "Application for new connection",
+      "keywords": "new connection electricity gas water",
+      "fields": [
+        {"key": "officer", "label": "To"},
+        {"key": "office", "label": "Office"},
+        {"key": "kind", "label": "Connection", "default": "electricity"},
+        {"key": "name", "label": "Name"},
+        {"key": "address", "label": "Address", "type": "multiline"},
+        {"key": "phone", "label": "Mobile"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\n{officer},\n{office}.\n\n# Subject: Application for a new {kind} connection\n\nSir,\n\nI live at {address} and need a new {kind} connection. The required documents are attached.\n\nPlease arrange the connection at the earliest.\n\nYours faithfully,\n{name}\nMobile: {phone}\nDate: {date}"
+    }
+  ]
+}

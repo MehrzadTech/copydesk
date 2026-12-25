@@ -1,0 +1,27 @@
+# CopyDesk cloud API. Deployed through the Cloudflare API (see README.md); this file keeps
+# `wrangler dev` and `wrangler deploy` working the same way.
+name = "copydesk-api"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+# Keep variables set in the dashboard (GOOGLE_CLIENT_IDS, TRUSTED_KEYS) when deploying with wrangler.
+keep_vars = true
+
+routes = [{ pattern = "copydesk-api.mehrzad.pk", custom_domain = true }]
+
+[triggers]
+crons = ["17 21 * * *"]   # 02:17 Karachi time: delete old token lines and ended sessions
+
+[vars]
+SIGNING_KEY_ID = "mt-cloud-2027"
+# Public half of the cloud signing key (the private half is the LICENCE_SIGNING_KEY secret).
+SIGNING_PUBLIC_KEY = "RLtKnAig4i747BQZzdEZ//4YCqT7bq6696rAotNOulk="
+# Comma list of Google OAuth client ids accepted as the ID token audience (the Web client id).
+GOOGLE_CLIENT_IDS = "not-set"
+# JSON map of other trusted licence keys, e.g. the offline admin tool's key: {"mt-2027": "<base64>"}
+TRUSTED_KEYS = "{}"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "copydesk-db"
+database_id = "dd4f460d-aa2b-4895-8c6a-28102a5dcdf5"

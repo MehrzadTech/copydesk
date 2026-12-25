@@ -1,0 +1,93 @@
+{
+  "category": {"id": "education", "name_en": "School, college and university", "name_ur": "تعلیمی"},
+  "templates": [
+    {
+      "id": "edu-parent-consent-en", "language": "en", "title": "Parent consent for school trip",
+      "keywords": "consent parent permission trip school",
+      "fields": [
+        {"key": "school_name", "label": "School name"},
+        {"key": "parent", "label": "Parent / guardian"},
+        {"key": "student", "label": "Student"},
+        {"key": "class", "label": "Class"},
+        {"key": "activity", "label": "Trip / activity"},
+        {"key": "activity_date", "label": "Date of activity", "type": "date"},
+        {"key": "phone", "label": "Parent mobile"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "{school_name}\n\n# Parent consent form\n\nI, {parent}, parent / guardian of {student} of class {class}, allow my child to take part in {activity} on {activity_date}.\n\nEmergency contact: {phone}\n\nSignature of parent: ______________\nDate: {date}"
+    },
+    {
+      "id": "edu-parent-consent-ur", "language": "ur", "title": "اجازت نامہ والدین (سکول ٹرپ)",
+      "keywords": "consent parent permission trip ijazat اجازت نامہ",
+      "fields": [
+        {"key": "school_name", "label": "سکول کا نام"},
+        {"key": "parent", "label": "والد / سرپرست"},
+        {"key": "student", "label": "طالب علم"},
+        {"key": "class", "label": "جماعت"},
+        {"key": "activity", "label": "سرگرمی"},
+        {"key": "activity_date", "label": "تاریخ", "type": "date"},
+        {"key": "phone", "label": "موبائل"}
+      ],
+      "body": "{school_name}\n\n# اجازت نامہ والدین\n\nمیں {parent} اپنے بچے / بچی {student} جماعت {class} کو مورخہ {activity_date} کو {activity} میں شرکت کی اجازت دیتا ہوں۔\n\nہنگامی رابطہ: {phone}\n\nدستخط والد / سرپرست: ______________"
+    },
+    {
+      "id": "edu-school-character-en", "language": "en", "title": "Character certificate (on the school's own letterhead)",
+      "keywords": "character certificate school leaving",
+      "fields": [
+        {"key": "school_name", "label": "School name (your client school)"},
+        {"key": "school_address", "label": "School address"},
+        {"key": "student", "label": "Student name"},
+        {"key": "father", "label": "Father name"},
+        {"key": "class", "label": "Class"},
+        {"key": "session", "label": "Session"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "{school_name}\n{school_address}\n\n# Character certificate\n\nThis is to certify that {student}, son / daughter of {father}, studied in class {class} at this school during session {session}. To the best of our knowledge, he / she bears a good moral character.\n\nHead of institution\n(signature and school stamp)\n\nDate: {date}\n\n(For the school's own use. Issued and signed by the school, not by the shop.)"
+    },
+    {
+      "id": "edu-bonafide-request-en", "language": "en", "title": "Bonafide letter request (university)",
+      "keywords": "bonafide letter request university student",
+      "fields": [
+        {"key": "officer", "label": "To", "default": "The Registrar"},
+        {"key": "university", "label": "University / college"},
+        {"key": "name", "label": "Student name"},
+        {"key": "program", "label": "Programme"},
+        {"key": "reg_no", "label": "Registration number"},
+        {"key": "purpose", "label": "Purpose", "default": "a scholarship application"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\n{officer},\n{university}.\n\n# Subject: Request for bonafide student letter\n\nSir / Madam,\n\nI am a student of {program}, registration number {reg_no}. Please issue a bonafide student letter, which I need for {purpose}.\n\nThank you.\n\n{name}\nDate: {date}"
+    },
+    {
+      "id": "edu-transcript-request-en", "language": "en", "title": "Transcript / degree request",
+      "keywords": "transcript degree request university controller examinations",
+      "fields": [
+        {"key": "officer", "label": "To", "default": "The Controller of Examinations"},
+        {"key": "university", "label": "University"},
+        {"key": "name", "label": "Name"},
+        {"key": "father", "label": "Father name"},
+        {"key": "program", "label": "Programme"},
+        {"key": "year", "label": "Year of passing"},
+        {"key": "roll_no", "label": "Roll / registration number"},
+        {"key": "item", "label": "Document needed", "default": "transcript"},
+        {"key": "phone", "label": "Mobile"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\n{officer},\n{university}.\n\n# Subject: Request for {item}\n\nSir / Madam,\n\nI, {name}, son / daughter of {father}, passed {program} in {year} with roll / registration number {roll_no}. Please issue my {item}. The fee receipt is attached.\n\n{name}\nMobile: {phone}\nDate: {date}"
+    },
+    {
+      "id": "edu-migration-noc-en", "language": "en", "title": "Migration / NOC request (college)",
+      "keywords": "migration noc college transfer",
+      "fields": [
+        {"key": "principal", "label": "To", "default": "The Principal"},
+        {"key": "college", "label": "College"},
+        {"key": "name", "label": "Student name"},
+        {"key": "class", "label": "Class"},
+        {"key": "new_college", "label": "Moving to"},
+        {"key": "reason", "label": "Reason"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\n{principal},\n{college}.\n\n# Subject: Request for migration / NOC\n\nSir / Madam,\n\nI am a student of class {class}. Because of {reason}, I wish to move to {new_college}. Please issue my migration certificate / NOC.\n\n{name}\nDate: {date}"
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+ "public_key": "SEkDQw7nL2LETfeDJmIR35e31h97cLw/4A2UXAbFDV0=",
+ "signed": {
+  "body": {
+   "shop_id": "JAC-0001",
+   "shop_name": "Talani Photostate",
+   "machine_fingerprint": "ABCD-EFGH-IJKL-MNOP",
+   "plan": "counter",
+   "modules": [
+    "id_copy",
+    "pvc_copy",
+    "passport",
+    "portal",
+    "scan_pdf",
+    "print_inbox",
+    "ledger",
+    "forms",
+    "urdu"
+   ],
+   "issued_on": "2026-12-25",
+   "valid_until": "2027-12-25",
+   "grace_days": 15,
+   "issuer_key_id": "mt-cloud-2027",
+   "licence_id": "lic_LF85dyTgBPnBL3ks"
+  },
+  "signature": "aelWsb9opQzitm50C+ynOAtL7z+iT3ZDRrbkXoDOy1eiV4t/R95WZYCYkIju+dX6heTKBZnXuUVPgvtQs9kwBw=="
+ },
+ "code": "CDL1-PCOD2-UG3J3-BEAFH-4CVZV-42LDF-FLKKC-IPWR4-EPOIE-4VRMY-ZWZLX-FNV3L-OWML3-IEX63-WWBRX-RGGNT-WMTTG-B5VUK-G2I65-QLNKS-GTRBA-VD75H-SGKFK-ANYGI-ZJODC-SDBAY-CZM7H-MXRK5-MGILF-WBQBK-SMGZO-LENDB-WLQLU-VW43J-ECCH7-FQPYO-N5XOX-36HQ7-A2AZH-27IZR-QRIAW-LBBAU-RBZNG-M7MZS-FTVQA-NUTX4-AKBCV-JX7ZV-EOTQQ-DNJSW-3J5KT-NGFYI-7EJMK-FGTOH-TT5WE-EXNP2-Q2AII-I2F37-VEN2K-KYCAE-4UYHD-4AXAY-Y4ENE-PS3VY-RIX4G-5U4IY-EYIMC-DQLJ6-IJHF4-KUN2H-JEYLR-UEEGF-BWA3J-HP447-UFIMT-GXDIO-KQZCC-QR2D5-7ZOLH-BQJHM-FCFE4-UDQ62-5KCTN-MZDDL-FG3WJ-IBQOA-EMF4S-DMTX3-FWYRG-4ZTN2-VPV4S-D5WKU-J6JLC-GR35H-O6PU2-PRLFT-TLGHK-OW4VB-A2R2N-TPZ3O-CTZH3-XSL4W-XGJPZ-ODU5V-5DRPF-S3GZ5-MUVLS-4NPN3-RWGZR-HUZNX-6ZK6X-QPB27-RR3UX-OM",
+ "renewed": {
+  "body": {
+   "shop_id": "JAC-0001",
+   "shop_name": "Talani Photostate",
+   "machine_fingerprint": "ABCD-EFGH-IJKL-MNOP",
+   "plan": "pro",
+   "modules": [
+    "id_copy",
+    "pvc_copy",
+    "passport",
+    "portal",
+    "scan_pdf",
+    "print_inbox",
+    "ledger",
+    "forms",
+    "urdu",
+    "phase2",
+    "phase3"
+   ],
+   "issued_on": "2026-12-25",
+   "valid_until": "2028-12-25",
+   "grace_days": 15,
+   "issuer_key_id": "mt-cloud-2027",
+   "licence_id": "lic_LF85dyTgBPnBL3ks"
+  },
+  "signature": "DYRiRaTnRoK9+ydUSR2OkQSNcPaDq7SCP+L0M7gRCj/u08MxAH2/Msz1rRS1kkz8k8xeAaYxS3RTkOPJwOKJCA=="
+ }
+}

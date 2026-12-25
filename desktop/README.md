@@ -1,0 +1,132 @@
+# CopyDesk — photostate shop counter software (Windows desktop)
+
+CopyDesk turns the shop PC into a fast, offline counter: ID card copies at true size and
+back-to-back, passport photos with a white background, portal photo/signature resizing to the
+exact pixel and KB limit, scan to PDF, PVC copies of school/staff cards (official cards
+refused), a print inbox for WhatsApp files, an English/Urdu/Sindhi forms library, tokens and
+job tickets, udhaar ledger and daily cash close. Made by Mehrzad Technologies.
+CopyDesk is not affiliated with any government body.
+
+This folder is the `copydesk` monorepo with the desktop app built:
+
+```
+copydesk/
+  desktop/          Windows app (Python + PySide6)       ← this release
+  shared/           SQL schemas and the forms library (used by desktop, Android and web)
+  admin-tools/      licence and update-pack signing — Mehrzad Technologies only
+  docs/             ARCHITECTURE.md: architecture, data model and screen flow
+```
+
+## 1. Run it on Windows 10/11 (from source)
+
+Install Python 3.12 (64-bit) from python.org, ticking "Add python.exe to PATH". Then in
+PowerShell:
+
+```powershell
+cd copydesk\desktop
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
+
+`python main.py --demo` starts with a throwaway data folder, handy for trying things out.
+Real shop data lives in `%LOCALAPPDATA%\CopyDesk` (shop.db, catalog.db, workspace, backups,
+licence.mzl).
+
+## 2. Licences (one-time setup at Mehrzad Technologies)
+
+CopyDesk only trusts licences signed with your private key. Before the first run:
+
+```powershell
+cd copydesk\admin-tools
+python licence_tool.py init-keys --key-id mt-2027
+```
+
+This keeps the private key in `admin-tools\keys\` (keep it offline, back it up, never ship it)
+and adds the public key to `desktop\app\licence\issuer_keys.json`.
+
+For each shop PC:
+1. Start CopyDesk. The setup wizard shows the **machine code** (e.g. `ABCD-EFGH-IJKL-MNOP`).
+2. Issue the licence:
+   `python licence_tool.py issue --key-id mt-2027 --machine ABCD-EFGH-IJKL-MNOP --shop-id JCB-0001 --shop-name "Shop name" --plan counter --months 12`
+   (plans: `id_desk`, `counter`, `pro`, `trial` with `--days 14`).
+3. Send the printed licence code (starts `CDL1-`) on WhatsApp, or the `.mzl` file by USB/AnyDesk.
+   The shop pastes or loads it on the Activate step, or later in Settings › Licence.
+
+Rules built in: 15-day grace after expiry with a banner, then new jobs lock while the ledger,
+statements and backups stay open; a clock moved back more than 2 days is refused; an edited
+licence or one for another PC is refused.
+
+## 3. Daily use (the screens)
+
+* **Counter** — token queue, job tiles, today's cash, and the job ticket (add items, take
+  cash/JazzCash/Easypaisa/Raast/bank payment, move the rest to udhaar, ready, delivered,
+  print ticket with the consent line, delete files now).
+* **ID copy** — capture front and back (phone QR, scanner, webcam or file); edges are found,
+  perspective fixed and the card cropped to 85.6 × 54 mm (ID-1), 105 × 74 or 125 × 88 mm.
+  Up to 10 cards per side; backs are placed at 210 − x − w so they land behind the fronts;
+  optional "For … only, date" stamp; Print, PDF or editable .docx. Print the calibration
+  sheet once per printer and enter the offsets in Settings.
+* **Passport photo** — face guide with checks (no face, tilt, shadow, eyes), white
+  background, nudge/zoom, 35 × 45 mm and other sizes, sheets of 4/6/8/12 on A4, 4×6 or 5×7.
+* **Portal presets** — pick the portal, then size each item to its pixel and KB limit;
+  files are named and saved in the token folder. Preset limits ship as examples marked
+  "check" until confirmed in an update pack; a custom size is always available.
+* **Scan to PDF** — pages from any source, cleaned (deskew, shadows, B&W/grey/colour),
+  reordered by drag, merged into one PDF with an optional KB limit.
+* **PVC copy** — school, staff, club, business and event cards only. Green CNIC-style
+  layouts and machine-readable zones are refused, logged, and offered as a paper copy.
+* **Print inbox** — new files from the WhatsApp Desktop download folder, other watched
+  folders and USB drives, grouped by arrival, with pages and price; print and add to the ticket.
+* **Forms** — 25 starter templates (applications, affidavit text, office/HR, school,
+  college/university, jobs, utilities) in English, Urdu and Sindhi, searchable in Roman Urdu;
+  fill the blanks, preview, PDF/.docx/print. Phonetic Urdu/Sindhi typing built in.
+* **Urdu typing** — phonetic keyboard pad, PDF/.docx.
+* **Ledger** — customers, balances, payments, udhaar, owner adjustments, statement PDF.
+* **Cash close** — expected vs counted cash, digital and udhaar totals, summary PDF and a
+  backup.
+* **Settings (owner PIN)** — shop, prices, staff and PINs, printers and duplex profiles,
+  scanner, watched folders, privacy (auto-delete 1–72 h, screen lock), backup/restore with the
+  recovery code, licence, update packs, audit log.
+
+Phone capture: Pair a phone from any capture panel; the phone scans the QR and opens a page
+served by the PC on the shop Wi-Fi/hotspot (no internet). Allow CopyDesk through Windows
+Firewall for private networks (the installer adds this rule).
+
+## 4. Tests
+
+```powershell
+pip install -r requirements-dev.txt
+python -m pytest -q tests
+```
+
+65 tests cover layout maths (duplex mirroring, fit on page), card detection, KB targeting,
+PDF size targets, licence signing/grace/clock rules, counter/ledger/cash-close totals, purge,
+encrypted backup/restore, forms, PVC block, signed update packs, the phone upload server and
+a headless open of every screen.
+
+## 5. Build the .exe and installer
+
+```powershell
+cd copydesk\desktop
+installer\build.bat
+```
+
+This runs the tests, builds `dist\CopyDesk\CopyDesk.exe` with PyInstaller
+(`installer\copydesk.spec`) and, if Inno Setup 6 is installed, compiles
+`installer\copydesk.iss` into `dist\CopyDesk-Setup-0.1.0.exe`. Silent install over AnyDesk:
+`CopyDesk-Setup-0.1.0.exe /VERYSILENT /NORESTART`. The plan suggests Nuitka for harder-to-read
+builds; PyInstaller is used here because it is simpler to get working first.
+
+## 6. Privacy rules in the code
+
+Scans and PDFs live only in the job workspace and are deleted 24 hours after the job (owner
+can choose 1–72 hours, never off); no CNIC number field, no OCR of ID numbers, no search by
+ID; consent line on every ticket; owner PIN and audit entry for exports; screen locks when
+idle; backups never contain ID images.
+
+## 7. Known limits of v0.1
+
+See the end of `docs/ARCHITECTURE.md`. Real scanners, printers, duplex alignment on actual
+paper, webcams and the Windows-only code paths need testing on shop PCs before the pilot.

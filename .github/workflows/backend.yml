@@ -1,0 +1,49 @@
+name: Cloud backend
+
+on:
+  push:
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: API tests (Worker + local D1)
+        run: npm test
+
+  live-smoke:
+    # Checks the deployed API answers (read-only; no admin token needed).
+    runs-on: ubuntu-latest
+    steps:
+      - name: Health, database and signing
+        run: |
+          set -e
+          for base in https://copydesk-api.mehrzad.pk https://copydesk-api.mehrzadtechnologies.workers.dev; do
+            echo "== $base"
+            curl -fsS "$base/v1/health" | tee /tmp/h.json; echo
+            grep -q '"database":true' /tmp/h.json
+            grep -q '"licence_signing":true' /tmp/h.json
+            curl -fsS "$base/v1/licence-keys"; echo
+            code=$(curl -s -o /tmp/a.json -w '%{http_code}' -H 'content-type: application/json' \
+              -d '{"activation_key":"short","machine_code":"ABCD-EFGH-IJKL-MNOP"}' "$base/v1/desktop/activate")
+            cat /tmp/a.json; echo; test "$code" = 400
+            code=$(curl -s -o /tmp/c.json -w '%{http_code}' -H 'content-type: application/json' \
+              -d '{"licence":{"body":{"shop_id":"X","shop_name":"X","machine_fingerprint":"ABCD-EFGH-IJKL-MNOP","plan":"trial","modules":[],"issued_on":"2026-01-01","valid_until":"2026-02-01","grace_days":15,"issuer_key_id":"nobody"},"signature":"AA=="},"machine_code":"ABCD-EFGH-IJKL-MNOP"}' \
+              "$base/v1/desktop/checkin")
+            cat /tmp/c.json; echo; test "$code" = 200; grep -q '"status":"unknown"' /tmp/c.json
+            test "$(curl -s -o /dev/null -w '%{http_code}' "$base/v1/owner/me")" = 401
+            test "$(curl -s -o /dev/null -w '%{http_code}' "$base/v1/admin/shops")" -ge 401
+          done

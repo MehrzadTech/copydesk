@@ -1,0 +1,42 @@
+{
+  "category": {"id": "affidavits", "name_en": "Affidavits and undertakings (text only)", "name_ur": "حلف نامے"},
+  "templates": [
+    {
+      "id": "aff-loss-documents-en", "language": "en", "title": "Affidavit text: loss of documents", "paper": "Legal",
+      "keywords": "affidavit halaf nama loss documents stamp paper",
+      "fields": [
+        {"key": "deponent", "label": "Name of deponent"},
+        {"key": "relation", "label": "Son / daughter / wife of"},
+        {"key": "address", "label": "Address", "type": "multiline"},
+        {"key": "document", "label": "Document lost"},
+        {"key": "issued_by", "label": "Issued by"},
+        {"key": "lost_date", "label": "Date lost", "type": "date"}
+      ],
+      "body": "# AFFIDAVIT\n\nI, {deponent}, son / daughter / wife of {relation}, resident of {address}, do hereby state on oath as under:\n\n1. That my {document}, issued by {issued_by}, was lost on or about {lost_date}.\n\n2. That I have searched for it but could not find it.\n\n3. That I have not pledged or handed it to anyone, and if it is found I shall return the duplicate to the issuing office.\n\n4. That this affidavit is made to obtain a duplicate of the said document.\n\nDEPONENT\n\nVerification: Verified that the contents above are true to the best of my knowledge and belief.\n\nDEPONENT\n\n(Text only. The deponent signs before an oath commissioner or notary, who attests it.)"
+    },
+    {
+      "id": "aff-loss-documents-ur", "language": "ur", "title": "حلف نامہ: دستاویز گم ہونے کا (صرف متن)", "paper": "Legal",
+      "keywords": "affidavit halaf nama loss documents حلف نامہ",
+      "fields": [
+        {"key": "deponent", "label": "حلف کنندہ کا نام"},
+        {"key": "relation", "label": "ولد / زوجہ"},
+        {"key": "address", "label": "پتہ", "type": "multiline"},
+        {"key": "document", "label": "گمشدہ دستاویز"},
+        {"key": "lost_date", "label": "تاریخ", "type": "date"}
+      ],
+      "body": "# حلف نامہ\n\nمیں کہ {deponent} ولد / زوجہ {relation} ساکن {address} حلفاً بیان کرتا ہوں کہ:\n\n۱۔ یہ کہ میری {document} مورخہ {lost_date} کو گم ہو گئی ہے۔\n\n۲۔ یہ کہ تلاش کے باوجود نہیں ملی۔\n\n۳۔ یہ کہ میں نے یہ دستاویز کسی کے پاس گروی نہیں رکھی۔ اگر اصل مل گئی تو نقل متعلقہ دفتر کو واپس کر دوں گا۔\n\nحلف کنندہ\n\nتصدیق: تصدیق کی جاتی ہے کہ مندرجہ بالا بیان میرے علم کے مطابق درست ہے۔\n\nحلف کنندہ\n\n(صرف متن۔ دستخط اوتھ کمشنر یا نوٹری کے سامنے ہوں گے، جو تصدیق کرے گا۔)"
+    },
+    {
+      "id": "aff-undertaking-en", "language": "en", "title": "Undertaking (general)",
+      "keywords": "undertaking promise iqrar nama",
+      "fields": [
+        {"key": "name", "label": "Name"},
+        {"key": "relation", "label": "Son / daughter / wife of"},
+        {"key": "to", "label": "Given to (office / institution)"},
+        {"key": "promise", "label": "I undertake that", "type": "multiline"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "# UNDERTAKING\n\nI, {name}, son / daughter / wife of {relation}, give this undertaking to {to}.\n\nI undertake that {promise}\n\nI understand that if this undertaking is broken, the office may take action under its rules.\n\nSignature: ______________\n{name}\nDate: {date}"
+    }
+  ]
+}

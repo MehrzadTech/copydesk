@@ -1,0 +1,129 @@
+{
+  "category": {"id": "applications", "name_en": "Applications (darkhwast)", "name_ur": "درخواستیں"},
+  "templates": [
+    {
+      "id": "app-student-leave-en", "language": "en", "title": "Student leave application to principal",
+      "keywords": "leave chutti rukhsat darkhwast principal school student",
+      "fields": [
+        {"key": "principal_title", "label": "To", "default": "The Principal"},
+        {"key": "school_name", "label": "School / college name"},
+        {"key": "city", "label": "City"},
+        {"key": "student_name", "label": "Student name"},
+        {"key": "class", "label": "Class / section"},
+        {"key": "roll_no", "label": "Roll number"},
+        {"key": "reason", "label": "Reason", "default": "illness"},
+        {"key": "from_date", "label": "From date", "type": "date"},
+        {"key": "to_date", "label": "To date", "type": "date"},
+        {"key": "date", "label": "Date of application", "type": "date"}
+      ],
+      "body": "To,\n{principal_title},\n{school_name},\n{city}.\n\n# Subject: Application for leave\n\nRespected Sir / Madam,\n\nWith due respect, I state that I am a student of class {class} of your institution. Due to {reason}, I am unable to attend school from {from_date} to {to_date}.\n\nKindly grant me leave for these days. I shall be very thankful to you.\n\nYours obediently,\n\n{student_name}\nClass: {class}\nRoll No: {roll_no}\nDate: {date}"
+    },
+    {
+      "id": "app-student-leave-ur", "language": "ur", "title": "رخصت کی درخواست (طالب علم)",
+      "keywords": "leave chutti rukhsat darkhwast principal school student رخصت درخواست",
+      "fields": [
+        {"key": "principal_title", "label": "بخدمت", "default": "جناب پرنسپل صاحب"},
+        {"key": "school_name", "label": "ادارے کا نام"},
+        {"key": "city", "label": "شہر"},
+        {"key": "student_name", "label": "طالب علم کا نام"},
+        {"key": "class", "label": "جماعت"},
+        {"key": "reason", "label": "وجہ", "default": "بیماری"},
+        {"key": "from_date", "label": "تاریخ سے", "type": "date"},
+        {"key": "to_date", "label": "تاریخ تک", "type": "date"},
+        {"key": "date", "label": "تاریخ", "type": "date"}
+      ],
+      "body": "بخدمت {principal_title}\n{school_name}\n{city}\n\n# عنوان: رخصت کی درخواست\n\nجنابِ عالی!\n\nگزارش ہے کہ میں آپ کے ادارے کی جماعت {class} کا طالب علم ہوں۔ {reason} کی وجہ سے مورخہ {from_date} سے {to_date} تک حاضر نہیں ہو سکوں گا۔\n\nلہٰذا مہربانی فرما کر مجھے مذکورہ ایام کی رخصت عنایت فرمائی جائے۔ عین نوازش ہوگی۔\n\nآپ کا تابعدار\n\n{student_name}\nجماعت: {class}\nتاریخ: {date}"
+    },
+    {
+      "id": "app-student-leave-sd", "language": "sd", "title": "موڪل جي درخواست (شاگرد)",
+      "keywords": "leave moukal chutti darkhwast sindhi موڪل درخواست",
+      "fields": [
+        {"key": "principal_title", "label": "جناب", "default": "هيڊ ماستر صاحب"},
+        {"key": "school_name", "label": "اسڪول جو نالو"},
+        {"key": "student_name", "label": "شاگرد جو نالو"},
+        {"key": "class", "label": "ڪلاس"},
+        {"key": "reason", "label": "سبب", "default": "بيماري"},
+        {"key": "days", "label": "ڏينهن", "default": "ٻه"},
+        {"key": "date", "label": "تاريخ", "type": "date"}
+      ],
+      "body": "جناب {principal_title}\n{school_name}\n\n# موڪل جي درخواست\n\nسائين!\n\nعرض ته آئون اوهان جي اسڪول جي ڪلاس {class} جو شاگرد آهيان. {reason} سبب {days} ڏينهن اسڪول نه اچي سگهندس.\n\nمهرباني ڪري مون کي {days} ڏينهن جي موڪل ڏني وڃي.\n\nاوهان جو فرمانبردار\n{student_name}\nتاريخ: {date}"
+    },
+    {
+      "id": "app-lost-document-police-en", "language": "en", "title": "Application to SHO: report of lost document",
+      "keywords": "sho police lost gum report thana application",
+      "fields": [
+        {"key": "police_station", "label": "Police station"},
+        {"key": "applicant_name", "label": "Applicant name"},
+        {"key": "father_name", "label": "Father / husband name"},
+        {"key": "address", "label": "Address", "type": "multiline"},
+        {"key": "phone", "label": "Mobile number"},
+        {"key": "document", "label": "Document lost", "default": "my original matriculation certificate"},
+        {"key": "place", "label": "Where it was lost"},
+        {"key": "lost_date", "label": "Date lost", "type": "date"},
+        {"key": "date", "label": "Date of application", "type": "date"}
+      ],
+      "body": "To,\nThe SHO,\nPolice Station {police_station}.\n\n# Subject: Report of lost document\n\nSir,\n\nI, {applicant_name}, son / daughter / wife of {father_name}, resident of {address}, state that on {lost_date} I lost {document} near {place}. I searched for it but could not find it.\n\nI request that this loss be entered in your record so that I can apply for a duplicate.\n\nApplicant\n\n{applicant_name}\nMobile: {phone}\nDate: {date}"
+    },
+    {
+      "id": "app-lost-document-police-ur", "language": "ur", "title": "گمشدگی کی رپورٹ کی درخواست (ایس ایچ او)",
+      "keywords": "sho police lost gum report thana گمشدگی تھانہ",
+      "fields": [
+        {"key": "police_station", "label": "تھانہ"},
+        {"key": "applicant_name", "label": "درخواست گزار کا نام"},
+        {"key": "father_name", "label": "ولدیت / زوجیت"},
+        {"key": "address", "label": "پتہ", "type": "multiline"},
+        {"key": "phone", "label": "موبائل نمبر"},
+        {"key": "document", "label": "گمشدہ دستاویز", "default": "میٹرک کی اصل سند"},
+        {"key": "place", "label": "جگہ"},
+        {"key": "lost_date", "label": "گمشدگی کی تاریخ", "type": "date"},
+        {"key": "date", "label": "تاریخ", "type": "date"}
+      ],
+      "body": "بخدمت جناب ایس ایچ او صاحب\nتھانہ {police_station}\n\n# عنوان: گمشدگی کی رپورٹ درج کرنے کی درخواست\n\nجنابِ عالی!\n\nگزارش ہے کہ میں {applicant_name} ولد / زوجہ {father_name} ساکن {address} مورخہ {lost_date} کو {place} کے قریب اپنی {document} کھو بیٹھا ہوں۔ تلاش کے باوجود نہیں ملی۔\n\nلہٰذا استدعا ہے کہ اس گمشدگی کو اپنے ریکارڈ میں درج فرمایا جائے تاکہ میں نقل کے لیے درخواست دے سکوں۔\n\nدرخواست گزار\n{applicant_name}\nموبائل: {phone}\nتاریخ: {date}"
+    },
+    {
+      "id": "app-bill-correction-en", "language": "en", "title": "Application for electricity bill correction",
+      "keywords": "wapda k-electric bill correction meter reading sdo application",
+      "fields": [
+        {"key": "officer", "label": "To", "default": "The SDO / Customer Services Manager"},
+        {"key": "company", "label": "Company / office"},
+        {"key": "consumer_name", "label": "Consumer name"},
+        {"key": "reference", "label": "Reference / account number"},
+        {"key": "address", "label": "Address", "type": "multiline"},
+        {"key": "month", "label": "Bill month"},
+        {"key": "problem", "label": "What is wrong", "type": "multiline", "default": "The bill shows more units than the meter reading."},
+        {"key": "phone", "label": "Mobile number"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\n{officer},\n{company}.\n\n# Subject: Correction of electricity bill for {month}\n\nSir,\n\nI am the consumer of the connection with reference / account number {reference} at {address}. {problem}\n\nI request you to check the meter and correct the bill. A copy of the bill is attached.\n\nYours faithfully,\n\n{consumer_name}\nMobile: {phone}\nDate: {date}"
+    },
+    {
+      "id": "app-bill-correction-ur", "language": "ur", "title": "بجلی کے بل کی درستی کی درخواست",
+      "keywords": "wapda k-electric bill correction بل درستی",
+      "fields": [
+        {"key": "officer", "label": "بخدمت", "default": "جناب ایس ڈی او صاحب"},
+        {"key": "company", "label": "دفتر"},
+        {"key": "consumer_name", "label": "صارف کا نام"},
+        {"key": "reference", "label": "ریفرنس / اکاؤنٹ نمبر"},
+        {"key": "address", "label": "پتہ", "type": "multiline"},
+        {"key": "month", "label": "بل کا مہینہ"},
+        {"key": "phone", "label": "موبائل نمبر"},
+        {"key": "date", "label": "تاریخ", "type": "date"}
+      ],
+      "body": "بخدمت {officer}\n{company}\n\n# عنوان: ماہ {month} کے بل کی درستی کی درخواست\n\nجنابِ عالی!\n\nگزارش ہے کہ میں ریفرنس / اکاؤنٹ نمبر {reference} کا صارف ہوں، پتہ {address}۔ اس ماہ کا بل میٹر ریڈنگ سے زیادہ آیا ہے۔\n\nلہٰذا استدعا ہے کہ میٹر کی جانچ کرا کے بل درست کیا جائے۔ بل کی نقل لف ہے۔\n\nالعارض\n{consumer_name}\nموبائل: {phone}\nتاریخ: {date}"
+    },
+    {
+      "id": "app-bank-statement-en", "language": "en", "title": "Application to bank manager for account statement",
+      "keywords": "bank manager statement account application",
+      "fields": [
+        {"key": "bank_branch", "label": "Bank and branch"},
+        {"key": "holder_name", "label": "Account holder"},
+        {"key": "account_title", "label": "Account title"},
+        {"key": "period", "label": "Statement period", "default": "1 January to 31 December"},
+        {"key": "purpose", "label": "Purpose", "default": "visa application"},
+        {"key": "phone", "label": "Mobile number"},
+        {"key": "date", "label": "Date", "type": "date"}
+      ],
+      "body": "To,\nThe Branch Manager,\n{bank_branch}.\n\n# Subject: Request for account statement\n\nDear Sir / Madam,\n\nI hold an account titled {account_title} at your branch. Please issue my account statement for the period {period}, which I need for {purpose}.\n\nThank you.\n\n{holder_name}\nMobile: {phone}\nDate: {date}\n\n(Account number to be written by the account holder.)"
+    }
+  ]
+}

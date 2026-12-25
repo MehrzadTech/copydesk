@@ -1,0 +1,127 @@
+-- CopyDesk cloud database (Cloudflare D1). See docs/BACKEND_ARCHITECTURE.md.
+-- Never add columns for scans, photos, ID numbers, form values or customer phone numbers.
+
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL DEFAULT '',
+  google_sub TEXT UNIQUE,
+  created_at TEXT NOT NULL,
+  last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  device_name TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  last_used_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account_id);
+
+CREATE TABLE IF NOT EXISTS shops (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  city TEXT NOT NULL DEFAULT '',
+  area_type TEXT NOT NULL DEFAULT '',
+  plan TEXT NOT NULL DEFAULT 'counter',
+  owner_email TEXT NOT NULL DEFAULT '',
+  account_id TEXT REFERENCES accounts(id),
+  ledger_sync INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shops_owner_email ON shops(owner_email);
+CREATE INDEX IF NOT EXISTS shops_account ON shops(account_id);
+
+CREATE TABLE IF NOT EXISTS licences (
+  id TEXT PRIMARY KEY,
+  shop_id TEXT NOT NULL REFERENCES shops(id),
+  plan TEXT NOT NULL,
+  modules TEXT NOT NULL,
+  issued_on TEXT NOT NULL,
+  valid_until TEXT NOT NULL,
+  grace_days INTEGER NOT NULL DEFAULT 15,
+  machine_hash TEXT,
+  activation_key_hash TEXT UNIQUE,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+  key_id TEXT NOT NULL DEFAULT '',
+  transfers INTEGER NOT NULL DEFAULT 0,
+  activated_at TEXT,
+  last_checkin_at TEXT,
+  app_version TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS licences_shop ON licences(shop_id);
+
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY,
+  shop_id TEXT NOT NULL REFERENCES shops(id),
+  licence_id TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('desktop','capture')),
+  name TEXT NOT NULL DEFAULT '',
+  token_hash TEXT UNIQUE,
+  app_version TEXT NOT NULL DEFAULT '',
+  last_seen TEXT,
+  created_at TEXT NOT NULL,
+  removed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS devices_shop ON devices(shop_id);
+
+CREATE TABLE IF NOT EXISTS daily_totals (
+  shop_id TEXT NOT NULL REFERENCES shops(id),
+  day TEXT NOT NULL,
+  jobs INTEGER NOT NULL DEFAULT 0,
+  delivered INTEGER NOT NULL DEFAULT 0,
+  billed INTEGER NOT NULL DEFAULT 0,
+  opening INTEGER NOT NULL DEFAULT 0,
+  cash_in INTEGER NOT NULL DEFAULT 0,
+  cash_out INTEGER NOT NULL DEFAULT 0,
+  digital_in INTEGER NOT NULL DEFAULT 0,
+  new_udhaar INTEGER NOT NULL DEFAULT 0,
+  udhaar_received INTEGER NOT NULL DEFAULT 0,
+  udhaar_total INTEGER NOT NULL DEFAULT 0,
+  closed INTEGER NOT NULL DEFAULT 0,
+  counted INTEGER,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (shop_id, day)
+);
+
+-- Token lines: services and money only. No customer name, purpose, phone or file.
+CREATE TABLE IF NOT EXISTS token_lines (
+  shop_id TEXT NOT NULL REFERENCES shops(id),
+  day TEXT NOT NULL,
+  token_no INTEGER NOT NULL,
+  time TEXT NOT NULL DEFAULT '',
+  services TEXT NOT NULL DEFAULT '',
+  total INTEGER NOT NULL DEFAULT 0,
+  paid INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'waiting',
+  PRIMARY KEY (shop_id, day, token_no)
+);
+
+-- Opt-in ledger sync: display name and balance only.
+CREATE TABLE IF NOT EXISTS ledger_sync (
+  shop_id TEXT NOT NULL REFERENCES shops(id),
+  display_name TEXT NOT NULL,
+  balance INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (shop_id, display_name)
+);
+
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  window_start INTEGER NOT NULL
+);

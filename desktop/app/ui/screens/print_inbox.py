@@ -1,0 +1,180 @@
+"""Print inbox: files from WhatsApp Desktop, USB drives and hot folders, with pages and price."""
+from __future__ import annotations
+
+import time
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QSpinBox, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
+
+from ...devices import folder_watch as FW
+from ...devices import printers
+from ...modules.bills import counter as C
+from .. import theme as T
+from ..dialogs import PrintOptions
+
+
+class PrintInboxScreen(QWidget):
+    def __init__(self, ctx, go):
+        super().__init__()
+        self.ctx, self.go = ctx, go
+        self.files: list[FW.InboxFile] = []
+        self.done: set[str] = set()
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 16, 20, 16)
+        top = QHBoxLayout()
+        top.addWidget(T.page_header("Print inbox", "New files customers sent to WhatsApp Desktop, plus USB drives. "
+                                    "Files that arrived together are grouped."), 1)
+        self.window = QComboBox()
+        for h, t in ((2, "Last 2 hours"), (8, "Today (8 h)"), (24, "Last 24 hours")):
+            self.window.addItem(t, h)
+        self.window.setCurrentIndex(1)
+        self.window.currentIndexChanged.connect(self.rescan)
+        self.usb = QCheckBox("Include USB drives")
+        self.usb.setChecked(True)
+        top.addWidget(self.window)
+        top.addWidget(self.usb)
+        top.addWidget(T.button("Refresh", "", self.rescan))
+        root.addLayout(top)
+        c, l = T.card()
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["✓", "Arrived", "File", "Type", "Pages", "Colour", "Price"])
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().hide()
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.itemChanged.connect(self._totals)
+        l.addWidget(self.table, 1)
+        bottom = QHBoxLayout()
+        self.folders = T.label("", "Muted", wrap=True)
+        bottom.addWidget(self.folders, 1)
+        self.total = T.label("", "H2")
+        bottom.addWidget(self.total)
+        bottom.addWidget(T.button("Open file", "", self._open))
+        bottom.addWidget(T.button("Add to ticket only", "", lambda: self._go(print_=False)))
+        bottom.addWidget(T.button("Print selected", "primary", lambda: self._go(print_=True)))
+        l.addLayout(bottom)
+        root.addWidget(c, 1)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.rescan)
+
+    def showEvent(self, e):
+        self.rescan()
+        self.timer.start(5000)
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        self.timer.stop()
+        super().hideEvent(e)
+
+    def _folders(self) -> list[str]:
+        f = list(self.ctx.db.get("watch_folders", []) or [])
+        if self.usb.isChecked():
+            f += FW.removable_drives()
+        return f
+
+    def rescan(self):
+        folders = self._folders()
+        self.folders.setText("Watching: " + ("; ".join(folders) if folders else "no folders. Add them in Settings."))
+        since = time.time() - self.window.currentData() * 3600
+        files = FW.scan_folders(folders, since)
+        keys = [str(f.path) for f in files]
+        if keys == [str(f.path) for f in self.files]:
+            return
+        checked = {self.table.item(r, 2).data(Qt.ItemDataRole.UserRole) for r in range(self.table.rowCount())
+                   if self.table.item(r, 0) and self.table.item(r, 0).checkState() == Qt.CheckState.Checked}
+        self.files = files
+        self.table.setRowCount(0)
+        for gi, group in enumerate(FW.group_by_arrival(files)):
+            for f in group:
+                r = self.table.rowCount()
+                self.table.insertRow(r)
+                chk = QTableWidgetItem()
+                chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                chk.setCheckState(Qt.CheckState.Checked if str(f.path) in checked else Qt.CheckState.Unchecked)
+                self.table.setItem(r, 0, chk)
+                arr = QTableWidgetItem(datetime.fromtimestamp(f.mtime).strftime("%H:%M") + f"  (group {gi + 1})")
+                self.table.setItem(r, 1, arr)
+                name = QTableWidgetItem(("✔ " if str(f.path) in self.done else "") + f.path.name)
+                name.setData(Qt.ItemDataRole.UserRole, str(f.path))
+                name.setToolTip(str(f.path))
+                self.table.setItem(r, 2, name)
+                self.table.setItem(r, 3, QTableWidgetItem(f.kind))
+                sp = QSpinBox()
+                sp.setRange(1, 999)
+                sp.setValue(f.pages or 1)
+                if f.pages is None:
+                    sp.setToolTip("Page count unknown for this type; set it before printing.")
+                    sp.setStyleSheet(f"border: 1px solid {T.WARN};")
+                sp.valueChanged.connect(self._totals)
+                self.table.setCellWidget(r, 4, sp)
+                col = QCheckBox()
+                col.toggled.connect(self._totals)
+                self.table.setCellWidget(r, 5, col)
+                self.table.setItem(r, 6, QTableWidgetItem(""))
+        self._totals()
+
+    def _rows(self, only_checked=True):
+        for r in range(self.table.rowCount()):
+            if only_checked and self.table.item(r, 0).checkState() != Qt.CheckState.Checked:
+                continue
+            path = Path(self.table.item(r, 2).data(Qt.ItemDataRole.UserRole))
+            pages = self.table.cellWidget(r, 4).value()
+            colour = self.table.cellWidget(r, 5).isChecked()
+            yield r, path, pages, colour
+
+    def _price(self, pages: int, colour: bool) -> float:
+        code = "colour_print" if colour else "bw_print"
+        try:
+            return C.unit_price(self.ctx.db, code, pages) * pages
+        except C.CounterError:
+            return 0.0
+
+    def _totals(self, *_):
+        total = 0.0
+        for r, _, pages, colour in self._rows(False):
+            p = self._price(pages, colour)
+            it = self.table.item(r, 6)
+            if it:
+                it.setText(C.money(p))
+        for _, _, pages, colour in self._rows(True):
+            total += self._price(pages, colour)
+        self.total.setText(f"Selected: {C.money(total)}")
+
+    def _open(self):
+        r = self.table.currentRow()
+        if r >= 0:
+            from PySide6.QtCore import QUrl  # noqa: PLC0415
+            from PySide6.QtGui import QDesktopServices  # noqa: PLC0415
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.table.item(r, 2).data(Qt.ItemDataRole.UserRole)))
+
+    def _go(self, print_: bool):
+        rows = list(self._rows(True))
+        if not rows:
+            T.warn(self, "Tick the files first.")
+            return
+        o = None
+        if print_:
+            dlg = PrintOptions(self.ctx, self, colour=any(c for *_, c in rows))
+            if not dlg.exec():
+                return
+            o = dlg.opts
+        errors = []
+        for r, path, pages, colour in rows:
+            try:
+                if print_:
+                    printers.print_any(path, o["printer"], colour, o["copies"])
+                    self.ctx.db.audit("print", self.ctx.staff_id, f"inbox {path.name}")
+                code = "colour_print" if colour else "bw_print"
+                n = pages * (o["copies"] if o else 1)
+                self.ctx.add_line(code, n, f"Print: {path.name[:40]}", "inbox")
+                self.done.add(str(path))
+                self.table.item(r, 0).setCheckState(Qt.CheckState.Unchecked)
+            except (printers.PrintError, C.CounterError, OSError) as e:
+                errors.append(f"{path.name}: {e}")
+        self.files = []
+        self.rescan()
+        if errors:
+            T.warn(self, "\n".join(errors))

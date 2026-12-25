@@ -1,0 +1,20 @@
+CopyDesk desktop
+Copyright (c) 2026 Mehrzad Technologies. All rights reserved.
+CopyDesk is not affiliated with any government body.
+
+Third-party software included in the installed app
+- Qt for Python (PySide6) and Qt 6 — LGPL v3. Qt is shipped as separate, replaceable DLLs.
+  Source: https://code.qt.io  Licence: https://www.gnu.org/licenses/lgpl-3.0.html
+- OpenCV — Apache 2.0
+- NumPy — BSD
+- Pillow — HPND (MIT-CMU)
+- ReportLab — BSD
+- python-docx — MIT
+- pypdf — BSD
+- cryptography — Apache 2.0 / BSD
+- aiohttp — Apache 2.0
+- qrcode — BSD
+- watchdog — Apache 2.0
+- pywin32 — PSF
+- Noto Nastaliq Urdu and Noto Naskh Arabic fonts — SIL Open Font License 1.1
+  (see assets/fonts/NOTO-FONTS-LICENSE.txt)

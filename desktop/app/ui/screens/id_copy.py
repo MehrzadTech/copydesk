@@ -1,0 +1,352 @@
+"""ID copy: capture front and back → auto-crop to true size → duplex A4 → print / PDF / .docx."""
+from __future__ import annotations
+
+from datetime import datetime
+
+import cv2
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QSpinBox,
+                               QVBoxLayout, QWidget)
+
+from ...devices import printers
+from ...modules.bills import counter as C
+from ...modules.cnic_copy import detect, layout as L
+from .. import theme as T
+from ..capture import CaptureBar
+from ..dialogs import PrintOptions
+
+KINDS = [("ID-1", "ID-1 card · CNIC, licence, student card (85.6 × 54 mm)"),
+         ("ID-2", "ID-2 card (105 × 74 mm)"),
+         ("ID-3", "ID-3 · passport data page (125 × 88 mm)"),
+         ("auto", "Detect size automatically"),
+         ("custom", "Custom size…")]
+
+
+def live_card_overlay(frame):
+    out = frame.copy()
+    c, score = detect.find_card_corners(frame)
+    if c is not None:
+        col = (76, 138, 30) if score > 0.7 else (0, 119, 199)
+        cv2.polylines(out, [c.astype(int)], True, col, 4)
+    return out
+
+
+class SideBox(QWidget):
+    def __init__(self, title: str):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.title = T.label(title, "H2")
+        self.pic = QLabel("Not captured yet")
+        self.pic.setFixedSize(300, 190)
+        self.pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pic.setStyleSheet(f"background: {T.BG}; border: 1px dashed #AEB8D6; border-radius: 8px; color: {T.MUTED};")
+        self.note = T.label("", "Muted", wrap=True)
+        lay.addWidget(self.title)
+        lay.addWidget(self.pic)
+        lay.addWidget(self.note)
+
+
+class IdCopyScreen(QWidget):
+    def __init__(self, ctx, go):
+        super().__init__()
+        self.ctx, self.go = ctx, go
+        self.raw = {"front": None, "back": None}
+        self.card = {"front": None, "back": None}
+        self.kinds = {"front": None, "back": None}
+        self.charged_for = None
+        root = QHBoxLayout(self)
+        root.setContentsMargins(20, 16, 20, 16)
+        root.setSpacing(14)
+
+        left = QVBoxLayout()
+        left.addWidget(T.page_header("ID copy", "Card on a dark mat. Front first, then back. Copies land back-to-back "
+                                     "at true size."))
+        c1, l1 = T.card(title="1. Card type")
+        self.kind = QComboBox()
+        for k, t in KINDS:
+            self.kind.addItem(t, k)
+        self.kind.currentIndexChanged.connect(self._reprocess)
+        l1.addWidget(self.kind)
+        cr = QHBoxLayout()
+        self.cw, self.ch = QDoubleSpinBox(), QDoubleSpinBox()
+        for s, v in ((self.cw, 85.6), (self.ch, 54.0)):
+            s.setRange(20, 200)
+            s.setSuffix(" mm")
+            s.setValue(v)
+            s.valueChanged.connect(self._reprocess)
+            cr.addWidget(s)
+        self.custom_row = QWidget()
+        self.custom_row.setLayout(cr)
+        self.custom_row.hide()
+        l1.addWidget(self.custom_row)
+        self.grey = QCheckBox("Greyscale copy")
+        self.grey.toggled.connect(self._reprocess)
+        l1.addWidget(self.grey)
+        left.addWidget(c1)
+
+        c2, l2 = T.card(title="2. Capture")
+        sides = QHBoxLayout()
+        self.b_front = T.button("Capturing: FRONT", "primary", lambda: self._set_side("front"))
+        self.b_back = T.button("Back", "", lambda: self._set_side("back"))
+        sides.addWidget(self.b_front)
+        sides.addWidget(self.b_back)
+        l2.addLayout(sides)
+        self.bar = CaptureBar(ctx, webcam_overlay=live_card_overlay)
+        self.bar.captured.connect(self._captured)
+        l2.addWidget(self.bar)
+        boxes = QHBoxLayout()
+        self.box = {"front": SideBox("Front"), "back": SideBox("Back")}
+        boxes.addWidget(self.box["front"])
+        boxes.addWidget(self.box["back"])
+        l2.addLayout(boxes)
+        tools = QHBoxLayout()
+        tools.addWidget(T.button("Swap sides", "ghost", self._swap))
+        tools.addWidget(T.button("Rotate back 180°", "ghost", lambda: self._rotate("back")))
+        tools.addWidget(T.button("Rotate front 180°", "ghost", lambda: self._rotate("front")))
+        tools.addStretch(1)
+        tools.addWidget(T.button("Clear", "ghost", self._clear))
+        l2.addLayout(tools)
+        left.addWidget(c2)
+        left.addStretch(1)
+        lw = QWidget()
+        lw.setLayout(left)
+        lw.setMaximumWidth(680)
+        root.addWidget(lw, 1)
+
+        c3, l3 = T.card(title="3. Layout preview", sub="A4 at print scale")
+        opts = QHBoxLayout()
+        self.mode = QComboBox()
+        self.mode.addItem("Double-sided (back behind front)", "duplex")
+        self.mode.addItem("Both sides on one page", "same_page")
+        self.mode.currentIndexChanged.connect(self._preview)
+        self.copies = QSpinBox()
+        self.copies.setRange(1, 10)
+        self.copies.setPrefix("Cards per side: ")
+        self.copies.valueChanged.connect(self._preview)
+        opts.addWidget(self.mode, 1)
+        opts.addWidget(self.copies)
+        l3.addLayout(opts)
+        st = QHBoxLayout()
+        self.stamp = QLineEdit()
+        self.stamp.setPlaceholderText("Purpose stamp, e.g. bank account (optional)")
+        self.stamp.editingFinished.connect(self._reprocess)
+        self.marks = QCheckBox("Crop marks")
+        self.marks.setChecked(True)
+        st.addWidget(self.stamp, 1)
+        st.addWidget(self.marks)
+        l3.addLayout(st)
+        pv = QHBoxLayout()
+        self.page_lbl = [QLabel(), QLabel()]
+        for lab in self.page_lbl:
+            lab.setFixedSize(230, 326)
+            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lab.setStyleSheet(f"background: white; border: 1px solid {T.LINE};")
+            pv.addWidget(lab)
+        l3.addLayout(pv)
+        self.page_cap = T.label("", "Muted")
+        l3.addWidget(self.page_cap)
+        acts = QHBoxLayout()
+        acts.addWidget(T.button("Save PDF", "", self._save_pdf))
+        acts.addWidget(T.button("Save .docx", "", self._save_docx))
+        acts.addStretch(1)
+        acts.addWidget(T.button("Print", "primary", self._print))
+        l3.addLayout(acts)
+        l3.addWidget(T.button("Printer calibration sheet…", "ghost", self._calibration))
+        root.addWidget(c3)
+        ctx.job_changed.connect(lambda _: self._load_stamp())
+
+    # ------------------------------------------------------------------
+    def showEvent(self, e):
+        self._load_stamp()
+        super().showEvent(e)
+
+    def _load_stamp(self):
+        if self.ctx.job_id:
+            self.stamp.setText(C.job(self.ctx.db, self.ctx.job_id)["purpose_stamp"])
+
+    def _set_side(self, side):
+        self.bar.side = side
+        self.b_front.setText("Capturing: FRONT" if side == "front" else "Front")
+        self.b_back.setText("Capturing: BACK" if side == "back" else "Back")
+        self.b_front.setProperty("kind", "primary" if side == "front" else "")
+        self.b_back.setProperty("kind", "primary" if side == "back" else "")
+        for b in (self.b_front, self.b_back):
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+    def _captured(self, img, side, source):
+        try:
+            folder = self.ctx.token_folder()
+        except C.CounterError as e:
+            T.warn(self, str(e))
+            return
+        raw_path = folder / f"id-{side}-raw-{datetime.now():%H%M%S}.jpg"
+        detect.save_image(str(raw_path), img)
+        self.ctx.register(raw_path, "id_scan")
+        self.raw[side] = img
+        self._process(side)
+        if side == "front" and self.raw["back"] is None:
+            self._set_side("back")
+        self._preview()
+
+    def _kind_arg(self):
+        k = self.kind.currentData()
+        self.custom_row.setVisible(k == "custom")
+        return (None if k == "auto" else k), ((self.cw.value(), self.ch.value()) if k == "custom" else None)
+
+    def _process(self, side):
+        img = self.raw[side]
+        if img is None:
+            return
+        k, custom = self._kind_arg()
+        res = detect.process_card(img, k, 300, self.grey.isChecked(), custom)
+        self.kinds[side] = res
+        out = L.apply_stamp(res.image, C.stamp_text(self.stamp.text()))
+        self.card[side] = out
+        box = self.box[side]
+        box.pic.setPixmap(T.bgr_to_pixmap(out, 300, 190))
+        if res.found:
+            box.note.setText(f"Edges found · {res.kind} {res.size_mm[0]:g} × {res.size_mm[1]:g} mm")
+        else:
+            box.note.setText("Edges not found: the whole picture is used. Retake on a darker mat for a clean crop.")
+
+    def _reprocess(self):
+        self._kind_arg()
+        if self.ctx.job_id and self.stamp.text() != C.job(self.ctx.db, self.ctx.job_id)["purpose_stamp"]:
+            C.set_purpose(self.ctx.db, self.ctx.job_id, self.stamp.text())
+        for s in ("front", "back"):
+            self._process(s)
+        self._preview()
+
+    def _swap(self):
+        self.raw["front"], self.raw["back"] = self.raw["back"], self.raw["front"]
+        self._reprocess()
+
+    def _rotate(self, side):
+        if self.raw[side] is not None:
+            self.raw[side] = cv2.rotate(self.raw[side], cv2.ROTATE_180)
+            self._process(side)
+            self._preview()
+
+    def _clear(self):
+        self.raw = {"front": None, "back": None}
+        self.card = {"front": None, "back": None}
+        for b in self.box.values():
+            b.pic.clear()
+            b.pic.setText("Not captured yet")
+            b.note.setText("")
+        for lab in self.page_lbl:
+            lab.clear()
+        self._set_side("front")
+
+    def _size(self):
+        for s in ("front", "back"):
+            if self.kinds[s]:
+                return self.kinds[s].size_mm
+        return (85.6, 54.0)
+
+    def _layout(self, opts=None):
+        size = self._size()
+        n = self.copies.value()
+        if self.mode.currentData() == "same_page":
+            per = max(1, n // 2) if size[0] < 100 else 1
+            return L.same_page_layout(min(per, 5 if size[0] < 100 else 1), size)
+        prof = opts or {}
+        dmode = prof.get("duplex") if prof.get("duplex") in ("auto_long", "auto_short", "manual_flip") else "auto_long"
+        maxn = 10 if size[0] < 100 else 3
+        return L.duplex_layout(min(n, maxn), size, dmode, prof.get("offset_x", 0.0), prof.get("offset_y", 0.0))
+
+    def _preview(self):
+        if self.card["front"] is None:
+            return
+        try:
+            lay = self._layout()
+        except ValueError as e:
+            self.page_cap.setText(str(e))
+            return
+        for i, lab in enumerate(self.page_lbl):
+            if i < len(lay.pages):
+                img = L.preview_image(lay, self.card["front"], self.card["back"], i, 2.0)
+                lab.setPixmap(T.bgr_to_pixmap(img, 230, 326))
+            else:
+                lab.clear()
+        self.page_cap.setText("Page 1: fronts · page 2: backs, mirrored for a long-edge flip"
+                              if lay.mode == "duplex" else "Front and back side by side on one page")
+
+    def _ready(self) -> bool:
+        if self.card["front"] is None:
+            T.warn(self, "Capture the front first.")
+            return False
+        return True
+
+    def _charge(self, n_pages: int):
+        key = (self.ctx.job_id, id(self.raw["front"]), id(self.raw["back"]))
+        if self.charged_for == key:
+            return
+        try:
+            self.ctx.add_line("id_copy", self.copies.value(), f"ID copy ({self._size()[0]:g} mm card)", "scanner")
+            self.charged_for = (self.ctx.job_id, id(self.raw["front"]), id(self.raw["back"]))
+        except C.CounterError as e:
+            T.warn(self, str(e))
+
+    def _out(self, ext):
+        return self.ctx.token_folder() / f"id-copy-{datetime.now():%H%M%S}.{ext}"
+
+    def _save_pdf(self, opts=None):
+        if not self._ready():
+            return None
+        out = self._out("pdf")
+        L.render_pdf(self._layout(opts), self.card["front"], self.card["back"], out, self.marks.isChecked())
+        self.ctx.register(out, "pdf")
+        self._charge(1)
+        if opts is None:
+            T.info(self, f"Saved to the token folder:\n{out}")
+        return out
+
+    def _save_docx(self):
+        if not self._ready():
+            return
+        out = self._out("docx")
+        L.render_docx(self._layout(), self.card["front"], self.card["back"], out)
+        self.ctx.register(out, "pdf")
+        self._charge(1)
+        T.info(self, f"Saved to the token folder:\n{out}")
+
+    def _print(self):
+        if not self._ready():
+            return
+        dlg = PrintOptions(self.ctx, self, duplex=self.mode.currentData() == "duplex", colour=not self.grey.isChecked())
+        if not dlg.exec():
+            return
+        o = dlg.opts
+        pdf = self._save_pdf(o)
+        if not pdf:
+            return
+        try:
+            if self.mode.currentData() == "duplex" and o["duplex"] == "manual_flip":
+                printers.print_pdf(pdf, o["printer"], o["colour"], "none", o["copies"], pages=[0])
+                T.info(self, "Fronts printed. Turn the sheet over along its LONG edge, put it back in the tray "
+                             "the same way, then press OK to print the backs.")
+                printers.print_pdf(pdf, o["printer"], o["colour"], "none", o["copies"], pages=[1])
+            else:
+                printers.print_pdf(pdf, o["printer"], o["colour"],
+                                   o["duplex"] if self.mode.currentData() == "duplex" else "none", o["copies"])
+            self.ctx.db.audit("print", self.ctx.staff_id, f"ID copy x{o['copies']} on {o['printer']}")
+        except printers.PrintError as e:
+            T.warn(self, f"{e}\n\nThe PDF is saved in the token folder.")
+
+    def _calibration(self):
+        dlg = PrintOptions(self.ctx, self, duplex=True, colour=False, title="Print calibration sheet")
+        if not dlg.exec():
+            return
+        o = dlg.opts
+        from ... import config  # noqa: PLC0415
+        out = config.data_dir() / "calibration.pdf"
+        L.calibration_pdf(out, o["duplex"] if o["duplex"] in ("auto_long", "auto_short") else "auto_long")
+        try:
+            printers.print_pdf(out, o["printer"], False, o["duplex"], 1)
+            T.info(self, "Hold the printed sheet to the light and measure how far the back cross is from the "
+                         "front cross. Enter the offsets in Settings > Devices and printers.")
+        except printers.PrintError as e:
+            T.warn(self, f"{e}\n\nCalibration sheet saved as {out}.")

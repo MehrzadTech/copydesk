@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CopyDesk capture</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #F3F5F9; color: #1B2230; }
+  header { background: #0F1B3D; color: #fff; padding: 14px 18px; font-weight: 600; }
+  main { padding: 18px; max-width: 520px; margin: auto; }
+  .card { background: #fff; border: 1px solid #DDE2EC; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  label.btn { display: block; text-align: center; background: #2447A8; color: #fff; border-radius: 10px;
+              padding: 18px; font-size: 18px; font-weight: 600; margin-top: 10px; }
+  label.btn.back { background: #1E8A4C; }
+  input[type=file] { display: none; }
+  #status { margin-top: 10px; font-size: 15px; min-height: 22px; }
+  .muted { color: #5B6478; font-size: 13px; }
+  .ur { font-family: 'Noto Nastaliq Urdu', serif; direction: rtl; font-size: 15px; }
+</style>
+</head>
+<body>
+<header>CopyDesk · phone capture</header>
+<main>
+  <div class="card">
+    <div>Lay the card on a dark surface, fill the frame and keep the phone flat.</div>
+    <div class="ur">کارڈ کو گہرے رنگ کی سطح پر رکھیں اور فون سیدھا رکھیں۔</div>
+    <label class="btn">Take FRONT photo<input id="front" type="file" accept="image/*" capture="environment"></label>
+    <label class="btn back">Take BACK photo<input id="back" type="file" accept="image/*" capture="environment"></label>
+    <label class="btn" style="background:#5B6478">Send pages / photos (many)<input id="pages" type="file" accept="image/*" multiple></label>
+    <div id="status"></div>
+  </div>
+  <div class="muted">Photos go straight to the shop PC on this Wi-Fi. Nothing is kept in this page.
+  Delete the photos from your phone's gallery after the job if your camera app saved them.</div>
+</main>
+<script>
+const KEY = "{{KEY}}";
+const st = document.getElementById("status");
+async function send(files, side) {
+  for (const f of files) {
+    st.textContent = "Sending " + side + "…";
+    const fd = new FormData();
+    fd.append("side", side);
+    fd.append("device", navigator.userAgent.slice(0, 40));
+    fd.append("file", f, f.name || ("photo-" + side + ".jpg"));
+    try {
+      const r = await fetch("/u/" + KEY, { method: "POST", body: fd });
+      const j = await r.json().catch(() => ({}));
+      st.textContent = r.ok ? ("✔ " + side + " sent to the PC") : ("✖ " + (j.error || "Not accepted. Scan the QR again."));
+    } catch (e) { st.textContent = "✖ Could not reach the PC. Check the phone is on the shop Wi-Fi."; }
+  }
+}
+for (const [id, side] of [["front","front"],["back","back"],["pages","page"]]) {
+  document.getElementById(id).addEventListener("change", e => { send(e.target.files, side); e.target.value = ""; });
+}
+</script>
+</body>
+</html>
