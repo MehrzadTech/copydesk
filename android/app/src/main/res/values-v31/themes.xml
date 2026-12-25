@@ -1,0 +1,16 @@
+<resources>
+    <style name="Theme.CopyDesk" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/cd_bg</item>
+        <item name="android:statusBarColor">@color/cd_dark</item>
+        <item name="android:navigationBarColor">@color/cd_bg</item>
+    </style>
+
+    <style name="Theme.CopyDesk.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/cd_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="windowSplashScreenAnimationDuration">300</item>
+        <item name="postSplashScreenTheme">@style/Theme.CopyDesk</item>
+        <!-- "Mehrzad Technologies" under the mark on Android 12 and later. -->
+        <item name="android:windowSplashScreenBrandingImage">@drawable/splash_branding</item>
+    </style>
+</resources>

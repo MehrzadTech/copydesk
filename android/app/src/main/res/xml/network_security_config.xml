@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shop PC serves plain HTTP on the shop LAN (desktop phone_server.py). The app only
+     accepts private LAN addresses from the pairing QR, so cleartext never reaches the internet. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

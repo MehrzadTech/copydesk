@@ -1,0 +1,42 @@
+package pk.mehrzad.copydesk
+
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import pk.mehrzad.copydesk.ui.nav.CopyDeskNav
+import pk.mehrzad.copydesk.ui.theme.CopyDeskTheme
+
+class MainActivity : ComponentActivity() {
+    @Volatile private var ready = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val splash = installSplashScreen()
+        super.onCreate(savedInstanceState)
+        splash.setKeepOnScreenCondition { !ready }
+        splash.setOnExitAnimationListener { provider ->
+            provider.view.animate()
+                .alpha(0f)
+                .setDuration(250L)
+                .withEndAction { provider.remove() }
+                .start()
+        }
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
+
+        val container = (application as CopyDeskApp).container
+        val start = if (container.prefs.onboarded) "home" else "onboarding"
+        ready = true
+
+        setContent {
+            CopyDeskTheme {
+                CopyDeskNav(container = container, start = start)
+            }
+        }
+    }
+}

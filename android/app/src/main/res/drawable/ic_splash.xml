@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CopyDesk mark: two pages and a C, as in the desktop icon. 108 dp adaptive-icon canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- back page -->
+    <path
+        android:fillColor="#E6EEFF"
+        android:pathData="M48,33 L70,33 Q74,33 74,37 L74,71 Q74,75 70,75 L48,75 Q44,75 44,71 L44,37 Q44,33 48,33 Z" />
+    <!-- front page with blue edge -->
+    <path
+        android:fillColor="#2447A8"
+        android:pathData="M39,38 L63,38 Q68,38 68,43 L68,77 Q68,82 63,82 L39,82 Q34,82 34,77 L34,43 Q34,38 39,38 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,40.5 L62,40.5 Q65.5,40.5 65.5,44 L65.5,76 Q65.5,79.5 62,79.5 L40,79.5 Q36.5,79.5 36.5,76 L36.5,44 Q36.5,40.5 40,40.5 Z" />
+    <!-- the C -->
+    <path
+        android:strokeColor="#2447A8"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M57.5,54 A8.5,8.5 0 1,0 57.5,66" />
+</vector>

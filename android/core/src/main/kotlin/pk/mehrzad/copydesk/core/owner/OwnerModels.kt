@@ -1,0 +1,119 @@
+package pk.mehrzad.copydesk.core.owner
+
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.temporal.ChronoUnit
+
+enum class Plan(val label: String, val ownerMode: Boolean) {
+    ID_DESK("ID Desk", false),
+    COUNTER("Counter", true),
+    PRO("Pro", true),
+}
+
+/** Same statuses as the desktop counter. */
+enum class JobStatus(val label: String) {
+    WAITING("Waiting"), WORKING("Working"), READY("Ready"), DELIVERED("Delivered"), CANCELLED("Cancelled")
+}
+
+data class ShopInfo(val name: String, val city: String, val plan: Plan)
+
+data class DayTotals(
+    val date: LocalDate,
+    val jobs: Int,
+    val opening: Long,
+    val cashIn: Long,
+    val cashOut: Long,
+    val digitalIn: Long,
+    val newUdhaar: Long,
+    val udhaarTotal: Long,
+    val closed: Boolean,
+    val counted: Long?,
+) {
+    val expectedCash: Long get() = opening + cashIn - cashOut
+    val takings: Long get() = cashIn + digitalIn
+    val difference: Long? get() = counted?.let { it - expectedCash }
+}
+
+/** Token-level job line: services and money only, never a customer's name or ID. */
+data class JobLine(
+    val tokenNo: Int,
+    val time: LocalTime,
+    val services: String,
+    val total: Long,
+    val paid: Long,
+    val status: JobStatus,
+) {
+    val due: Long get() = (total - paid).coerceAtLeast(0)
+}
+
+data class UdhaarBalance(val displayName: String, val balance: Long, val updatedOn: LocalDate)
+
+enum class LicenceState(val label: String) { VALID("Active"), GRACE("Grace period"), EXPIRED("Expired") }
+
+enum class DeviceKind(val label: String) { DESKTOP("Shop PC"), CAPTURE("Capture phone"), OWNER("Owner phone") }
+
+data class DeviceInfo(val name: String, val kind: DeviceKind, val lastSeen: LocalDateTime?)
+
+data class LicenceInfo(
+    val plan: Plan,
+    val validUntil: LocalDate,
+    val graceDays: Int,
+    val devices: List<DeviceInfo>,
+) {
+    /** Same rule as the desktop licence: valid, then a grace period, then expired. */
+    fun state(today: LocalDate): LicenceState = when {
+        !today.isAfter(validUntil) -> LicenceState.VALID
+        !today.isAfter(validUntil.plusDays(graceDays.toLong())) -> LicenceState.GRACE
+        else -> LicenceState.EXPIRED
+    }
+
+    fun daysLeft(today: LocalDate): Long = ChronoUnit.DAYS.between(today, validUntil)
+}
+
+enum class AlertLevel { INFO, WARN, BAD }
+
+data class Alert(val title: String, val body: String, val level: AlertLevel)
+
+data class OwnerSnapshot(
+    val shop: ShopInfo,
+    val totals: DayTotals,
+    val jobs: List<JobLine>,
+    val ledgerSyncOn: Boolean,
+    val udhaar: List<UdhaarBalance>,
+    val licence: LicenceInfo,
+    val alerts: List<Alert>,
+    val syncedAt: LocalDateTime?,
+)
+
+/**
+ * Where owner mode gets its numbers. The plan's source is the cloud (Firebase: shops,
+ * licences, devices, daily_totals, ledger_sync). [isSample] makes the UI show a banner.
+ */
+interface OwnerRepository {
+    val isSample: Boolean
+    suspend fun load(today: LocalDate): OwnerSnapshot
+}
+
+/** Builds the alerts owner mode shows from the licence and totals. */
+object OwnerAlerts {
+    fun from(licence: LicenceInfo, totals: DayTotals, today: LocalDate): List<Alert> {
+        val out = mutableListOf<Alert>()
+        val left = licence.daysLeft(today)
+        when (licence.state(today)) {
+            LicenceState.VALID -> if (left <= 15) {
+                out += Alert("Licence renews soon", "Your ${licence.plan.label} licence ends in $left days. Renew on the website to keep new jobs open.", AlertLevel.WARN)
+            }
+            LicenceState.GRACE -> out += Alert(
+                "Licence in grace period",
+                "The licence ended on ${licence.validUntil}. New jobs lock after ${licence.validUntil.plusDays(licence.graceDays.toLong())}.",
+                AlertLevel.WARN,
+            )
+            LicenceState.EXPIRED -> out += Alert("Licence expired", "New jobs are locked on the PC. Ledger and backup still work.", AlertLevel.BAD)
+        }
+        totals.difference?.let { diff ->
+            if (diff != 0L) out += Alert("Cash drawer difference", "Counted cash differs from expected by Rs ${kotlin.math.abs(diff)}.", AlertLevel.WARN)
+        }
+        return out
+    }
+}
