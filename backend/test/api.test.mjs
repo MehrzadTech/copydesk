@@ -36,7 +36,7 @@ const state = mkdtempSync(join(tmpdir(), "copydesk-api-"));
 function writeVars(trusted) {
   const vars = {
     ADMIN_TOKEN: ADMIN, LICENCE_SIGNING_KEY: edPriv, SIGNING_PUBLIC_KEY: edPub, SIGNING_KEY_ID: "mt-cloud-2027",
-    ADMIN_EMAILS: "Boss@Example.com, second@example.com",
+    ADMIN_EMAILS: "Boss@Example.com, second@example.com", MAIL_TEST_CAPTURE: "1",
     GOOGLE_CLIENT_IDS: CLIENT_ID, GOOGLE_JWKS: JSON.stringify({ keys: [jwk] }), TRUSTED_KEYS: JSON.stringify(trusted),
     PACKAGES: JSON.stringify([{ id: "basic", name: "Basic", plan: "counter", month: 3000, quarter: 8500, year: 30000 },
       { id: "pro", name: "Pro", plan: "pro", month: 5000, quarter: 0, year: 0 }]),
@@ -503,6 +503,66 @@ test("PCs per licence, per-PC totals, client records, key log, extra key, time t
   assert.equal((await act(extra.activation_key, "FFFF-FFFF-FFFF-FFFF", "Sixth")).status, 409);
   await call("POST", "/v1/admin/licences/" + extra.licence_id + "/revoke", { token: ADMIN, body: {} });
   assert.equal((await call("POST", "/v1/desktop/sync", { token: e.data.device_key, body: { days: [] } })).status, 401);
+});
+
+test("email and password: register, confirm, sign in, forgot and reset; admin needs a proven email", async () => {
+  const H = (i) => ({ "cf-connecting-ip": "10.8.0." + i });
+  let r = await call("POST", "/v1/auth/register", { headers: H(1), body: { email: "Shop@Example.org", password: "short" } });
+  assert.equal(r.status, 400);
+  r = await call("POST", "/v1/auth/register", { headers: H(1), body: { email: "shop@example.org", password: "photostate123", name: "Asif" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.account.email_verified, false);
+  assert.equal(r.data.verify_sent, true);
+  const tok = r.data.token;
+  assert.equal((await call("POST", "/v1/auth/register", { headers: H(1), body: { email: "shop@example.org", password: "another123" } })).status, 409);
+  // A registered account can make its own shop at once.
+  r = await call("POST", "/v1/owner/shops", { token: tok, body: { name: "Email Shop", city: "Larkana", phone: "03001234567" } });
+  assert.equal(r.status, 200);
+  // Confirm the email with the link.
+  let mail = (await call("GET", "/v1/test/last-mail")).data;
+  assert.equal(mail.to, "shop@example.org");
+  const vt = /verify\/\?t=([A-Za-z0-9_-]+)/.exec(mail.text)[1];
+  assert.equal((await call("POST", "/v1/auth/verify", { body: { token: vt } })).status, 200);
+  assert.equal((await call("POST", "/v1/auth/verify", { body: { token: vt } })).status, 400, "a link works once");
+  assert.equal((await call("GET", "/v1/owner/me", { token: tok })).data.account.email_verified, true);
+  // Sign in.
+  assert.equal((await call("POST", "/v1/auth/login", { headers: H(2), body: { email: "shop@example.org", password: "wrongpass1" } })).status, 401);
+  r = await call("POST", "/v1/auth/login", { headers: H(2), body: { email: "SHOP@example.org", password: "photostate123" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.shops.length, 1);
+  // Forgot password: a one-use link, old sessions end.
+  r = await call("POST", "/v1/auth/forgot", { headers: H(3), body: { email: "nobody@example.org" } });
+  assert.equal(r.status, 200);
+  r = await call("POST", "/v1/auth/forgot", { headers: H(3), body: { email: "shop@example.org" } });
+  assert.equal(r.status, 200);
+  mail = (await call("GET", "/v1/test/last-mail")).data;
+  assert.match(mail.subject, /Reset/);
+  const rt = /reset\/\?t=([A-Za-z0-9_-]+)/.exec(mail.text)[1];
+  assert.equal((await call("POST", "/v1/auth/reset", { headers: H(4), body: { token: rt, password: "x" } })).status, 400);
+  r = await call("POST", "/v1/auth/reset", { headers: H(4), body: { token: rt, password: "newpassword9" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal((await call("GET", "/v1/owner/me", { token: tok })).status, 401, "old sessions end after a reset");
+  assert.equal((await call("POST", "/v1/auth/reset", { headers: H(4), body: { token: rt, password: "again12345" } })).status, 400);
+  assert.equal((await call("POST", "/v1/auth/login", { headers: H(5), body: { email: "shop@example.org", password: "newpassword9" } })).status, 200);
+  // Someone registers the admin's email with a password: no admin until the email is proven.
+  r = await call("POST", "/v1/auth/register", { headers: H(6), body: { email: "second@example.com", password: "imposter123" } });
+  assert.equal(r.data.account.is_admin, false);
+  const imposter = r.data.token;
+  assert.equal((await call("GET", "/v1/admin/overview", { token: imposter })).status, 403);
+  // The real owner signs in with Google: the password is wiped and the imposter is signed out.
+  r = await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "g-second", email: "second@example.com" }) } });
+  assert.equal(r.data.account.is_admin, true);
+  assert.equal((await call("GET", "/v1/owner/me", { token: imposter })).status, 401);
+  assert.equal((await call("POST", "/v1/auth/login", { headers: H(7), body: { email: "second@example.com", password: "imposter123" } })).status, 401);
+  // Licence timing rules are editable and reach the plans and new licences.
+  r = await call("POST", "/v1/admin/rules", { token: ADMIN, body: { grace_days: 3, warn_days: 5 } });
+  assert.equal(r.status, 200);
+  assert.deepEqual((await call("GET", "/v1/plans")).data.rules, { grace_days: 3, warn_days: 5 });
+  r = await call("POST", "/v1/admin/shops", { token: ADMIN, body: { name: "Rule Shop", city: "Dadu" } });
+  r = await call("POST", "/v1/admin/licences", { token: ADMIN, body: { shop_id: r.data.shop.id, months: 1 } });
+  const a = await call("POST", "/v1/desktop/activate", { headers: H(8), body: { activation_key: r.data.activation_key, machine_code: "RULE-RULE-RULE-RULE" } });
+  assert.equal(a.data.licence.body.grace_days, 3);
+  assert.equal(a.data.licence.body.warn_days, 5);
 });
 
 test("activation is rate limited per address", async () => {

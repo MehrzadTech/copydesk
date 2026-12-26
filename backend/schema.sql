@@ -8,7 +8,9 @@ CREATE TABLE IF NOT EXISTS accounts (
   google_sub TEXT UNIQUE,
   created_at TEXT NOT NULL,
   last_login_at TEXT,
-  trial_used_at TEXT
+  trial_used_at TEXT,
+  password_hash TEXT,
+  email_verified INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -185,3 +187,13 @@ CREATE TABLE IF NOT EXISTS key_log (
   note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS key_log_shop ON key_log(shop_id);
+
+-- One-use links sent by email (password reset, email check). Only a hash of the link is kept.
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  token_hash TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('reset','verify')),
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);

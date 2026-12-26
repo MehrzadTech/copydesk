@@ -2,7 +2,7 @@
 // One module with no imports, so it can be uploaded as it is.
 // The cloud never stores scans, photos, ID numbers, form values or customer phone numbers.
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
 const SESSION_DAYS = 90;
@@ -58,6 +58,13 @@ function priceFor(pkg, period, pcs) {
   return extra ? base + (pcs - 1) * extra : 0;
 }
 const TRIAL_DAYS = 14;
+// Licence timing (admin can change both on /admin): warn this many days before the end, then keep
+// working this many days after it with a renew warning.
+const DEFAULT_RULES = { grace_days: 3, warn_days: 5 };
+// PBKDF2 rounds. Kept low enough for the Workers free plan's CPU limit per request; each hash stores its
+// own count, and a sign-in moves an older hash up to this number.
+const PW_ITER = 25000;
+const SITE_URL = "https://copydesk.mehrzad.pk";
 const PAY_METHODS = ["jazzcash", "easypaisa", "bank", "raast", "cash"];
 const MAX_SHOPS_PER_ACCOUNT = 5;
 
@@ -207,6 +214,106 @@ async function rateLimit(env, bucket, limit, windowSec) {
 async function logKey(env, actor, kind, shopId, licenceId, pcs, pc, note) {
   await env.DB.prepare("INSERT INTO key_log(at, actor, kind, shop_id, licence_id, pcs, pc, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(nowIso(), actor, kind, shopId || "", licenceId || "", pcs || 1, pc || "", (note || "").slice(0, 200)).run();
+}
+
+// ------------------------------------------------------------------ passwords and email links
+
+async function hashPassword(pw) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", ENC.encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: PW_ITER }, key, 256);
+  return "pbkdf2$" + PW_ITER + "$" + b64(salt) + "$" + b64(bits);
+}
+
+async function checkPassword(pw, stored) {
+  const parts = String(stored || "").split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2") return false;
+  const key = await crypto.subtle.importKey("raw", ENC.encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unb64(parts[2]), iterations: Number(parts[1]) }, key, 256);
+  return safeEqual(b64(bits), parts[3]);
+}
+
+function cleanEmail(v) {
+  const e = String(v || "").trim().toLowerCase();
+  if (e.length > 120 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) fail(400, "bad_email", "Type a valid email address.");
+  return e;
+}
+
+function cleanPassword(v) {
+  const pw = String(v || "");
+  if (pw.length < 8) fail(400, "weak_password", "Use a password of at least 8 characters.");
+  if (pw.length > 200) fail(400, "bad_request", "That password is too long.");
+  return pw;
+}
+
+function mailReady(env) {
+  return !!env.RESEND_API_KEY || env.MAIL_TEST_CAPTURE === "1";
+}
+
+// Sends one email through Resend's HTTP API (free tier), from MAIL_FROM.
+async function sendMail(env, to, subject, text) {
+  if (env.MAIL_TEST_CAPTURE === "1") {
+    await env.DB.prepare("INSERT INTO settings(key, value, updated_at) VALUES ('test_last_mail', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .bind(JSON.stringify({ to, subject, text }), nowIso()).run();
+    return;
+  }
+  if (!env.RESEND_API_KEY) fail(503, "mail_not_configured", "Email sending isn't set up yet. Sign in with Google, or contact Mehrzad Technologies.");
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({ from: env.MAIL_FROM || "CopyDesk <no-reply@mehrzad.pk>", to: [to], subject, text }),
+  });
+  if (!r.ok) {
+    console.error("mail failed", r.status, await r.text());
+    fail(502, "mail_failed", "The email could not be sent just now. Try again in a few minutes.");
+  }
+}
+
+async function newAuthToken(env, accountId, kind, minutes) {
+  const token = randomId("", 24);
+  const t = nowIso();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM auth_tokens WHERE account_id = ? AND kind = ? AND used_at IS NULL").bind(accountId, kind),
+    env.DB.prepare("INSERT INTO auth_tokens(token_hash, account_id, kind, expires_at, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(await sha256hex("copydesk-link|" + token), accountId, kind, new Date(Date.now() + minutes * 60000).toISOString(), t),
+  ]);
+  return token;
+}
+
+async function useAuthToken(env, token, kind) {
+  const h = await sha256hex("copydesk-link|" + String(token || ""));
+  const row = await env.DB.prepare("SELECT * FROM auth_tokens WHERE token_hash = ? AND kind = ?").bind(h, kind).first();
+  if (!row || row.used_at || row.expires_at < new Date().toISOString()) {
+    fail(400, "link_expired", "This link has expired or was already used. Ask for a new one.");
+  }
+  await env.DB.prepare("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?").bind(nowIso(), h).run();
+  return row.account_id;
+}
+
+async function sendVerifyMail(env, acc) {
+  const token = await newAuthToken(env, acc.id, "verify", 60 * 48);
+  await sendMail(env, acc.email, "Confirm your email for CopyDesk",
+    "Assalam o Alaikum,\n\nPlease confirm this email address for your CopyDesk account:\n\n" + (env.SITE_URL || SITE_URL) +
+      "/account/verify/?t=" + token + "\n\nThe link works for 48 hours. If you didn't make a CopyDesk account, ignore this email.\n\nMehrzad Technologies");
+}
+
+async function rules(env) {
+  const v = await setting(env, "licence_rules");
+  const out = { ...DEFAULT_RULES };
+  if (v) {
+    try {
+      const r = JSON.parse(v);
+      if (Number.isInteger(r.grace_days)) out.grace_days = r.grace_days;
+      if (Number.isInteger(r.warn_days)) out.warn_days = r.warn_days;
+    } catch (e) {
+      // keep the defaults
+    }
+  }
+  return out;
+}
+
+function daysLeft(validUntil) {
+  return Math.round((Date.parse(validUntil + "T00:00:00Z") - Date.parse(todayIso() + "T00:00:00Z")) / 86400000);
 }
 
 function clientIp(request) {
@@ -372,7 +479,7 @@ function planOf(p) {
   return plan;
 }
 
-function licenceBody(env, lic, shop, machineNorm) {
+function licenceBody(env, lic, shop, machineNorm, warnDays) {
   return {
     shop_id: shop.id,
     shop_name: shop.name,
@@ -385,6 +492,7 @@ function licenceBody(env, lic, shop, machineNorm) {
     issuer_key_id: keyId(env),
     licence_id: lic.id,
     max_offline_days: MAX_OFFLINE_DAYS,
+    warn_days: warnDays === undefined ? DEFAULT_RULES.warn_days : warnDays,
   };
 }
 
@@ -479,7 +587,7 @@ async function ownerAuth(env, request) {
   const token = bearer(request);
   if (!token) fail(401, "signed_out", "Sign in again.");
   const s = await env.DB.prepare(
-    "SELECT s.id, s.account_id, s.expires_at, s.last_used_at, a.email, a.name FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?"
+    "SELECT s.id, s.account_id, s.expires_at, s.last_used_at, a.email, a.name, a.email_verified, a.password_hash IS NOT NULL AS has_password FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?"
   ).bind(await sha256hex(token)).first();
   if (!s || s.expires_at < nowIso()) fail(401, "signed_out", "Your sign-in has ended. Sign in again.");
   if (Date.now() - Date.parse(s.last_used_at) > 10 * 60 * 1000) {
@@ -505,6 +613,15 @@ function isAdminEmail(env, email) {
   return adminEmails(env).indexOf(String(email || "").toLowerCase()) >= 0;
 }
 
+// Admin needs a proven email: Google sign-in, or an email address confirmed by link.
+function isAdmin(env, s) {
+  return !!s.email_verified && isAdminEmail(env, s.email);
+}
+
+function accountJson(env, s) {
+  return { email: s.email, name: s.name || "", is_admin: isAdmin(env, s), email_verified: !!s.email_verified, has_password: !!s.has_password };
+}
+
 // Admin is either the ADMIN_TOKEN secret (admin-tools on a PC) or a Google sign-in whose verified
 // email is in ADMIN_EMAILS (copydesk.mehrzad.pk/admin and the Android app). Returns who acted.
 async function adminAuth(env, request) {
@@ -513,8 +630,8 @@ async function adminAuth(env, request) {
   if (t.length >= 24 && safeEqual(sent, t)) return "admin";
   if (sent.startsWith("cds_")) {
     const s = await ownerAuth(env, request);
-    if (isAdminEmail(env, s.email)) return s.email;
-    fail(403, "not_admin", "This Google account is not a CopyDesk admin.");
+    if (isAdmin(env, s)) return s.email;
+    fail(403, "not_admin", "This account is not a CopyDesk admin.");
   }
   if (t.length < 24 && !adminEmails(env).length) {
     fail(503, "admin_not_configured", "Set the ADMIN_TOKEN secret (24 characters or more) or ADMIN_EMAILS to use admin routes.");
@@ -544,9 +661,8 @@ function pcWord(n) {
   return n === 1 ? "1 PC" : n + " PCs";
 }
 
-async function shopsForAccount(env, accountId, email) {
+async function shopsForAccount(env, accountId, all) {
   // The admin (Mehrzad Technologies) sees every shop in owner mode; an owner sees their own.
-  const all = email && isAdminEmail(env, email);
   const r = await env.DB.prepare(
     "SELECT s.id, s.name, s.city, s.plan, s.ledger_sync, " +
       "(SELECT valid_until FROM licences l WHERE l.shop_id = s.id AND l.status = 'active' ORDER BY valid_until DESC LIMIT 1) AS valid_until " +
@@ -567,24 +683,127 @@ async function authGoogle(env, request) {
     .bind(g.sub, g.email).first();
   if (!acc) {
     acc = { id: randomId("acc_"), email: g.email, name: g.name };
-    await env.DB.prepare("INSERT INTO accounts(id, email, name, google_sub, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, ?)")
+    await env.DB.prepare("INSERT INTO accounts(id, email, name, google_sub, created_at, last_login_at, email_verified) VALUES (?, ?, ?, ?, ?, ?, 1)")
       .bind(acc.id, g.email, g.name, g.sub, t, t).run();
   } else {
-    await env.DB.prepare("UPDATE accounts SET google_sub = ?, email = ?, name = CASE WHEN ? <> '' THEN ? ELSE name END, last_login_at = ? WHERE id = ?")
+    if (!acc.email_verified && acc.password_hash) {
+      // Someone registered this email with a password but never proved it. The real owner (Google) takes it over.
+      await env.DB.batch([
+        env.DB.prepare("UPDATE accounts SET password_hash = NULL WHERE id = ?").bind(acc.id),
+        env.DB.prepare("DELETE FROM sessions WHERE account_id = ?").bind(acc.id),
+      ]);
+    }
+    await env.DB.prepare("UPDATE accounts SET google_sub = ?, email = ?, name = CASE WHEN ? <> '' THEN ? ELSE name END, last_login_at = ?, email_verified = 1 WHERE id = ?")
       .bind(g.sub, g.email, g.name, g.name, t, acc.id).run();
   }
+  return json(await startSession(env, acc.id, deviceName));
+}
+
+// Shops registered by Mehrzad Technologies for this email join the account once the email is proven.
+async function linkShopsByEmail(env, accountId, email) {
   await env.DB.prepare("UPDATE shops SET account_id = ?, updated_at = ? WHERE lower(owner_email) = ? AND account_id IS NULL")
-    .bind(acc.id, t, g.email).run();
+    .bind(accountId, nowIso(), email).run();
+}
+
+async function startSession(env, accountId, deviceName) {
+  const acc = await env.DB.prepare("SELECT id, email, name, email_verified, password_hash IS NOT NULL AS has_password FROM accounts WHERE id = ?").bind(accountId).first();
+  if (acc.email_verified) await linkShopsByEmail(env, acc.id, acc.email);
+  const t = nowIso();
   const token = randomId("cds_", 32);
   const expires = new Date(Date.now() + SESSION_DAYS * 86400 * 1000).toISOString();
   await env.DB.prepare("INSERT INTO sessions(id, token_hash, account_id, device_name, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(randomId("ses_"), await sha256hex(token), acc.id, deviceName, t, t, expires).run();
-  return json({
-    token,
-    expires_at: expires,
-    account: { email: g.email, name: g.name || acc.name || "", is_admin: isAdminEmail(env, g.email) },
-    shops: await shopsForAccount(env, acc.id, g.email),
-  });
+    .bind(randomId("ses_"), await sha256hex(token), acc.id, deviceName || "Owner phone", t, t, expires).run();
+  await env.DB.prepare("UPDATE accounts SET last_login_at = ? WHERE id = ?").bind(t, acc.id).run();
+  return { token, expires_at: expires, account: accountJson(env, acc), shops: await shopsForAccount(env, acc.id, isAdmin(env, acc)) };
+}
+
+async function authRegister(env, request) {
+  await rateLimit(env, "reg:" + clientIp(request), 6, 3600);
+  const b = await body(request);
+  const email = cleanEmail(b.email);
+  const pw = cleanPassword(b.password);
+  const name = str(b.name, "Name", 80);
+  const old = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
+  if (old) fail(409, "email_taken", "An account with this email already exists. Sign in, or press Forgot password.");
+  const id = randomId("acc_");
+  const t = nowIso();
+  await env.DB.prepare("INSERT INTO accounts(id, email, name, created_at, last_login_at, password_hash, email_verified) VALUES (?, ?, ?, ?, ?, ?, 0)")
+    .bind(id, email, name, t, t, await hashPassword(pw)).run();
+  await audit(env, email, "registered", "email and password");
+  let verifySent = false;
+  if (mailReady(env)) {
+    try {
+      await sendVerifyMail(env, { id, email });
+      verifySent = true;
+    } catch (e) {
+      verifySent = false;
+    }
+  }
+  return json({ ...(await startSession(env, id, str(b.device_name, "device_name", 60) || "Website")), verify_sent: verifySent });
+}
+
+async function authLogin(env, request) {
+  await rateLimit(env, "login:" + clientIp(request), 10, 60);
+  const b = await body(request);
+  const email = cleanEmail(b.email);
+  await rateLimit(env, "login-acc:" + email, 8, 900);
+  const acc = await env.DB.prepare("SELECT id, password_hash FROM accounts WHERE email = ?").bind(email).first();
+  const ok = acc && acc.password_hash ? await checkPassword(String(b.password || ""), acc.password_hash) : false;
+  if (ok && Number(String(acc.password_hash).split("$")[1]) < PW_ITER) {
+    await env.DB.prepare("UPDATE accounts SET password_hash = ? WHERE id = ?").bind(await hashPassword(String(b.password)), acc.id).run();
+  }
+  if (!ok) {
+    fail(401, "wrong_password", "Wrong email or password. If you signed up with Google, press Sign in with Google, or use Forgot password to set a password.");
+  }
+  return json(await startSession(env, acc.id, str(b.device_name, "device_name", 60) || "Website"));
+}
+
+async function authForgot(env, request) {
+  await rateLimit(env, "forgot:" + clientIp(request), 5, 3600);
+  const b = await body(request);
+  const email = cleanEmail(b.email);
+  if (!mailReady(env)) fail(503, "mail_not_configured", "Password reset by email isn't set up yet. Sign in with Google, or contact Mehrzad Technologies on WhatsApp.");
+  await rateLimit(env, "forgot-acc:" + email, 3, 3600);
+  const acc = await env.DB.prepare("SELECT id, email FROM accounts WHERE email = ?").bind(email).first();
+  if (acc) {
+    const token = await newAuthToken(env, acc.id, "reset", 30);
+    await sendMail(env, acc.email, "Reset your CopyDesk password",
+      "Assalam o Alaikum,\n\nTo set a new password for your CopyDesk account, open this link:\n\n" + (env.SITE_URL || SITE_URL) +
+        "/account/reset/?t=" + token + "\n\nThe link works once, for 30 minutes. If you didn't ask for this, ignore this email; your password stays the same.\n\nMehrzad Technologies");
+    await audit(env, acc.email, "password_reset_sent", "");
+  }
+  return json({ ok: true, message: "If an account uses this email, a reset link is on its way. Check Gmail, and the Spam folder." });
+}
+
+async function authReset(env, request) {
+  await rateLimit(env, "reset:" + clientIp(request), 10, 3600);
+  const b = await body(request);
+  const pw = cleanPassword(b.password);
+  const accountId = await useAuthToken(env, b.token, "reset");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE accounts SET password_hash = ?, email_verified = 1 WHERE id = ?").bind(await hashPassword(pw), accountId),
+    env.DB.prepare("DELETE FROM sessions WHERE account_id = ?").bind(accountId),
+  ]);
+  const acc = await env.DB.prepare("SELECT email FROM accounts WHERE id = ?").bind(accountId).first();
+  await audit(env, acc.email, "password_reset", "");
+  return json(await startSession(env, accountId, str(b.device_name, "device_name", 60) || "Website"));
+}
+
+async function authVerify(env, request) {
+  const b = await body(request);
+  const accountId = await useAuthToken(env, b.token, "verify");
+  await env.DB.prepare("UPDATE accounts SET email_verified = 1 WHERE id = ?").bind(accountId).run();
+  const acc = await env.DB.prepare("SELECT email FROM accounts WHERE id = ?").bind(accountId).first();
+  await linkShopsByEmail(env, accountId, acc.email);
+  return json({ ok: true, email: acc.email, message: "Email confirmed." });
+}
+
+async function authResendVerify(env, request) {
+  const s = await ownerAuth(env, request);
+  if (s.email_verified) return json({ ok: true, message: "This email is already confirmed." });
+  await rateLimit(env, "verify:" + s.account_id, 3, 3600);
+  await sendVerifyMail(env, { id: s.account_id, email: s.email });
+  return json({ ok: true, message: "A confirmation link is on its way to " + s.email + "." });
 }
 
 async function authLogout(env, request) {
@@ -595,11 +814,11 @@ async function authLogout(env, request) {
 
 async function ownerMe(env, request) {
   const s = await ownerAuth(env, request);
-  return json({ account: { email: s.email, name: s.name, is_admin: isAdminEmail(env, s.email) }, shops: await shopsForAccount(env, s.account_id, s.email) });
+  return json({ account: accountJson(env, s), shops: await shopsForAccount(env, s.account_id, isAdmin(env, s)) });
 }
 
 async function ownedShop(env, s, shopId) {
-  const shop = isAdminEmail(env, s.email)
+  const shop = isAdmin(env, s)
     ? await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(shopId).first()
     : await env.DB.prepare("SELECT * FROM shops WHERE id = ? AND account_id = ?").bind(shopId, s.account_id).first();
   if (!shop) fail(404, "no_shop", "This shop is not on your account.");
@@ -646,6 +865,7 @@ async function ownerSnapshot(env, request, shopId, url) {
     tokens: tokens.results.map((k) => ({ token_no: k.token_no, time: k.time, services: k.services, total: k.total, paid: k.paid, status: k.status })),
     ledger: shop.ledger_sync ? ledger.results.map((r) => ({ name: r.display_name, balance: r.balance, updated_on: r.updated_at.slice(0, 10) })) : [],
     licence: l ? { plan: l.plan, valid_until: l.valid_until, grace_days: l.grace_days, status: l.status, pcs: l.seats || 1,
+      days_left: daysLeft(l.valid_until), warn_days: (await rules(env)).warn_days,
       state: licenceState(l.valid_until, l.grace_days, l.status), last_checkin_at: l.last_checkin_at } : null,
     devices: devs,
     keys: await shopKeys(env, shop.id),
@@ -700,7 +920,7 @@ async function desktopActivate(env, request) {
   const shop = await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(lic.shop_id).first();
   await env.DB.prepare("UPDATE licences SET machine_hash = COALESCE(machine_hash, ?), activated_at = COALESCE(activated_at, ?), last_checkin_at = ?, app_version = ?, updated_at = ? WHERE id = ?")
     .bind(mh, t, t, appVersion, t, lic.id).run();
-  const signed = await signLicence(env, licenceBody(env, lic, shop, machine));
+  const signed = await signLicence(env, licenceBody(env, lic, shop, machine, (await rules(env)).warn_days));
   const deviceKey = await newDesktopDevice(env, shop.id, lic.id, str(b.device_name, "device_name", 60), appVersion, mh);
   await audit(env, "desktop", "activated", lic.id + " " + shop.id);
   if (!here) await logKey(env, "desktop", "pc_activated", shop.id, lic.id, lic.seats || 1, shortPc(mh), str(b.device_name, "device_name", 60) || "Shop PC");
@@ -771,13 +991,15 @@ async function desktopCheckin(env, request) {
     deviceKey = await newDesktopDevice(env, lic.shop_id, lic.id, str(b.device_name, "device_name", 60), appVersion, mh);
   }
   const modules = JSON.parse(lic.modules);
+  const rl = await rules(env);
   const same = lb.valid_until === lic.valid_until && lb.plan === lic.plan && Number(lb.grace_days) === lic.grace_days &&
-    JSON.stringify(lb.modules) === JSON.stringify(modules) && lb.max_offline_days === MAX_OFFLINE_DAYS && lb.licence_id === lic.id;
-  const out = { status: "ok", valid_until: lic.valid_until, time_ticket: await timeTicket(env, machine), server_time: nowIso() };
+    JSON.stringify(lb.modules) === JSON.stringify(modules) && lb.max_offline_days === MAX_OFFLINE_DAYS && lb.licence_id === lic.id &&
+    lb.warn_days === rl.warn_days;
+  const out = { status: "ok", valid_until: lic.valid_until, days_left: daysLeft(lic.valid_until), plan: lic.plan, pcs: lic.seats || 1, time_ticket: await timeTicket(env, machine), server_time: nowIso() };
   if (deviceKey) out.device_key = deviceKey;
   if (!same) {
     const shop = await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(lic.shop_id).first();
-    const signed = await signLicence(env, licenceBody(env, lic, shop, machine));
+    const signed = await signLicence(env, licenceBody(env, lic, shop, machine, rl.warn_days));
     out.status = "renewed";
     out.licence = signed;
     out.message = "Licence updated: " + lic.plan + " until " + lic.valid_until + ".";
@@ -943,7 +1165,7 @@ async function adminCreateLicence(env, request) {
     env.DB.prepare(
       "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, activation_key_hash, status, key_id, created_at, updated_at, seats, key_enc) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)"
-    ).bind(id, shop.id, plan, JSON.stringify(PLANS[plan]), todayIso(), until, int(b.grace_days === undefined ? 15 : b.grace_days, "grace_days", 0, 90),
+    ).bind(id, shop.id, plan, JSON.stringify(PLANS[plan]), todayIso(), until, int(b.grace_days === undefined ? (await rules(env)).grace_days : b.grace_days, "grace_days", 0, 90),
       await activationHash(normActivationKey(key)), keyId(env), t, t, seats, await sealKey(env, key)),
     env.DB.prepare("UPDATE shops SET plan = ?, updated_at = ? WHERE id = ?").bind(plan, t, shop.id),
   ]);
@@ -1041,6 +1263,7 @@ async function publicPlans(env) {
     trial_days: TRIAL_DAYS,
     packages: (await packagesNow(env)).map((k) => ({ ...k, modules: PLANS[k.plan] })),
     max_pcs: MAX_PCS,
+    rules: await rules(env),
     payment_methods: PAY_METHODS,
     payment_details: await paymentDetailsNow(env),
   });
@@ -1082,6 +1305,19 @@ async function adminSavePlans(env, request) {
   return publicPlans(env);
 }
 
+async function adminSaveRules(env, request) {
+  const actor = await adminAuth(env, request);
+  const b = await body(request);
+  const r = { grace_days: int(b.grace_days, "Grace days", 0, 30), warn_days: int(b.warn_days, "Warning days", 0, 60) };
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO settings(key, value, updated_at) VALUES ('licence_rules', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .bind(JSON.stringify(r), nowIso()),
+    env.DB.prepare("UPDATE licences SET grace_days = ?, updated_at = ? WHERE status = 'active' AND plan <> 'trial'").bind(r.grace_days, nowIso()),
+  ]);
+  await audit(env, actor, "rules_saved", "grace " + r.grace_days + ", warn " + r.warn_days);
+  return json({ rules: r, note: "Shop PCs pick this up at their next check-in." });
+}
+
 async function adminOverview(env, request) {
   const actor = await adminAuth(env, request);
   const db = env.DB;
@@ -1105,7 +1341,7 @@ async function shopKeys(env, shopId) {
   const out = [];
   for (const l of r.results) {
     out.push({ licence_id: l.id, plan: l.plan, valid_until: l.valid_until, state: licenceState(l.valid_until, l.grace_days, l.status),
-      pcs: l.pcs, pcs_used: l.pcs_used, activation_key: await openKey(env, l.key_enc) });
+      days_left: daysLeft(l.valid_until), grace_days: l.grace_days, pcs: l.pcs, pcs_used: l.pcs_used, activation_key: await openKey(env, l.key_enc) });
   }
   return out;
 }
@@ -1122,7 +1358,8 @@ async function portalShop(env, shop) {
     id: shop.id, name: shop.name, city: shop.city, area_type: shop.area_type, plan: shop.plan, phone: shop.phone || "",
     keys: await shopKeys(env, shop.id),
     licence: l ? { id: l.id, plan: l.plan, valid_until: l.valid_until, status: l.status, state: licenceState(l.valid_until, l.grace_days, l.status),
-      activated: !!l.activated, last_checkin_at: l.last_checkin_at, pcs: l.pcs, pcs_used: l.pcs_used } : null,
+      activated: !!l.activated, last_checkin_at: l.last_checkin_at, pcs: l.pcs, pcs_used: l.pcs_used, days_left: daysLeft(l.valid_until),
+      grace_days: l.grace_days } : null,
     orders: orders.results,
   };
 }
@@ -1133,7 +1370,7 @@ async function ownerPortal(env, request) {
   const out = [];
   for (const shop of shops) out.push(await portalShop(env, shop));
   const acc = await env.DB.prepare("SELECT trial_used_at FROM accounts WHERE id = ?").bind(s.account_id).first();
-  return json({ account: { email: s.email, name: s.name, is_admin: isAdminEmail(env, s.email) }, trial_available: !(acc && acc.trial_used_at), shops: out });
+  return json({ account: accountJson(env, s), trial_available: !(acc && acc.trial_used_at), shops: out, mail_ready: mailReady(env) });
 }
 
 async function ownerCreateShop(env, request) {
@@ -1260,15 +1497,15 @@ async function adminDecideOrder(env, request, id, approve) {
     const base = lic.plan !== "trial" && lic.valid_until > todayIso() ? lic.valid_until : todayIso();
     until = addMonths(base, months);
     licenceId = lic.id;
-    await env.DB.prepare("UPDATE licences SET plan = ?, modules = ?, valid_until = ?, grace_days = 15, seats = ?, updated_at = ? WHERE id = ?")
-      .bind(o.plan, JSON.stringify(PLANS[o.plan]), until, o.pcs || 1, t, lic.id).run();
+    await env.DB.prepare("UPDATE licences SET plan = ?, modules = ?, valid_until = ?, grace_days = ?, seats = ?, updated_at = ? WHERE id = ?")
+      .bind(o.plan, JSON.stringify(PLANS[o.plan]), until, (await rules(env)).grace_days, o.pcs || 1, t, lic.id).run();
   } else {
     until = addMonths(todayIso(), months);
     licenceId = randomId("lic_");
     const key = newActivationKey();
     await env.DB.prepare(
-      "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, status, key_id, created_at, updated_at, seats, activation_key_hash, key_enc) VALUES (?, ?, ?, ?, ?, ?, 15, 'active', ?, ?, ?, ?, ?, ?)"
-    ).bind(licenceId, o.shop_id, o.plan, JSON.stringify(PLANS[o.plan]), todayIso(), until, keyId(env), t, t, o.pcs || 1,
+      "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, status, key_id, created_at, updated_at, seats, activation_key_hash, key_enc) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)"
+    ).bind(licenceId, o.shop_id, o.plan, JSON.stringify(PLANS[o.plan]), todayIso(), until, (await rules(env)).grace_days, keyId(env), t, t, o.pcs || 1,
       await activationHash(normActivationKey(key)), await sealKey(env, key)).run();
   }
   await env.DB.batch([
@@ -1374,7 +1611,7 @@ async function route(request, env, url) {
     const google = String(env.GOOGLE_CLIENT_IDS || "").indexOf(".apps.googleusercontent.com") > 0;
     return json({ ok: db, service: "copydesk-api", version: VERSION, time: nowIso(), today: todayIso(), database: db,
       licence_signing: !!env.LICENCE_SIGNING_KEY, google_sign_in: google, admin: (env.ADMIN_TOKEN || "").length >= 24,
-      admin_google: adminEmails(env).length > 0 }, db ? 200 : 503);
+      admin_google: adminEmails(env).length > 0, email_sign_in: true, mail: mailReady(env) }, db ? 200 : 503);
   }
   if (p === "/v1/licence-keys" && m === "GET") return json({ signing_key_id: keyId(env), keys: trustedKeys(env) });
   if (p === "/v1/plans" && m === "GET") return publicPlans(env);
@@ -1395,6 +1632,14 @@ async function route(request, env, url) {
   if (p === "/v1/admin/orders" && m === "GET") return adminListOrders(env, request, url);
   if ((x = /^\/v1\/admin\/orders\/([A-Za-z0-9_-]+)\/(approve|reject)$/.exec(p)) && m === "POST") return adminDecideOrder(env, request, x[1], x[2] === "approve");
   if (p === "/v1/auth/google" && m === "POST") return authGoogle(env, request);
+  if (p === "/v1/auth/register" && m === "POST") return authRegister(env, request);
+  if (p === "/v1/auth/login" && m === "POST") return authLogin(env, request);
+  if (p === "/v1/auth/forgot" && m === "POST") return authForgot(env, request);
+  if (p === "/v1/auth/reset" && m === "POST") return authReset(env, request);
+  if (p === "/v1/auth/verify" && m === "POST") return authVerify(env, request);
+  if (p === "/v1/auth/resend-verify" && m === "POST") return authResendVerify(env, request);
+  if (p === "/v1/admin/rules" && m === "POST") return adminSaveRules(env, request);
+  if (p === "/v1/test/last-mail" && m === "GET" && env.MAIL_TEST_CAPTURE === "1") return json(JSON.parse((await setting(env, "test_last_mail")) || "null"));
   if (p === "/v1/auth/logout" && m === "POST") return authLogout(env, request);
   if (p === "/v1/owner/me" && m === "GET") return ownerMe(env, request);
   if ((x = /^\/v1\/owner\/shops\/([A-Za-z0-9-]+)\/snapshot$/.exec(p)) && m === "GET") return ownerSnapshot(env, request, x[1], url);
@@ -1419,6 +1664,7 @@ async function cleanup(env) {
     env.DB.prepare("DELETE FROM token_lines WHERE day < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(nowIso()),
     env.DB.prepare("DELETE FROM rate_limits WHERE window_start < ?").bind(Math.floor(Date.now() / 1000) - 86400),
+    env.DB.prepare("DELETE FROM auth_tokens WHERE expires_at < ?").bind(new Date(Date.now() - 86400000).toISOString()),
   ]);
 }
 
