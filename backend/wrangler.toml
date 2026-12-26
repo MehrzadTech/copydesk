@@ -21,7 +21,7 @@ GOOGLE_CLIENT_IDS = "49772957812-8b6c7onqot2r6bctgkcs7obht06idv4u.apps.googleuse
 # JSON map of other trusted licence keys, e.g. the offline admin tool's key: {"mt-2027": "<base64>"}
 TRUSTED_KEYS = "{}"
 # Packages sold on the website (rupees; 0 = period not offered). "plan" is the licence plan it turns on.
-PACKAGES = '[{"id":"basic","name":"Basic","plan":"counter","month":3000,"quarter":8500,"year":30000}]'
+PACKAGES = '[{"id":"basic","name":"Basic","plan":"counter","month":3000,"quarter":8500,"year":30000,"extra_month":1000,"extra_quarter":2800,"extra_year":10000}]'
 # Shown on the website's account page with the payment form (account numbers for JazzCash, Easypaisa, bank).
 PAYMENT_DETAILS = ""
 

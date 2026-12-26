@@ -2,7 +2,7 @@
 // One module with no imports, so it can be uploaded as it is.
 // The cloud never stores scans, photos, ID numbers, form values or customer phone numbers.
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
 const SESSION_DAYS = 90;
@@ -20,7 +20,12 @@ const CORS_ORIGINS = ["https://copydesk.mehrzad.pk", "https://copydesk-3ph.pages
 // Packages and prices (rupees) come from the PACKAGES variable on the Worker, so Mehrzad
 // Technologies can change them in the Cloudflare dashboard without new code. Each package names
 // the licence plan it turns on. A price of 0 means that period isn't offered.
-const DEFAULT_PACKAGES = [{ id: "basic", name: "Basic", plan: "counter", month: 3000, quarter: 8500, year: 30000 }];
+// A package covers one PC; extra_* is the price of each further PC in the same shop for that period.
+const DEFAULT_PACKAGES = [{ id: "basic", name: "Basic", plan: "counter", month: 3000, quarter: 8500, year: 30000,
+  extra_month: 1000, extra_quarter: 2800, extra_year: 10000 }];
+const MAX_PCS = 20;
+// A cloud licence needs one online check-in in this many days (the PC's clock can't be trusted alone).
+const MAX_OFFLINE_DAYS = 30;
 const PERIOD_MONTHS = { month: 1, quarter: 3, year: 12 };
 
 function packages(env) {
@@ -38,7 +43,19 @@ function packages(env) {
     month: Math.max(0, Math.round(Number(k.month) || 0)),
     quarter: Math.max(0, Math.round(Number(k.quarter) || 0)),
     year: Math.max(0, Math.round(Number(k.year) || 0)),
+    extra_month: Math.max(0, Math.round(Number(k.extra_month) || 0)),
+    extra_quarter: Math.max(0, Math.round(Number(k.extra_quarter) || 0)),
+    extra_year: Math.max(0, Math.round(Number(k.extra_year) || 0)),
   }));
+}
+
+// Price of a package for a period and a number of PCs. Returns 0 when that isn't offered.
+function priceFor(pkg, period, pcs) {
+  const base = pkg[period] || 0;
+  if (!base) return 0;
+  if (pcs <= 1) return base;
+  const extra = pkg["extra_" + period] || 0;
+  return extra ? base + (pcs - 1) * extra : 0;
 }
 const TRIAL_DAYS = 14;
 const PAY_METHODS = ["jazzcash", "easypaisa", "bank", "raast", "cash"];
@@ -186,6 +203,12 @@ async function rateLimit(env, bucket, limit, windowSec) {
   if (row && row.count > limit) fail(429, "too_many", "Too many tries. Wait a minute and try again.");
 }
 
+// Key log: every key issued and every PC activated or freed, for the admin's records.
+async function logKey(env, actor, kind, shopId, licenceId, pcs, pc, note) {
+  await env.DB.prepare("INSERT INTO key_log(at, actor, kind, shop_id, licence_id, pcs, pc, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(nowIso(), actor, kind, shopId || "", licenceId || "", pcs || 1, pc || "", (note || "").slice(0, 200)).run();
+}
+
 function clientIp(request) {
   return request.headers.get("cf-connecting-ip") || "local";
 }
@@ -293,6 +316,56 @@ async function activationHash(norm) {
   return sha256hex("copydesk-activation|" + norm);
 }
 
+// Activation keys are kept encrypted (AES-GCM, key derived from the signing secret) so the shop's
+// own Google account can see its key again on My account and in the owner app. Only a hash is used
+// to look a key up.
+let vaultCache = null;
+
+async function vaultKey(env) {
+  if (!env.LICENCE_SIGNING_KEY) return null;
+  if (!vaultCache || vaultCache.src !== env.LICENCE_SIGNING_KEY) {
+    const raw = await crypto.subtle.digest("SHA-256", ENC.encode("copydesk-key-vault|" + env.LICENCE_SIGNING_KEY));
+    vaultCache = { src: env.LICENCE_SIGNING_KEY, key: await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]) };
+  }
+  return vaultCache.key;
+}
+
+async function sealKey(env, key) {
+  const k = await vaultKey(env);
+  if (!k) return null;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, k, ENC.encode(key)));
+  const out = new Uint8Array(12 + ct.length);
+  out.set(iv);
+  out.set(ct, 12);
+  return b64(out);
+}
+
+async function openKey(env, sealed) {
+  if (!sealed) return null;
+  try {
+    const k = await vaultKey(env);
+    const a = unb64(sealed);
+    return DEC.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: a.slice(0, 12) }, k, a.slice(12)));
+  } catch (e) {
+    return null;
+  }
+}
+
+// Shop phone (the shop's own WhatsApp number, not a customer's), kept as 92XXXXXXXXXX.
+function normPhone(v, required) {
+  const s = String(v || "").replace(/[\s()-]/g, "");
+  if (!s) {
+    if (required) fail(400, "bad_request", "Type the shop's mobile number (WhatsApp).");
+    return "";
+  }
+  let d = s.replace(/^\+/, "");
+  if (/^03\d{9}$/.test(d)) d = "92" + d.slice(1);
+  else if (/^3\d{9}$/.test(d)) d = "92" + d;
+  if (!/^\d{10,15}$/.test(d)) fail(400, "bad_request", "The mobile number should look like 03001234567.");
+  return d;
+}
+
 function planOf(p) {
   const plan = String(p || "counter");
   if (!PLANS[plan]) fail(400, "bad_request", "plan must be one of: " + Object.keys(PLANS).join(", "));
@@ -311,7 +384,18 @@ function licenceBody(env, lic, shop, machineNorm) {
     grace_days: lic.grace_days,
     issuer_key_id: keyId(env),
     licence_id: lic.id,
+    max_offline_days: MAX_OFFLINE_DAYS,
   };
+}
+
+// A signed note of the server's time for one PC. The desktop keeps the newest one and refuses a clock
+// set earlier than it, and counts its days offline from it. It can't be made without the private key.
+async function timeTicket(env, machineNorm) {
+  return signLicence(env, { kind: "time", machine_fingerprint: prettyMachine(machineNorm), at: nowIso(), issuer_key_id: keyId(env) });
+}
+
+function shortPc(mh) {
+  return String(mh || "").slice(0, 16);
 }
 
 function licenceState(validUntil, graceDays, status) {
@@ -438,16 +522,26 @@ async function adminAuth(env, request) {
   fail(401, "not_admin", "Wrong admin token.");
 }
 
-async function newDesktopDevice(env, shopId, licenceId, name, appVersion) {
+// One cloud key per PC. A new key replaces only this PC's old one, so other PCs on the licence keep theirs.
+async function newDesktopDevice(env, shopId, licenceId, name, appVersion, mh) {
   const token = randomId("cdk_", 32);
   const t = nowIso();
   await env.DB.batch([
-    env.DB.prepare("UPDATE devices SET removed_at = ?, token_hash = NULL WHERE shop_id = ? AND kind = 'desktop' AND removed_at IS NULL AND (licence_id = ? OR licence_id IS NULL)")
-      .bind(t, shopId, licenceId),
-    env.DB.prepare("INSERT INTO devices(id, shop_id, licence_id, kind, name, token_hash, app_version, last_seen, created_at) VALUES (?, ?, ?, 'desktop', ?, ?, ?, ?, ?)")
-      .bind(randomId("dev_"), shopId, licenceId, name || "Shop PC", await sha256hex(token), appVersion, t, t),
+    env.DB.prepare("UPDATE devices SET removed_at = ?, token_hash = NULL WHERE shop_id = ? AND kind = 'desktop' AND removed_at IS NULL AND (licence_id = ? OR licence_id IS NULL) AND (machine_hash = ? OR machine_hash IS NULL)")
+      .bind(t, shopId, licenceId, mh),
+    env.DB.prepare("INSERT INTO devices(id, shop_id, licence_id, kind, name, token_hash, app_version, last_seen, created_at, machine_hash) VALUES (?, ?, ?, 'desktop', ?, ?, ?, ?, ?, ?)")
+      .bind(randomId("dev_"), shopId, licenceId, name || "Shop PC", await sha256hex(token), appVersion, t, t, mh),
   ]);
   return token;
+}
+
+async function pcsUsed(env, licenceId) {
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM licence_pcs WHERE licence_id = ?").bind(licenceId).first();
+  return r ? r.n : 0;
+}
+
+function pcWord(n) {
+  return n === 1 ? "1 PC" : n + " PCs";
 }
 
 async function shopsForAccount(env, accountId, email) {
@@ -519,20 +613,24 @@ async function ownerSnapshot(env, request, shopId, url) {
   if (!isDay(day)) fail(400, "bad_request", "day must be YYYY-MM-DD");
   const db = env.DB;
   const [tot, latest, tokens, ledger, lic, devices, owners] = await db.batch([
-    db.prepare("SELECT * FROM daily_totals WHERE shop_id = ? AND day = ?").bind(shop.id, day),
-    db.prepare("SELECT day, udhaar_total, closed, counted, updated_at FROM daily_totals WHERE shop_id = ? ORDER BY day DESC LIMIT 1").bind(shop.id),
-    db.prepare("SELECT token_no, time, services, total, paid, status FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY token_no").bind(shop.id, day),
-    db.prepare("SELECT display_name, balance, updated_at FROM ledger_sync WHERE shop_id = ? AND balance <> 0 ORDER BY balance DESC LIMIT 500").bind(shop.id),
-    db.prepare("SELECT id, plan, valid_until, grace_days, status, last_checkin_at FROM licences WHERE shop_id = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1").bind(shop.id),
+    db.prepare("SELECT COUNT(*) AS pcs, SUM(jobs) AS jobs, SUM(delivered) AS delivered, SUM(billed) AS billed, SUM(opening) AS opening, " +
+      "SUM(cash_in) AS cash_in, SUM(cash_out) AS cash_out, SUM(digital_in) AS digital_in, SUM(new_udhaar) AS new_udhaar, " +
+      "SUM(udhaar_received) AS udhaar_received, SUM(udhaar_total) AS udhaar_total, MIN(closed) AS closed, SUM(counted) AS counted, " +
+      "MAX(updated_at) AS updated_at FROM daily_totals WHERE shop_id = ? AND day = ?").bind(shop.id, day),
+    db.prepare("SELECT SUM(d.udhaar_total) AS udhaar_total, MAX(d.updated_at) AS updated_at FROM daily_totals d WHERE d.shop_id = ? " +
+      "AND d.day = (SELECT MAX(day) FROM daily_totals x WHERE x.shop_id = d.shop_id AND x.pc = d.pc)").bind(shop.id),
+    db.prepare("SELECT token_no, time, services, total, paid, status, pc FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time, token_no").bind(shop.id, day),
+    db.prepare("SELECT display_name, SUM(balance) AS balance, MAX(updated_at) AS updated_at FROM ledger_sync WHERE shop_id = ? GROUP BY display_name HAVING SUM(balance) <> 0 ORDER BY 2 DESC LIMIT 500").bind(shop.id),
+    db.prepare("SELECT id, plan, valid_until, grace_days, status, last_checkin_at, seats FROM licences WHERE shop_id = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1").bind(shop.id),
     db.prepare("SELECT id, kind, name, last_seen FROM devices WHERE shop_id = ? AND removed_at IS NULL ORDER BY kind, name").bind(shop.id),
     db.prepare("SELECT id, device_name, last_used_at FROM sessions WHERE account_id = ? AND expires_at > ? ORDER BY last_used_at DESC LIMIT 5").bind(s.account_id, nowIso()),
   ]);
-  const t = tot.results[0];
-  const last = latest.results[0];
+  const t = tot.results[0] && tot.results[0].pcs ? tot.results[0] : null;
+  const last = latest.results[0] && latest.results[0].updated_at ? latest.results[0] : null;
   const totals = t ? {
     jobs: t.jobs, delivered: t.delivered, billed: t.billed, opening: t.opening, cash_in: t.cash_in, cash_out: t.cash_out,
     digital_in: t.digital_in, new_udhaar: t.new_udhaar, udhaar_received: t.udhaar_received, udhaar_total: t.udhaar_total,
-    closed: !!t.closed, counted: t.counted,
+    closed: !!t.closed, counted: t.counted, pcs: t.pcs,
   } : {
     jobs: 0, delivered: 0, billed: 0, opening: 0, cash_in: 0, cash_out: 0, digital_in: 0, new_udhaar: 0, udhaar_received: 0,
     udhaar_total: last ? last.udhaar_total : 0, closed: false, counted: null,
@@ -545,11 +643,12 @@ async function ownerSnapshot(env, request, shopId, url) {
     day,
     has_data: !!t,
     totals,
-    tokens: tokens.results,
+    tokens: tokens.results.map((k) => ({ token_no: k.token_no, time: k.time, services: k.services, total: k.total, paid: k.paid, status: k.status })),
     ledger: shop.ledger_sync ? ledger.results.map((r) => ({ name: r.display_name, balance: r.balance, updated_on: r.updated_at.slice(0, 10) })) : [],
-    licence: l ? { plan: l.plan, valid_until: l.valid_until, grace_days: l.grace_days, status: l.status,
+    licence: l ? { plan: l.plan, valid_until: l.valid_until, grace_days: l.grace_days, status: l.status, pcs: l.seats || 1,
       state: licenceState(l.valid_until, l.grace_days, l.status), last_checkin_at: l.last_checkin_at } : null,
     devices: devs,
+    keys: await shopKeys(env, shop.id),
     synced_at: t ? t.updated_at : (last ? last.updated_at : null),
   });
 }
@@ -563,6 +662,7 @@ async function ownerRemoveDevice(env, request, shopId, deviceId) {
   } else {
     changed = (await env.DB.prepare("UPDATE devices SET removed_at = ?, token_hash = NULL WHERE id = ? AND shop_id = ? AND removed_at IS NULL")
       .bind(nowIso(), deviceId, shop.id).run()).meta.changes;
+    // This only stops the PC sending totals. Its place on the licence stays taken: only the admin frees a PC.
   }
   if (!changed) fail(404, "no_device", "That device is not on this shop.");
   await audit(env, s.email, "device_removed", shop.id + " " + deviceId);
@@ -581,18 +681,31 @@ async function desktopActivate(env, request) {
   const lic = await env.DB.prepare("SELECT * FROM licences WHERE activation_key_hash = ?").bind(keyHash).first();
   if (!lic) fail(404, "bad_key", "This activation key was not found. Check it and try again.");
   if (lic.status !== "active") fail(403, "revoked", "This licence was stopped. Contact Mehrzad Technologies.");
-  if (lic.machine_hash && lic.machine_hash !== mh) {
-    fail(409, "used_elsewhere", "This key is already active on another PC. Ask Mehrzad Technologies for a PC transfer.");
+  const t = nowIso();
+  const here = await env.DB.prepare("SELECT 1 FROM licence_pcs WHERE licence_id = ? AND machine_hash = ?").bind(lic.id, mh).first();
+  if (!here) {
+    // Take a free PC place in one statement, so two PCs can't take the last place at once.
+    const took = await env.DB.prepare(
+      "INSERT INTO licence_pcs(licence_id, machine_hash, added_at, last_checkin_at, app_version) " +
+        "SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM licence_pcs WHERE licence_id = ?) < ?"
+    ).bind(lic.id, mh, t, t, appVersion, lic.id, lic.seats || 1).run();
+    if (!took.meta.changes) {
+      const seats = lic.seats || 1;
+      fail(409, "used_elsewhere", "This licence covers " + pcWord(seats) + " and " + (seats === 1 ? "it is" : "all are") +
+        " already activated. Add a PC on copydesk.mehrzad.pk (My account), or ask Mehrzad Technologies for a PC change.");
+    }
+  } else {
+    await env.DB.prepare("UPDATE licence_pcs SET last_checkin_at = ?, app_version = ? WHERE licence_id = ? AND machine_hash = ?").bind(t, appVersion, lic.id, mh).run();
   }
   const shop = await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(lic.shop_id).first();
-  const t = nowIso();
-  await env.DB.prepare("UPDATE licences SET machine_hash = ?, activated_at = COALESCE(activated_at, ?), last_checkin_at = ?, app_version = ?, updated_at = ? WHERE id = ?")
+  await env.DB.prepare("UPDATE licences SET machine_hash = COALESCE(machine_hash, ?), activated_at = COALESCE(activated_at, ?), last_checkin_at = ?, app_version = ?, updated_at = ? WHERE id = ?")
     .bind(mh, t, t, appVersion, t, lic.id).run();
   const signed = await signLicence(env, licenceBody(env, lic, shop, machine));
-  const deviceKey = await newDesktopDevice(env, shop.id, lic.id, str(b.device_name, "device_name", 60), appVersion);
+  const deviceKey = await newDesktopDevice(env, shop.id, lic.id, str(b.device_name, "device_name", 60), appVersion, mh);
   await audit(env, "desktop", "activated", lic.id + " " + shop.id);
+  if (!here) await logKey(env, "desktop", "pc_activated", shop.id, lic.id, lic.seats || 1, shortPc(mh), str(b.device_name, "device_name", 60) || "Shop PC");
   return json({ status: "activated", licence: signed, code: await licenceCode(signed), device_key: deviceKey,
-    shop: { id: shop.id, name: shop.name } });
+    shop: { id: shop.id, name: shop.name }, time_ticket: await timeTicket(env, machine), server_time: nowIso() });
 }
 
 async function desktopCheckin(env, request) {
@@ -613,7 +726,7 @@ async function desktopCheckin(env, request) {
   if (lb.licence_id) {
     lic = await env.DB.prepare("SELECT * FROM licences WHERE id = ? AND shop_id = ?").bind(String(lb.licence_id), String(lb.shop_id)).first();
   } else {
-    lic = await env.DB.prepare("SELECT * FROM licences WHERE shop_id = ? AND machine_hash = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1")
+    lic = await env.DB.prepare("SELECT l.* FROM licences l JOIN licence_pcs p ON p.licence_id = l.id WHERE l.shop_id = ? AND p.machine_hash = ? ORDER BY l.status = 'active' DESC, l.valid_until DESC LIMIT 1")
       .bind(String(lb.shop_id), mh).first();
   }
   if (!lic) {
@@ -630,31 +743,37 @@ async function desktopCheckin(env, request) {
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)"
     ).bind(id, lb.shop_id, planOf(lb.plan), JSON.stringify(lb.modules), String(lb.issued_on), String(lb.valid_until),
       int(lb.grace_days, "grace_days", 0, 365), mh, String(lb.issuer_key_id), t, t, appVersion, t, t).run();
-    const key = await newDesktopDevice(env, lb.shop_id, id, str(b.device_name, "device_name", 60), appVersion);
+    await env.DB.prepare("INSERT INTO licence_pcs(licence_id, machine_hash, added_at, last_checkin_at, app_version) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, mh, t, t, appVersion).run();
+    const key = await newDesktopDevice(env, lb.shop_id, id, str(b.device_name, "device_name", 60), appVersion, mh);
     await audit(env, "desktop", "registered_offline_licence", id + " " + lb.shop_id);
-    return json({ status: "ok", registered: true, device_key: key, valid_until: lb.valid_until });
+    return json({ status: "ok", registered: true, device_key: key, valid_until: lb.valid_until, time_ticket: await timeTicket(env, machine), server_time: nowIso() });
   }
   if (lic.status === "revoked") {
     return json({ status: "revoked", message: "This licence was stopped by Mehrzad Technologies. New jobs are locked; the ledger stays open." });
   }
-  if (lic.machine_hash !== mh) {
-    return json({ status: "revoked", message: "This licence has moved to another PC. Contact Mehrzad Technologies." });
+  const onLicence = await env.DB.prepare("SELECT 1 FROM licence_pcs WHERE licence_id = ? AND machine_hash = ?").bind(lic.id, mh).first();
+  if (!onLicence) {
+    return json({ status: "revoked", message: "This PC was taken off the licence (PC change). Contact Mehrzad Technologies." });
   }
-  await env.DB.prepare("UPDATE licences SET last_checkin_at = ?, app_version = ?, updated_at = ? WHERE id = ?").bind(t, appVersion, t, lic.id).run();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE licences SET last_checkin_at = ?, app_version = ?, updated_at = ? WHERE id = ?").bind(t, appVersion, t, lic.id),
+    env.DB.prepare("UPDATE licence_pcs SET last_checkin_at = ?, app_version = ? WHERE licence_id = ? AND machine_hash = ?").bind(t, appVersion, lic.id, mh),
+  ]);
   // Make sure this PC has a working cloud key for daily totals.
   let deviceKey = null;
   const sent = bearer(request);
   const dev = sent ? await env.DB.prepare("SELECT id FROM devices WHERE token_hash = ? AND shop_id = ? AND removed_at IS NULL")
     .bind(await sha256hex(sent), lic.shop_id).first() : null;
   if (dev) {
-    await env.DB.prepare("UPDATE devices SET last_seen = ?, app_version = ? WHERE id = ?").bind(t, appVersion, dev.id).run();
+    await env.DB.prepare("UPDATE devices SET last_seen = ?, app_version = ?, machine_hash = ? WHERE id = ?").bind(t, appVersion, mh, dev.id).run();
   } else {
-    deviceKey = await newDesktopDevice(env, lic.shop_id, lic.id, str(b.device_name, "device_name", 60), appVersion);
+    deviceKey = await newDesktopDevice(env, lic.shop_id, lic.id, str(b.device_name, "device_name", 60), appVersion, mh);
   }
   const modules = JSON.parse(lic.modules);
   const same = lb.valid_until === lic.valid_until && lb.plan === lic.plan && Number(lb.grace_days) === lic.grace_days &&
-    JSON.stringify(lb.modules) === JSON.stringify(modules);
-  const out = { status: "ok", valid_until: lic.valid_until };
+    JSON.stringify(lb.modules) === JSON.stringify(modules) && lb.max_offline_days === MAX_OFFLINE_DAYS && lb.licence_id === lic.id;
+  const out = { status: "ok", valid_until: lic.valid_until, time_ticket: await timeTicket(env, machine), server_time: nowIso() };
   if (deviceKey) out.device_key = deviceKey;
   if (!same) {
     const shop = await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(lic.shop_id).first();
@@ -694,8 +813,15 @@ function cleanToken(x) {
 
 async function desktopSync(env, request) {
   const dev = await desktopAuth(env, request);
+  if (dev.licence_id) {
+    const l = await env.DB.prepare("SELECT valid_until, grace_days, status FROM licences WHERE id = ?").bind(dev.licence_id).first();
+    const st = l ? licenceState(l.valid_until, l.grace_days, l.status) : "revoked";
+    if (st === "revoked" || st === "expired") fail(402, "licence_inactive", "This PC's licence is not active, so the owner's app gets no new totals. Renew to continue.");
+  }
   const b = await body(request);
   const days = Array.isArray(b.days) ? b.days : [];
+  // Each PC keeps its own day; the owner's view adds the PCs of a shop together.
+  const pc = dev.machine_hash ? dev.machine_hash.slice(0, 16) : dev.id;
   if (days.length > MAX_DAYS_PER_SYNC) fail(400, "bad_request", "Send at most " + MAX_DAYS_PER_SYNC + " days at a time");
   const t = nowIso();
   const db = env.DB;
@@ -706,20 +832,22 @@ async function desktopSync(env, request) {
     if (d.day > addDays(todayIso(), 1)) fail(400, "bad_request", "A day in the future was sent");
     const x = cleanTotals(d.totals);
     stmts.push(db.prepare(
-      "INSERT INTO daily_totals(shop_id, day, jobs, delivered, billed, opening, cash_in, cash_out, digital_in, new_udhaar, udhaar_received, udhaar_total, closed, counted, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(shop_id, day) DO UPDATE SET jobs = excluded.jobs, delivered = excluded.delivered, " +
+      "INSERT INTO daily_totals(shop_id, pc, day, jobs, delivered, billed, opening, cash_in, cash_out, digital_in, new_udhaar, udhaar_received, udhaar_total, closed, counted, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(shop_id, pc, day) DO UPDATE SET jobs = excluded.jobs, delivered = excluded.delivered, " +
         "billed = excluded.billed, opening = excluded.opening, cash_in = excluded.cash_in, cash_out = excluded.cash_out, digital_in = excluded.digital_in, " +
         "new_udhaar = excluded.new_udhaar, udhaar_received = excluded.udhaar_received, udhaar_total = excluded.udhaar_total, closed = excluded.closed, " +
         "counted = excluded.counted, updated_at = excluded.updated_at"
-    ).bind(dev.shop_id, d.day, x.jobs, x.delivered, x.billed, x.opening, x.cash_in, x.cash_out, x.digital_in, x.new_udhaar,
+    ).bind(dev.shop_id, pc, d.day, x.jobs, x.delivered, x.billed, x.opening, x.cash_in, x.cash_out, x.digital_in, x.new_udhaar,
       x.udhaar_received, x.udhaar_total, x.closed, x.counted, t));
+    // Rows from before PCs were counted apart belong to this PC's day now.
+    stmts.push(db.prepare("DELETE FROM daily_totals WHERE shop_id = ? AND pc = '' AND day = ?").bind(dev.shop_id, d.day));
     if (Array.isArray(d.tokens)) {
       if (d.tokens.length > MAX_TOKENS_PER_DAY) fail(400, "bad_request", "Too many tokens for one day");
-      stmts.push(db.prepare("DELETE FROM token_lines WHERE shop_id = ? AND day = ?").bind(dev.shop_id, d.day));
+      stmts.push(db.prepare("DELETE FROM token_lines WHERE shop_id = ? AND (pc = ? OR pc = '') AND day = ?").bind(dev.shop_id, pc, d.day));
       for (const raw of d.tokens) {
         const k = cleanToken(raw);
-        stmts.push(db.prepare("INSERT OR REPLACE INTO token_lines(shop_id, day, token_no, time, services, total, paid, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-          .bind(dev.shop_id, d.day, k.token_no, k.time, k.services, k.total, k.paid, k.status));
+        stmts.push(db.prepare("INSERT OR REPLACE INTO token_lines(shop_id, pc, day, token_no, time, services, total, paid, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(dev.shop_id, pc, d.day, k.token_no, k.time, k.services, k.total, k.paid, k.status));
       }
     }
     saved.push(d.day);
@@ -730,12 +858,12 @@ async function desktopSync(env, request) {
       stmts.push(db.prepare("DELETE FROM ledger_sync WHERE shop_id = ?").bind(dev.shop_id));
     } else if (Array.isArray(b.ledger)) {
       if (b.ledger.length > MAX_LEDGER_ROWS) fail(400, "bad_request", "Too many ledger rows");
-      stmts.push(db.prepare("DELETE FROM ledger_sync WHERE shop_id = ?").bind(dev.shop_id));
+      stmts.push(db.prepare("DELETE FROM ledger_sync WHERE shop_id = ? AND (pc = ? OR pc = '')").bind(dev.shop_id, pc));
       for (const r of b.ledger) {
         if (!r || typeof r !== "object") fail(400, "bad_request", "Each ledger row must be an object");
         const name = str(r.name, "name", 60, true);
-        stmts.push(db.prepare("INSERT OR REPLACE INTO ledger_sync(shop_id, display_name, balance, updated_at) VALUES (?, ?, ?, ?)")
-          .bind(dev.shop_id, name, int(r.balance, "balance", -1e9, 1e9), t));
+        stmts.push(db.prepare("INSERT OR REPLACE INTO ledger_sync(shop_id, pc, display_name, balance, updated_at) VALUES (?, ?, ?, ?, ?)")
+          .bind(dev.shop_id, pc, name, int(r.balance, "balance", -1e9, 1e9), t));
       }
     }
   }
@@ -771,11 +899,12 @@ async function adminUpsertShop(env, request) {
     id = prefix + "-" + String((n ? n.n : 0) + 1).padStart(4, "0");
   }
   const acc = email ? await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first() : null;
+  const phone = normPhone(b.phone, false);
   await env.DB.prepare(
-    "INSERT INTO shops(id, name, city, area_type, plan, owner_email, account_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(id) DO UPDATE SET name = excluded.name, city = excluded.city, area_type = excluded.area_type, plan = excluded.plan, " +
+    "INSERT INTO shops(id, name, city, area_type, plan, owner_email, account_id, created_at, updated_at, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET name = excluded.name, city = excluded.city, area_type = excluded.area_type, plan = excluded.plan, phone = excluded.phone, " +
       "owner_email = excluded.owner_email, account_id = COALESCE(excluded.account_id, CASE WHEN shops.owner_email = excluded.owner_email THEN shops.account_id ELSE NULL END), updated_at = excluded.updated_at"
-  ).bind(id, name, city, str(b.area_type, "area_type", 20), planOf(b.plan), email, acc ? acc.id : null, t, t).run();
+  ).bind(id, name, city, str(b.area_type, "area_type", 20), planOf(b.plan), email, acc ? acc.id : null, t, t, phone).run();
   await audit(env, actor, "shop_saved", id);
   return json({ shop: await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(id).first() });
 }
@@ -784,7 +913,8 @@ async function adminListShops(env, request) {
   const actor = await adminAuth(env, request);
   const r = await env.DB.prepare(
     "SELECT s.id, s.name, s.city, s.plan, s.owner_email, s.account_id IS NOT NULL AS owner_linked, l.id AS licence_id, l.valid_until, l.status, " +
-      "l.machine_hash IS NOT NULL AS activated, l.last_checkin_at FROM shops s LEFT JOIN licences l ON l.shop_id = s.id ORDER BY s.id, l.valid_until DESC"
+      "l.machine_hash IS NOT NULL AS activated, l.last_checkin_at, COALESCE(l.seats, 1) AS pcs, " +
+      "(SELECT COUNT(*) FROM licence_pcs p WHERE p.licence_id = l.id) AS pcs_used FROM shops s LEFT JOIN licences l ON l.shop_id = s.id ORDER BY s.id, l.valid_until DESC"
   ).all();
   return json({ shops: r.results });
 }
@@ -808,17 +938,21 @@ async function adminCreateLicence(env, request) {
   const id = randomId("lic_");
   const key = newActivationKey();
   const until = untilFrom(b, todayIso());
+  const seats = int(b.pcs === undefined ? 1 : b.pcs, "pcs", 1, MAX_PCS);
   await env.DB.batch([
     env.DB.prepare(
-      "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, activation_key_hash, status, key_id, created_at, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)"
+      "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, activation_key_hash, status, key_id, created_at, updated_at, seats, key_enc) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)"
     ).bind(id, shop.id, plan, JSON.stringify(PLANS[plan]), todayIso(), until, int(b.grace_days === undefined ? 15 : b.grace_days, "grace_days", 0, 90),
-      await activationHash(normActivationKey(key)), keyId(env), t, t),
+      await activationHash(normActivationKey(key)), keyId(env), t, t, seats, await sealKey(env, key)),
     env.DB.prepare("UPDATE shops SET plan = ?, updated_at = ? WHERE id = ?").bind(plan, t, shop.id),
   ]);
-  await audit(env, actor, "licence_created", id + " " + shop.id + " " + plan + " until " + until);
-  return json({ licence_id: id, shop_id: shop.id, plan, valid_until: until, activation_key: key,
-    note: "Give this key to the shop once. Only a hash is kept, so it cannot be shown again." });
+  const reason = ["new", "extra", "free", "replacement"].indexOf(String(b.reason || "")) >= 0 ? String(b.reason) : "new";
+  await audit(env, actor, "licence_created", id + " " + shop.id + " " + plan + " " + pcWord(seats) + " until " + until);
+  await logKey(env, actor, "key_issued", shop.id, id, seats, "", reason + " key, " + plan + " until " + until + (b.note ? ", " + str(b.note, "note", 100) : ""));
+  return json({ licence_id: id, shop_id: shop.id, shop_name: shop.name, shop_phone: shop.phone || "", owner_email: shop.owner_email || "",
+    plan, pcs: seats, valid_until: until, activation_key: key,
+    note: "This key activates up to " + pcWord(seats) + ". It also shows on the shop's My account and owner app when they sign in with " + (shop.owner_email || "the shop's Gmail") + "." });
 }
 
 async function licenceById(env, id) {
@@ -835,14 +969,16 @@ async function adminRenew(env, request, id) {
   const until = untilFrom(b, base);
   const plan = planOf(b.plan || lic.plan);
   const grace = b.grace_days === undefined ? lic.grace_days : int(b.grace_days, "grace_days", 0, 90);
+  const seats = b.pcs === undefined ? (lic.seats || 1) : int(b.pcs, "pcs", 1, MAX_PCS);
   const t = nowIso();
   await env.DB.batch([
-    env.DB.prepare("UPDATE licences SET valid_until = ?, plan = ?, modules = ?, grace_days = ?, status = 'active', updated_at = ? WHERE id = ?")
-      .bind(until, plan, JSON.stringify(PLANS[plan]), grace, t, id),
+    env.DB.prepare("UPDATE licences SET valid_until = ?, plan = ?, modules = ?, grace_days = ?, seats = ?, status = 'active', updated_at = ? WHERE id = ?")
+      .bind(until, plan, JSON.stringify(PLANS[plan]), grace, seats, t, id),
     env.DB.prepare("UPDATE shops SET plan = ?, updated_at = ? WHERE id = ?").bind(plan, t, lic.shop_id),
   ]);
-  await audit(env, actor, "licence_renewed", id + " " + plan + " until " + until);
-  return json({ licence_id: id, plan, valid_until: until, note: "The PC picks this up at its next check-in." });
+  await audit(env, actor, "licence_renewed", id + " " + plan + " " + pcWord(seats) + " until " + until);
+  await logKey(env, actor, "renewed", lic.shop_id, id, seats, "", plan + " until " + until);
+  return json({ licence_id: id, plan, pcs: seats, valid_until: until, note: "The PC picks this up at its next check-in." });
 }
 
 async function adminRevoke(env, request, id) {
@@ -854,6 +990,8 @@ async function adminRevoke(env, request, id) {
     env.DB.prepare("UPDATE devices SET removed_at = ?, token_hash = NULL WHERE licence_id = ? AND removed_at IS NULL").bind(t, id),
   ]);
   await audit(env, actor, "licence_revoked", id);
+  const lr = await licenceById(env, id);
+  await logKey(env, actor, "stopped", lr.shop_id, id, lr.seats || 1, "", "licence stopped");
   return json({ licence_id: id, status: "revoked" });
 }
 
@@ -863,13 +1001,15 @@ async function adminTransfer(env, request, id) {
   const key = newActivationKey();
   const t = nowIso();
   await env.DB.batch([
-    env.DB.prepare("UPDATE licences SET machine_hash = NULL, activation_key_hash = ?, transfers = transfers + 1, status = 'active', updated_at = ? WHERE id = ?")
-      .bind(await activationHash(normActivationKey(key)), t, id),
+    env.DB.prepare("UPDATE licences SET machine_hash = NULL, activation_key_hash = ?, key_enc = ?, transfers = transfers + 1, status = 'active', updated_at = ? WHERE id = ?")
+      .bind(await activationHash(normActivationKey(key)), await sealKey(env, key), t, id),
+    env.DB.prepare("DELETE FROM licence_pcs WHERE licence_id = ?").bind(id),
     env.DB.prepare("UPDATE devices SET removed_at = ?, token_hash = NULL WHERE licence_id = ? AND kind = 'desktop' AND removed_at IS NULL").bind(t, id),
   ]);
   await audit(env, actor, "licence_transfer", id + " transfers " + (lic.transfers + 1));
+  await logKey(env, actor, "pc_change_key", lic.shop_id, id, lic.seats || 1, "", "all PCs freed, new key");
   return json({ licence_id: id, activation_key: key, transfers: lic.transfers + 1,
-    note: "The old PC is locked at its next check-in. Activate the new PC with this key." });
+    note: "Every PC on this licence locks at its next check-in. Activate the PCs again with this key." });
 }
 
 // ------------------------------------------------------------------ routes: website account (owner)
@@ -900,6 +1040,7 @@ async function publicPlans(env) {
     currency: "PKR",
     trial_days: TRIAL_DAYS,
     packages: (await packagesNow(env)).map((k) => ({ ...k, modules: PLANS[k.plan] })),
+    max_pcs: MAX_PCS,
     payment_methods: PAY_METHODS,
     payment_details: await paymentDetailsNow(env),
   });
@@ -918,7 +1059,10 @@ async function adminSavePlans(env, request) {
       if (!/^[a-z0-9_-]{2,20}$/.test(id)) fail(400, "bad_request", "A package id may have 2 to 20 small letters, numbers, - or _.");
       const out = { id, name: str(k.name, "Package name", 30, true), plan: planOf(k.plan),
         month: int(k.month || 0, "month price", 0, 10000000), quarter: int(k.quarter || 0, "3-month price", 0, 10000000),
-        year: int(k.year || 0, "year price", 0, 10000000) };
+        year: int(k.year || 0, "year price", 0, 10000000),
+        extra_month: int(k.extra_month || 0, "extra PC month price", 0, 10000000),
+        extra_quarter: int(k.extra_quarter || 0, "extra PC 3-month price", 0, 10000000),
+        extra_year: int(k.extra_year || 0, "extra PC year price", 0, 10000000) };
       if (!out.month && !out.quarter && !out.year) fail(400, "bad_request", out.name + " needs at least one price.");
       return out;
     });
@@ -952,17 +1096,33 @@ async function adminOverview(env, request) {
     accounts: accounts.results[0].n, recent: recent.results });
 }
 
+// The shop's active licences with their keys, for the shop's own account (website and owner app).
+async function shopKeys(env, shopId) {
+  const r = await env.DB.prepare(
+    "SELECT id, plan, valid_until, grace_days, status, COALESCE(seats, 1) AS pcs, key_enc, " +
+      "(SELECT COUNT(*) FROM licence_pcs p WHERE p.licence_id = licences.id) AS pcs_used FROM licences WHERE shop_id = ? AND status = 'active' ORDER BY valid_until DESC"
+  ).bind(shopId).all();
+  const out = [];
+  for (const l of r.results) {
+    out.push({ licence_id: l.id, plan: l.plan, valid_until: l.valid_until, state: licenceState(l.valid_until, l.grace_days, l.status),
+      pcs: l.pcs, pcs_used: l.pcs_used, activation_key: await openKey(env, l.key_enc) });
+  }
+  return out;
+}
+
 async function portalShop(env, shop) {
   const db = env.DB;
   const [lic, orders] = await db.batch([
-    db.prepare("SELECT id, plan, valid_until, grace_days, status, machine_hash IS NOT NULL AS activated, activation_key_hash IS NOT NULL AS has_key, last_checkin_at FROM licences WHERE shop_id = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1").bind(shop.id),
-    db.prepare("SELECT id, package, plan, period, amount, method, reference, status, note, created_at, decided_at FROM orders WHERE shop_id = ? ORDER BY created_at DESC LIMIT 10").bind(shop.id),
+    db.prepare("SELECT id, plan, valid_until, grace_days, status, machine_hash IS NOT NULL AS activated, activation_key_hash IS NOT NULL AS has_key, last_checkin_at, " +
+      "COALESCE(seats, 1) AS pcs, (SELECT COUNT(*) FROM licence_pcs p WHERE p.licence_id = licences.id) AS pcs_used FROM licences WHERE shop_id = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1").bind(shop.id),
+    db.prepare("SELECT id, package, plan, period, pcs, amount, method, reference, status, note, created_at, decided_at FROM orders WHERE shop_id = ? ORDER BY created_at DESC LIMIT 10").bind(shop.id),
   ]);
   const l = lic.results[0];
   return {
-    id: shop.id, name: shop.name, city: shop.city, area_type: shop.area_type, plan: shop.plan,
+    id: shop.id, name: shop.name, city: shop.city, area_type: shop.area_type, plan: shop.plan, phone: shop.phone || "",
+    keys: await shopKeys(env, shop.id),
     licence: l ? { id: l.id, plan: l.plan, valid_until: l.valid_until, status: l.status, state: licenceState(l.valid_until, l.grace_days, l.status),
-      activated: !!l.activated, last_checkin_at: l.last_checkin_at } : null,
+      activated: !!l.activated, last_checkin_at: l.last_checkin_at, pcs: l.pcs, pcs_used: l.pcs_used } : null,
     orders: orders.results,
   };
 }
@@ -985,6 +1145,7 @@ async function ownerCreateShop(env, request) {
   const name = str(b.name, "Shop name", 80, true);
   const city = str(b.city, "City", 40, true);
   const area = str(b.area_type, "area_type", 20) || "urban";
+  const phone = normPhone(b.phone, false); // the website asks for it; older pages may not send it
   if (["urban", "town", "village"].indexOf(area) < 0) fail(400, "bad_request", "area_type must be urban, town or village");
   const prefix = (city.replace(/[^A-Za-z]/g, "").slice(0, 3) || "SHP").toUpperCase();
   const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM shops WHERE id LIKE ?").bind(prefix + "-%").first();
@@ -995,10 +1156,18 @@ async function ownerCreateShop(env, request) {
     id = prefix + "-" + String(num).padStart(4, "0");
   }
   const t = nowIso();
-  await env.DB.prepare("INSERT INTO shops(id, name, city, area_type, plan, owner_email, account_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'counter', ?, ?, ?, ?)")
-    .bind(id, name, city, area, s.email, s.account_id, t, t).run();
+  await env.DB.prepare("INSERT INTO shops(id, name, city, area_type, plan, owner_email, account_id, created_at, updated_at, phone) VALUES (?, ?, ?, ?, 'counter', ?, ?, ?, ?, ?)")
+    .bind(id, name, city, area, s.email, s.account_id, t, t, phone).run();
   await audit(env, s.email, "shop_created_on_website", id);
   return json({ shop: await portalShop(env, await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(id).first()) });
+}
+
+async function ownerSavePhone(env, request, shopId) {
+  const s = await ownerAuth(env, request);
+  const shop = await ownedShop(env, s, shopId);
+  const b = await body(request);
+  await env.DB.prepare("UPDATE shops SET phone = ?, updated_at = ? WHERE id = ?").bind(normPhone(b.phone, true), nowIso(), shop.id).run();
+  return json({ shop: await portalShop(env, await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(shop.id).first()) });
 }
 
 async function ownerStartTrial(env, request, shopId) {
@@ -1012,10 +1181,11 @@ async function ownerStartTrial(env, request, shopId) {
   const id = randomId("lic_");
   const key = newActivationKey();
   await env.DB.prepare(
-    "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, activation_key_hash, status, key_id, created_at, updated_at) VALUES (?, ?, 'trial', ?, ?, ?, 0, ?, 'active', ?, ?, ?)"
-  ).bind(id, shop.id, JSON.stringify(PLANS.trial), todayIso(), addDays(todayIso(), TRIAL_DAYS), await activationHash(normActivationKey(key)), keyId(env), t, t).run();
+    "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, activation_key_hash, status, key_id, created_at, updated_at, key_enc) VALUES (?, ?, 'trial', ?, ?, ?, 0, ?, 'active', ?, ?, ?, ?)"
+  ).bind(id, shop.id, JSON.stringify(PLANS.trial), todayIso(), addDays(todayIso(), TRIAL_DAYS), await activationHash(normActivationKey(key)), keyId(env), t, t, await sealKey(env, key)).run();
   await env.DB.prepare("UPDATE accounts SET trial_used_at = ? WHERE id = ?").bind(t, s.account_id).run();
   await audit(env, s.email, "trial_started", id + " " + shop.id);
+  await logKey(env, s.email, "key_issued", shop.id, id, 1, "", "free trial until " + addDays(todayIso(), TRIAL_DAYS));
   return json({ licence_id: id, plan: "trial", valid_until: addDays(todayIso(), TRIAL_DAYS), activation_key: key });
 }
 
@@ -1025,10 +1195,14 @@ async function ownerNewKey(env, request, shopId) {
   await rateLimit(env, "key:" + s.account_id, 10, 3600);
   const lic = await env.DB.prepare("SELECT * FROM licences WHERE shop_id = ? AND status = 'active' ORDER BY valid_until DESC LIMIT 1").bind(shop.id).first();
   if (!lic) fail(404, "no_licence", "This shop has no licence yet. Start the free trial or choose a package.");
-  if (lic.machine_hash) fail(409, "already_active", "CopyDesk is already activated on a PC with this licence. For a PC change, contact Mehrzad Technologies.");
+  const used = await pcsUsed(env, lic.id);
+  if (used >= (lic.seats || 1)) {
+    fail(409, "already_active", "Every PC place on this licence is in use (" + pcWord(lic.seats || 1) + "). Add a PC with a payment, or contact Mehrzad Technologies for a PC change.");
+  }
   const key = newActivationKey();
-  await env.DB.prepare("UPDATE licences SET activation_key_hash = ?, updated_at = ? WHERE id = ?").bind(await activationHash(normActivationKey(key)), nowIso(), lic.id).run();
+  await env.DB.prepare("UPDATE licences SET activation_key_hash = ?, key_enc = ?, updated_at = ? WHERE id = ?").bind(await activationHash(normActivationKey(key)), await sealKey(env, key), nowIso(), lic.id).run();
   await audit(env, s.email, "activation_key_made", lic.id);
+  await logKey(env, s.email, "key_issued", shop.id, lic.id, lic.seats || 1, "", "owner made a new key on the website (" + used + " of " + pcWord(lic.seats || 1) + " in use)");
   return json({ licence_id: lic.id, plan: lic.plan, valid_until: lic.valid_until, activation_key: key });
 }
 
@@ -1041,7 +1215,9 @@ async function ownerPlaceOrder(env, request, shopId) {
   if (!pkg) fail(400, "bad_request", "Choose one of the packages shown.");
   const period = String(b.period || "");
   if (!PERIOD_MONTHS[period] || !pkg[period]) fail(400, "bad_request", "Choose a period this package offers.");
-  const amount = pkg[period];
+  const pcs = int(b.pcs === undefined ? 1 : b.pcs, "Number of PCs", 1, MAX_PCS);
+  const amount = priceFor(pkg, period, pcs);
+  if (!amount) fail(400, "bad_request", pkg.name + " is for one PC only for this period.");
   const method = String(b.method || "").toLowerCase();
   if (PAY_METHODS.indexOf(method) < 0) fail(400, "bad_request", "Choose how you paid: " + PAY_METHODS.join(", "));
   const reference = str(b.reference, "Payment reference", 60, true);
@@ -1049,10 +1225,10 @@ async function ownerPlaceOrder(env, request, shopId) {
   const pending = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE shop_id = ? AND status = 'pending'").bind(shop.id).first();
   if (pending && pending.n >= 3) fail(409, "too_many_pending", "This shop already has payments waiting for a check.");
   const id = randomId("ord_");
-  await env.DB.prepare("INSERT INTO orders(id, shop_id, account_id, package, plan, period, amount, method, reference, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
-    .bind(id, shop.id, s.account_id, pkg.name, pkg.plan, period, amount, method, reference, nowIso()).run();
-  await audit(env, s.email, "order_placed", id + " " + shop.id + " " + pkg.id + "/" + period);
-  return json({ order: { id, package: pkg.name, plan: pkg.plan, period, amount, method, reference, status: "pending" },
+  await env.DB.prepare("INSERT INTO orders(id, shop_id, account_id, package, plan, period, amount, method, reference, status, created_at, pcs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)")
+    .bind(id, shop.id, s.account_id, pkg.name, pkg.plan, period, amount, method, reference, nowIso(), pcs).run();
+  await audit(env, s.email, "order_placed", id + " " + shop.id + " " + pkg.id + "/" + period + " " + pcWord(pcs));
+  return json({ order: { id, package: pkg.name, plan: pkg.plan, period, pcs, amount, method, reference, status: "pending" },
     message: "Thanks. Mehrzad Technologies checks the payment and turns on the package, usually the same day." });
 }
 
@@ -1084,22 +1260,100 @@ async function adminDecideOrder(env, request, id, approve) {
     const base = lic.plan !== "trial" && lic.valid_until > todayIso() ? lic.valid_until : todayIso();
     until = addMonths(base, months);
     licenceId = lic.id;
-    await env.DB.prepare("UPDATE licences SET plan = ?, modules = ?, valid_until = ?, grace_days = 15, updated_at = ? WHERE id = ?")
-      .bind(o.plan, JSON.stringify(PLANS[o.plan]), until, t, lic.id).run();
+    await env.DB.prepare("UPDATE licences SET plan = ?, modules = ?, valid_until = ?, grace_days = 15, seats = ?, updated_at = ? WHERE id = ?")
+      .bind(o.plan, JSON.stringify(PLANS[o.plan]), until, o.pcs || 1, t, lic.id).run();
   } else {
     until = addMonths(todayIso(), months);
     licenceId = randomId("lic_");
+    const key = newActivationKey();
     await env.DB.prepare(
-      "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, status, key_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 15, 'active', ?, ?, ?)"
-    ).bind(licenceId, o.shop_id, o.plan, JSON.stringify(PLANS[o.plan]), todayIso(), until, keyId(env), t, t).run();
+      "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, status, key_id, created_at, updated_at, seats, activation_key_hash, key_enc) VALUES (?, ?, ?, ?, ?, ?, 15, 'active', ?, ?, ?, ?, ?, ?)"
+    ).bind(licenceId, o.shop_id, o.plan, JSON.stringify(PLANS[o.plan]), todayIso(), until, keyId(env), t, t, o.pcs || 1,
+      await activationHash(normActivationKey(key)), await sealKey(env, key)).run();
   }
   await env.DB.batch([
     env.DB.prepare("UPDATE orders SET status = 'approved', note = ?, licence_id = ?, decided_at = ? WHERE id = ?").bind(str(b.note, "note", 200), licenceId, t, id),
     env.DB.prepare("UPDATE shops SET plan = ?, updated_at = ? WHERE id = ?").bind(o.plan, t, o.shop_id),
   ]);
   await audit(env, actor, "order_approved", id + " " + licenceId + " until " + until);
-  return json({ order_id: id, status: "approved", licence_id: licenceId, plan: o.plan, valid_until: until,
-    note: lic && lic.machine_hash ? "The shop PC picks this up at its next check-in." : "The owner gets the activation key on the website (My account)." });
+  await logKey(env, actor, "payment_approved", o.shop_id, licenceId, o.pcs || 1, "", o.package + " " + o.period + " Rs " + o.amount + " until " + until);
+  return json({ order_id: id, status: "approved", licence_id: licenceId, plan: o.plan, pcs: o.pcs || 1, valid_until: until,
+    note: lic && lic.machine_hash ? "The shop PC picks this up at its next check-in." : "The activation key shows on the shop's My account and owner app." });
+}
+
+async function adminFreePc(env, request, id, pc) {
+  const actor = await adminAuth(env, request);
+  const lic = await licenceById(env, id);
+  const row = await env.DB.prepare("SELECT machine_hash FROM licence_pcs WHERE licence_id = ? AND substr(machine_hash, 1, 16) = ?").bind(id, pc).first();
+  if (!row) fail(404, "no_pc", "That PC is not on this licence.");
+  const t = nowIso();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM licence_pcs WHERE licence_id = ? AND machine_hash = ?").bind(id, row.machine_hash),
+    env.DB.prepare("UPDATE devices SET removed_at = ?, token_hash = NULL WHERE licence_id = ? AND machine_hash = ? AND removed_at IS NULL").bind(t, id, row.machine_hash),
+    env.DB.prepare("UPDATE licences SET machine_hash = (SELECT machine_hash FROM licence_pcs WHERE licence_id = ? AND machine_hash <> ? LIMIT 1), updated_at = ? WHERE id = ?").bind(id, row.machine_hash, t, id),
+  ]);
+  await audit(env, actor, "pc_freed", id + " " + pc);
+  await logKey(env, actor, "pc_freed", lic.shop_id, id, lic.seats || 1, pc, "place freed; that PC locks at its next check-in");
+  return json({ licence_id: id, freed: pc, pcs_used: await pcsUsed(env, id), pcs: lic.seats || 1,
+    note: "That PC locks at its next check-in. The shop's key now activates one more PC." });
+}
+
+async function adminClients(env, request, url) {
+  await adminAuth(env, request);
+  const q = "%" + String(url.searchParams.get("q") || "").trim().toLowerCase().slice(0, 40) + "%";
+  const r = await env.DB.prepare(
+    "SELECT s.id, s.name, s.city, s.area_type, s.plan, s.phone, s.created_at, COALESCE(a.email, s.owner_email) AS owner_email, a.name AS owner_name, a.last_login_at, " +
+      "(SELECT COUNT(*) FROM licences l WHERE l.shop_id = s.id AND l.status = 'active') AS licences, " +
+      "(SELECT MAX(valid_until) FROM licences l WHERE l.shop_id = s.id AND l.status = 'active') AS valid_until, " +
+      "(SELECT COALESCE(SUM(seats), 0) FROM licences l WHERE l.shop_id = s.id AND l.status = 'active') AS pcs, " +
+      "(SELECT COUNT(*) FROM licence_pcs p JOIN licences l ON l.id = p.licence_id WHERE l.shop_id = s.id AND l.status = 'active') AS pcs_used, " +
+      "(SELECT COALESCE(SUM(amount), 0) FROM orders o WHERE o.shop_id = s.id AND o.status = 'approved') AS paid_total, " +
+      "(SELECT COUNT(*) FROM orders o WHERE o.shop_id = s.id AND o.status = 'pending') AS pending, " +
+      "(SELECT MAX(last_checkin_at) FROM licences l WHERE l.shop_id = s.id) AS last_checkin_at " +
+      "FROM shops s LEFT JOIN accounts a ON a.id = s.account_id WHERE lower(s.id || ' ' || s.name || ' ' || COALESCE(s.city, '') || ' ' || COALESCE(a.email, s.owner_email, '') || ' ' || s.phone) LIKE ? " +
+      "ORDER BY s.created_at DESC LIMIT 300"
+  ).bind(q).all();
+  return json({ clients: r.results });
+}
+
+async function adminClient(env, request, shopId) {
+  await adminAuth(env, request);
+  const db = env.DB;
+  const shop = await db.prepare("SELECT * FROM shops WHERE id = ?").bind(shopId).first();
+  if (!shop) fail(404, "no_shop", "No shop with that id.");
+  const [owner, lics, pcs, orders, log, devs] = await db.batch([
+    db.prepare("SELECT email, name, created_at, last_login_at, trial_used_at FROM accounts WHERE id = ?").bind(shop.account_id || ""),
+    db.prepare("SELECT id, plan, valid_until, grace_days, status, COALESCE(seats, 1) AS pcs, issued_on, created_at, activated_at, last_checkin_at, app_version, transfers FROM licences WHERE shop_id = ? ORDER BY created_at DESC").bind(shop.id),
+    db.prepare("SELECT p.licence_id, p.machine_hash, p.added_at, p.last_checkin_at, p.app_version FROM licence_pcs p JOIN licences l ON l.id = p.licence_id WHERE l.shop_id = ? ORDER BY p.added_at").bind(shop.id),
+    db.prepare("SELECT id, package, plan, period, pcs, amount, method, reference, status, note, created_at, decided_at FROM orders WHERE shop_id = ? ORDER BY created_at DESC LIMIT 100").bind(shop.id),
+    db.prepare("SELECT at, actor, kind, licence_id, pcs, pc, note FROM key_log WHERE shop_id = ? ORDER BY id DESC LIMIT 100").bind(shop.id),
+    db.prepare("SELECT name, machine_hash, last_seen FROM devices WHERE shop_id = ? AND kind = 'desktop' AND machine_hash IS NOT NULL ORDER BY last_seen DESC").bind(shop.id),
+  ]);
+  const names = {};
+  for (const d of devs.results) if (!names[d.machine_hash]) names[d.machine_hash] = d.name;
+  const licences = lics.results.map((l) => ({ ...l, state: licenceState(l.valid_until, l.grace_days, l.status),
+    activated_pcs: pcs.results.filter((p) => p.licence_id === l.id).map((p) => ({ pc: shortPc(p.machine_hash), name: names[p.machine_hash] || "Shop PC",
+      added_at: p.added_at, last_checkin_at: p.last_checkin_at, app_version: p.app_version })) }));
+  const o = owner.results[0] || null;
+  return json({
+    shop: { id: shop.id, name: shop.name, city: shop.city, area_type: shop.area_type, plan: shop.plan, phone: shop.phone || "", owner_email: shop.owner_email || "",
+      created_at: shop.created_at, ledger_sync: !!shop.ledger_sync },
+    keys: await shopKeys(env, shop.id),
+    owner: o ? o : (shop.owner_email ? { email: shop.owner_email, name: "", created_at: null, last_login_at: null } : null),
+    licences,
+    orders: orders.results,
+    paid_total: orders.results.filter((x) => x.status === "approved").reduce((a, x) => a + x.amount, 0),
+    key_log: log.results,
+  });
+}
+
+async function adminKeyLog(env, request, url) {
+  await adminAuth(env, request);
+  const shop = url.searchParams.get("shop");
+  const r = shop
+    ? await env.DB.prepare("SELECT k.*, s.name AS shop_name FROM key_log k LEFT JOIN shops s ON s.id = k.shop_id WHERE k.shop_id = ? ORDER BY k.id DESC LIMIT 300").bind(shop).all()
+    : await env.DB.prepare("SELECT k.*, s.name AS shop_name FROM key_log k LEFT JOIN shops s ON s.id = k.shop_id ORDER BY k.id DESC LIMIT 300").all();
+  return json({ log: r.results });
 }
 
 // ------------------------------------------------------------------ router
@@ -1126,10 +1380,15 @@ async function route(request, env, url) {
   if (p === "/v1/plans" && m === "GET") return publicPlans(env);
   if (p === "/v1/admin/plans" && m === "POST") return adminSavePlans(env, request);
   if (p === "/v1/admin/overview" && m === "GET") return adminOverview(env, request);
+  if (p === "/v1/admin/clients" && m === "GET") return adminClients(env, request, url);
+  if ((x = /^\/v1\/admin\/clients\/([A-Za-z0-9-]+)$/.exec(p)) && m === "GET") return adminClient(env, request, x[1]);
+  if (p === "/v1/admin/key-log" && m === "GET") return adminKeyLog(env, request, url);
+  if ((x = /^\/v1\/admin\/licences\/([A-Za-z0-9_-]+)\/pcs\/([a-f0-9]{16})\/free$/.exec(p)) && m === "POST") return adminFreePc(env, request, x[1], x[2]);
   if (p === "/v1/owner/portal" && m === "GET") return ownerPortal(env, request);
   if (p === "/v1/owner/shops" && m === "POST") return ownerCreateShop(env, request);
-  if ((x = /^\/v1\/owner\/shops\/([A-Za-z0-9-]+)\/(trial|activation-key|orders)$/.exec(p)) && m === "POST") {
+  if ((x = /^\/v1\/owner\/shops\/([A-Za-z0-9-]+)\/(trial|activation-key|orders|phone)$/.exec(p)) && m === "POST") {
     if (x[2] === "trial") return ownerStartTrial(env, request, x[1]);
+    if (x[2] === "phone") return ownerSavePhone(env, request, x[1]);
     if (x[2] === "activation-key") return ownerNewKey(env, request, x[1]);
     return ownerPlaceOrder(env, request, x[1]);
   }

@@ -291,7 +291,8 @@ test("website: sign up a shop, free trial, activation key, package order and app
   assert.equal(r.data.shops.length, 0);
   assert.equal(r.data.trial_available, true);
   assert.equal((await call("POST", "/v1/owner/shops", { token: tok, body: { name: "", city: "Sukkur" } })).status, 400);
-  r = await call("POST", "/v1/owner/shops", { token: tok, body: { name: "Sukkur Copy House", city: "Sukkur", area_type: "town" } });
+  assert.equal((await call("POST", "/v1/owner/shops", { token: tok, body: { name: "Bad Phone", city: "Sukkur", phone: "12" } })).status, 400);
+  r = await call("POST", "/v1/owner/shops", { token: tok, body: { name: "Sukkur Copy House", city: "Sukkur", area_type: "town", phone: "0300 1234567" } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   const shopId = r.data.shop.id;
   assert.equal(shopId, "SUK-0001");
@@ -388,6 +389,120 @@ test("the admin Google account gets admin routes; others don't", async () => {
   // The token still works too, and old routes keep the 401 for a wrong token.
   assert.equal((await call("GET", "/v1/admin/overview", { token: ADMIN })).data.you, "admin");
   assert.equal((await call("GET", "/v1/admin/overview", { token: "wrong" })).status, 401);
+});
+
+test("PCs per licence, per-PC totals, client records, key log, extra key, time ticket", async () => {
+  let n = 0;
+  const act = (key, machine, name) => call("POST", "/v1/desktop/activate", { headers: { "cf-connecting-ip": "10.9.0." + (++n) },
+    body: { activation_key: key, machine_code: machine, app_version: "0.4.0", device_name: name } });
+  let r = await call("POST", "/v1/admin/plans", { token: ADMIN, body: { packages: [{ id: "basic", name: "Basic", plan: "counter",
+    month: 3000, quarter: 8500, year: 30000, extra_month: 1000, extra_quarter: 2800, extra_year: 10000 }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await call("GET", "/v1/plans");
+  assert.equal(r.data.packages[0].extra_month, 1000);
+  assert.equal(r.data.max_pcs, 20);
+  r = await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "m-1", email: "multi@example.com", name: "Multi Owner" }) } });
+  const tok = r.data.token;
+  r = await call("POST", "/v1/owner/shops", { token: tok, body: { name: "Multi PC Copy", city: "Hyderabad", phone: "+92 300 1112223" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const shopId = r.data.shop.id;
+  assert.equal(r.data.shop.phone, "923001112223");
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/orders", { token: tok, body: { package: "basic", period: "quarter", pcs: 3, method: "jazzcash", reference: "TXQ3" } });
+  assert.equal(r.data.order.amount, 8500 + 2 * 2800);
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/orders", { token: tok, body: { package: "basic", period: "month", pcs: 3, method: "jazzcash", reference: "TXM3" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.order.amount, 5000);
+  assert.equal(r.data.order.pcs, 3);
+  r = await call("POST", "/v1/admin/orders/" + r.data.order.id + "/approve", { token: ADMIN, body: {} });
+  assert.equal(r.data.pcs, 3);
+  const licId = r.data.licence_id;
+  // The key is made at approval and shows on the shop's own account and owner app.
+  r = await call("GET", "/v1/owner/portal", { token: tok });
+  const keys = r.data.shops[0].keys;
+  assert.equal(keys.length, 1);
+  assert.equal(keys[0].pcs, 3);
+  const key = keys[0].activation_key;
+  assert.match(key, /^[0-9A-Z]{5}(-[0-9A-Z]{5}){4}$/);
+  assert.equal((await call("GET", "/v1/owner/shops/" + shopId + "/snapshot", { token: tok })).data.keys[0].activation_key, key);
+  const stranger = (await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "m-2", email: "nosy@example.com" }) } })).data.token;
+  assert.ok(!JSON.stringify((await call("GET", "/v1/owner/portal", { token: stranger })).data).includes(key));
+  // A 3-PC key works on exactly 3 PCs.
+  const a = await act(key, "AAAA-AAAA-AAAA-AAA1", "Counter 1");
+  assert.equal(a.status, 200, JSON.stringify(a.data));
+  const b = await act(key, "AAAA-AAAA-AAAA-AAA2", "Counter 2");
+  const c = await act(key, "AAAA-AAAA-AAAA-AAA3", "Back office");
+  assert.equal(b.status, 200);
+  assert.equal(c.status, 200);
+  r = await act(key, "AAAA-AAAA-AAAA-AAA4", "Fourth");
+  assert.equal(r.status, 409);
+  assert.match(r.data.error.message, /3 PCs/);
+  assert.equal((await act(key, "AAAA-AAAA-AAAA-AAA1", "Counter 1")).status, 200, "same PC again is fine");
+  // The server's signed time comes with activation.
+  const tt = a.data.time_ticket;
+  const { verify, createPublicKey } = await import("node:crypto");
+  const canon = (v) => Array.isArray(v) ? "[" + v.map(canon).join(",") + "]" : v && typeof v === "object"
+    ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canon(v[k])).join(",") + "}" : JSON.stringify(v);
+  const pub = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(edPub, "base64")]), format: "der", type: "spki" });
+  assert.equal(tt.body.kind, "time");
+  assert.equal(tt.body.machine_fingerprint, "AAAA-AAAA-AAAA-AAA1");
+  assert.ok(verify(null, Buffer.from(canon(tt.body)), pub, Buffer.from(tt.signature, "base64")));
+  assert.equal(a.data.licence.body.max_offline_days, 30);
+  // Each PC's day is kept apart and the owner sees the sum.
+  const devA = (await call("POST", "/v1/desktop/checkin", { body: { licence: a.data.licence, machine_code: "AAAA-AAAA-AAAA-AAA1" } })).data.device_key || a.data.device_key;
+  const today = (await call("GET", "/v1/health")).data.today;
+  const day = (cash, tok) => ({ days: [{ day: today, totals: { jobs: 1, cash_in: cash, udhaar_total: 100 }, tokens: [{ token_no: 1, time: tok, services: "Copy", total: cash, paid: cash, status: "delivered" }] }] });
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: devA, body: day(100, "09:00") })).status, 200);
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: b.data.device_key, body: day(250, "09:30") })).status, 200);
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: devA, body: day(120, "09:00") })).status, 200);
+  r = await call("GET", "/v1/owner/shops/" + shopId + "/snapshot", { token: tok });
+  assert.equal(r.data.totals.cash_in, 370);
+  assert.equal(r.data.totals.udhaar_total, 200);
+  assert.equal(r.data.tokens.length, 2);
+  assert.equal(r.data.licence.pcs, 3);
+  // The owner removing a PC doesn't free its place: only the admin does.
+  const devB = r.data.devices.find((d) => d.kind === "desktop" && d.name === "Counter 2");
+  assert.equal((await call("DELETE", "/v1/owner/shops/" + shopId + "/devices/" + devB.id, { token: tok })).status, 200);
+  assert.equal((await act(key, "AAAA-AAAA-AAAA-AAA4", "Fourth")).status, 409);
+  // Client records.
+  r = await call("GET", "/v1/admin/clients?q=multi", { token: ADMIN });
+  const row = r.data.clients.find((x) => x.id === shopId);
+  assert.equal(row.pcs, 3);
+  assert.equal(row.pcs_used, 3);
+  assert.equal(row.paid_total, 5000);
+  assert.equal(row.phone, "923001112223");
+  assert.equal(row.owner_email, "multi@example.com");
+  r = await call("GET", "/v1/admin/clients/" + shopId, { token: ADMIN });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.owner.email, "multi@example.com");
+  assert.equal(r.data.licences[0].activated_pcs.length, 3);
+  assert.ok(r.data.licences[0].activated_pcs.some((p) => p.name === "Back office"));
+  assert.equal(r.data.orders.length, 2);
+  assert.equal(r.data.keys[0].activation_key, key);
+  assert.equal(r.data.key_log.filter((k) => k.kind === "pc_activated").length, 3);
+  assert.ok(r.data.key_log.some((k) => k.kind === "payment_approved" && k.pcs === 3));
+  // Admin frees one PC: that PC locks at check-in and the key takes one more PC.
+  const pcC = r.data.licences[0].activated_pcs.find((p) => p.name === "Back office").pc;
+  r = await call("POST", "/v1/admin/licences/" + licId + "/pcs/" + pcC + "/free", { token: ADMIN, body: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.pcs_used, 2);
+  assert.equal((await call("POST", "/v1/desktop/checkin", { body: { licence: c.data.licence, machine_code: "AAAA-AAAA-AAAA-AAA3" } })).data.status, "revoked");
+  assert.equal((await act(key, "AAAA-AAAA-AAAA-AAA4", "Fourth")).status, 200);
+  // Extra key: pick shop, PCs and period; the key is made, logged and shows for the shop.
+  r = await call("POST", "/v1/admin/licences", { token: ADMIN, body: { shop_id: shopId, pcs: 1, months: 1, reason: "extra" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.shop_phone, "923001112223");
+  const extra = r.data;
+  r = await call("GET", "/v1/owner/portal", { token: tok });
+  assert.equal(r.data.shops[0].keys.length, 2);
+  r = await call("GET", "/v1/admin/key-log", { token: ADMIN });
+  assert.ok(r.data.log.some((k) => k.kind === "key_issued" && k.licence_id === extra.licence_id && /extra/.test(k.note)));
+  assert.ok(r.data.log.some((k) => k.kind === "pc_freed" && k.pc === pcC));
+  // A stopped licence's PC sends no more totals.
+  const e = await act(extra.activation_key, "EEEE-EEEE-EEEE-EEEE", "Extra PC");
+  assert.equal(e.status, 200);
+  assert.equal((await act(extra.activation_key, "FFFF-FFFF-FFFF-FFFF", "Sixth")).status, 409);
+  await call("POST", "/v1/admin/licences/" + extra.licence_id + "/revoke", { token: ADMIN, body: {} });
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: e.data.device_key, body: { days: [] } })).status, 401);
 });
 
 test("activation is rate limited per address", async () => {

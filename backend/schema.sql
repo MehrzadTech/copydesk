@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS shops (
   account_id TEXT REFERENCES accounts(id),
   ledger_sync INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS shops_owner_email ON shops(owner_email);
 CREATE INDEX IF NOT EXISTS shops_account ON shops(account_id);
@@ -54,7 +55,9 @@ CREATE TABLE IF NOT EXISTS licences (
   last_checkin_at TEXT,
   app_version TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  seats INTEGER NOT NULL DEFAULT 1,
+  key_enc TEXT
 );
 CREATE INDEX IF NOT EXISTS licences_shop ON licences(shop_id);
 
@@ -68,12 +71,15 @@ CREATE TABLE IF NOT EXISTS devices (
   app_version TEXT NOT NULL DEFAULT '',
   last_seen TEXT,
   created_at TEXT NOT NULL,
-  removed_at TEXT
+  removed_at TEXT,
+  machine_hash TEXT
 );
 CREATE INDEX IF NOT EXISTS devices_shop ON devices(shop_id);
 
+-- One row per PC per day (pc = start of the PC's machine hash); the owner's view adds a shop's PCs.
 CREATE TABLE IF NOT EXISTS daily_totals (
   shop_id TEXT NOT NULL REFERENCES shops(id),
+  pc TEXT NOT NULL DEFAULT '',
   day TEXT NOT NULL,
   jobs INTEGER NOT NULL DEFAULT 0,
   delivered INTEGER NOT NULL DEFAULT 0,
@@ -88,12 +94,13 @@ CREATE TABLE IF NOT EXISTS daily_totals (
   closed INTEGER NOT NULL DEFAULT 0,
   counted INTEGER,
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (shop_id, day)
+  PRIMARY KEY (shop_id, pc, day)
 );
 
 -- Token lines: services and money only. No customer name, purpose, phone or file.
 CREATE TABLE IF NOT EXISTS token_lines (
   shop_id TEXT NOT NULL REFERENCES shops(id),
+  pc TEXT NOT NULL DEFAULT '',
   day TEXT NOT NULL,
   token_no INTEGER NOT NULL,
   time TEXT NOT NULL DEFAULT '',
@@ -101,16 +108,17 @@ CREATE TABLE IF NOT EXISTS token_lines (
   total INTEGER NOT NULL DEFAULT 0,
   paid INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'waiting',
-  PRIMARY KEY (shop_id, day, token_no)
+  PRIMARY KEY (shop_id, pc, day, token_no)
 );
 
 -- Opt-in ledger sync: display name and balance only.
 CREATE TABLE IF NOT EXISTS ledger_sync (
   shop_id TEXT NOT NULL REFERENCES shops(id),
+  pc TEXT NOT NULL DEFAULT '',
   display_name TEXT NOT NULL,
   balance INTEGER NOT NULL,
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (shop_id, display_name)
+  PRIMARY KEY (shop_id, pc, display_name)
 );
 
 CREATE TABLE IF NOT EXISTS audit (
@@ -142,7 +150,8 @@ CREATE TABLE IF NOT EXISTS orders (
   note TEXT NOT NULL DEFAULT '',
   licence_id TEXT,
   created_at TEXT NOT NULL,
-  decided_at TEXT
+  decided_at TEXT,
+  pcs INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS orders_shop ON orders(shop_id);
 CREATE INDEX IF NOT EXISTS orders_status ON orders(status);
@@ -152,3 +161,27 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+-- PCs activated on each licence. A licence for N PCs takes at most N; only the admin frees a place.
+CREATE TABLE IF NOT EXISTS licence_pcs (
+  licence_id TEXT NOT NULL,
+  machine_hash TEXT NOT NULL,
+  added_at TEXT NOT NULL,
+  last_checkin_at TEXT,
+  app_version TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (licence_id, machine_hash)
+);
+
+-- Every key issued and every PC activated or freed, for the admin's key log.
+CREATE TABLE IF NOT EXISTS key_log (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  shop_id TEXT NOT NULL,
+  licence_id TEXT NOT NULL DEFAULT '',
+  pcs INTEGER NOT NULL DEFAULT 1,
+  pc TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS key_log_shop ON key_log(shop_id);
