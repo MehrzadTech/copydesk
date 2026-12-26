@@ -41,7 +41,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             CopyDeskTheme {
-                CopyDeskNav(container = container, start = start)
+                val dir = if (pk.mehrzad.copydesk.ui.i18n.Lang.rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides dir) {
+                    // Changing the language redraws every screen.
+                    androidx.compose.runtime.key(pk.mehrzad.copydesk.ui.i18n.Lang.code) {
+                        CopyDeskNav(container = container, start = start)
+                    }
+                }
             }
         }
     }

@@ -23,6 +23,17 @@ class CaptureTest {
         assertEquals("front", s.restart().current.side)
     }
 
+    @Test fun idBatchGoesCustomerByCustomer() {
+        var s = CaptureState(JobKind.ID_BATCH)
+        assertEquals("Customer 1 · Front", s.stepLabel)
+        s = s.afterShot(); assertEquals("Customer 1 · Back", s.stepLabel); assertEquals("back", s.current.side)
+        s = s.afterShot(); assertEquals("Customer 2 · Front", s.stepLabel)
+        s = s.afterShot().nextCustomer()             // customer 2 has no back worth copying
+        assertEquals("Customer 3 · Front", s.stepLabel)
+        assertEquals(s, s.nextCustomer())             // nothing to skip before a front
+        assertEquals(false, s.isComplete)
+    }
+
     @Test fun pagesRepeat() {
         var s = CaptureState(JobKind.DOCUMENT)
         repeat(5) { s = s.afterShot() }

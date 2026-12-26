@@ -34,6 +34,12 @@ enum class JobKind(
         tip = "Lay each page flat in good light. Turn to the next page after each shot.",
         autoCapture = true,
     ),
+    ID_BATCH(
+        "ID cards, several customers", "Each customer's front + back and copies; the PC prints them together", "\uD83D\uDC65", Frame.CARD,
+        listOf(Shot("front", "Front"), Shot("back", "Back")), repeats = true,
+        tip = "One customer at a time: front, then back. Set the copies before the front.",
+        autoCapture = true,
+    ),
     PASSPORT_PHOTO(
         "Passport photo", "Face on a plain background", "\uD83E\uDDD1", Frame.PHOTO,
         listOf(Shot("photo", "Photo")), repeats = false,
@@ -53,16 +59,29 @@ data class CaptureState(val kind: JobKind, val taken: Int = 0) {
     val current: Shot
         get() = if (kind.repeats) kind.plan[taken % kind.plan.size] else kind.plan[minOf(taken, kind.plan.size - 1)]
 
-    /** "Front", "Back", "Page 3", "Photo". */
+    /** ID batch: the customer now being shot (1, 2, 3…). */
+    val customer: Int get() = taken / 2 + 1
+
+    /** "Front", "Back", "Page 3", "Photo", "Customer 2 · Back". */
     val stepLabel: String
-        get() = if (kind.repeats) "${current.label} ${taken + 1}" else current.label
+        get() = when {
+            kind == JobKind.ID_BATCH -> "Customer $customer · ${current.label}"
+            kind.repeats -> "${current.label} ${taken + 1}"
+            else -> current.label
+        }
+
+    /** ID batch: moves on to the next customer when a card has no back worth copying. */
+    fun nextCustomer(): CaptureState = if (kind == JobKind.ID_BATCH && taken % 2 == 1) copy(taken = taken + 1) else this
 
     fun afterShot(): CaptureState = if (isComplete) this else copy(taken = taken + 1)
 
     fun restart(): CaptureState = copy(taken = 0)
 
     /** Step pills for the header: label and whether it is done / current. */
-    fun steps(): List<Step> = if (kind.repeats) {
+    fun steps(): List<Step> = if (kind == JobKind.ID_BATCH) {
+        listOf(Step("Customer $customer", done = false, current = true),
+            Step("Front", done = taken % 2 == 1, current = taken % 2 == 0), Step("Back", done = false, current = taken % 2 == 1))
+    } else if (kind.repeats) {
         listOf(Step("${kind.plan[0].label}s sent: $taken", done = taken > 0, current = true))
     } else {
         kind.plan.mapIndexed { i, s -> Step(s.label, done = i < taken, current = i == taken) }

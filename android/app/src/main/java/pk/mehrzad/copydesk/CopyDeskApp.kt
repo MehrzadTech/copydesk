@@ -34,6 +34,10 @@ class AppContainer(app: Application) {
     val cloudOwner: OwnerRepository = CloudOwnerRepository(cloud, { ownerAccount.token }, { ownerAccount.selectedShopId }, ownerAccount)
     val sampleOwner: OwnerRepository = SampleOwnerRepository()
 
+    /** Counter mode: every PC's jobs, payments taken at the counter (queued with no internet), the shop's rates. */
+    val counter = pk.mehrzad.copydesk.core.owner.CounterRepository(cloud, { ownerAccount.token }, { ownerAccount.selectedShopId },
+        ownerAccount, pk.mehrzad.copydesk.core.owner.CollectQueue(ownerAccount.collectQueue))
+
     /** Files shared into CopyDesk from another app, waiting for the Send files screen. */
     val shared = kotlinx.coroutines.flow.MutableStateFlow<List<android.net.Uri>>(emptyList())
 
@@ -47,6 +51,7 @@ class CopyDeskApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        pk.mehrzad.copydesk.ui.i18n.Lang.init(this)
         container = AppContainer(this)
         // Photos left behind by a crash or a closed app are never kept.
         container.files.purgeAll()

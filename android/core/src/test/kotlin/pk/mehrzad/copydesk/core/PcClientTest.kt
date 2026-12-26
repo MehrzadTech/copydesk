@@ -55,6 +55,15 @@ class PcClientTest {
         assertTrue(body.contains("Content-Type: image/jpeg"))
     }
 
+    @Test fun idBatchTagGoesBeforeTheFile() {
+        server.enqueue(MockResponse().setBody("{\"ok\": true, \"count\": 1}"))
+        client.upload(code, photo(), "back", "Phone", "b1x2:3:5")
+        val body = server.takeRequest().body.readUtf8()
+        val iBatch = body.indexOf("name=\"batch\"")
+        assertTrue(iBatch > 0 && iBatch < body.indexOf("name=\"file\""))
+        assertTrue(body.contains("b1x2:3:5"))
+    }
+
     @Test fun uploadErrors() {
         server.enqueue(MockResponse().setResponseCode(415).setBody("{\"ok\": false, \"error\": \"Set the phone camera to JPG and try again.\"}"))
         assertEquals(SendOutcome.Failed("Set the phone camera to JPG and try again."), client.upload(code, photo(), "back", "x"))

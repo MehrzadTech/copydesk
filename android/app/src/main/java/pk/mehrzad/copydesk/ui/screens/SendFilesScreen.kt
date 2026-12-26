@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -94,8 +95,7 @@ fun SendFilesScreen(container: AppContainer, onBack: () -> Unit, onConnect: () -
         ) {
             CdCard(title = "Files") {
                 if (picked.isEmpty()) {
-                    Text(
-                        "Choose files here, or in WhatsApp press Share on a document and pick CopyDesk.",
+                    Text(tr("Choose files here, or in WhatsApp press Share on a document and pick CopyDesk."),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -108,7 +108,7 @@ fun SendFilesScreen(container: AppContainer, onBack: () -> Unit, onConnect: () -
                         TextButton(onClick = {
                             f.file.delete()
                             container.picked.value = container.picked.value - f
-                        }) { Text("Remove", color = Cd.Bad) }
+                        }) { Text(tr("Remove"), color = Cd.Bad) }
                     }
                 }
                 CdButton(
@@ -158,10 +158,10 @@ fun SendFilesScreen(container: AppContainer, onBack: () -> Unit, onConnect: () -
     if (askBt) {
         AlertDialog(
             onDismissRequest = { askBt = false },
-            title = { Text("Did the PC get the files?") },
-            text = { Text("If the PC's Print inbox shows them, CopyDesk deletes its copies from this phone.") },
-            confirmButton = { TextButton(onClick = { removeAll(); askBt = false }) { Text("Yes, delete copies") } },
-            dismissButton = { TextButton(onClick = { askBt = false }) { Text("Not yet") } },
+            title = { Text(tr("Did the PC get the files?")) },
+            text = { Text(tr("If the PC's Print inbox shows them, CopyDesk deletes its copies from this phone.")) },
+            confirmButton = { TextButton(onClick = { removeAll(); askBt = false }) { Text(tr("Yes, delete copies")) } },
+            dismissButton = { TextButton(onClick = { askBt = false }) { Text(tr("Not yet")) } },
             containerColor = Color.White,
         )
     }

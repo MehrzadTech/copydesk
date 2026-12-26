@@ -21,6 +21,8 @@ data class QueueItem(
     val createdAt: Long,
     val state: SendState = SendState.WAITING,
     val error: String? = null,
+    /** ID batch tag for the PC: "<batch>:<customer no>:<copies>[:<name>]", empty otherwise. */
+    val batch: String = "",
 )
 
 /**
@@ -45,8 +47,8 @@ class SendQueue(
         }
     }
 
-    fun add(file: File, side: String, label: String): QueueItem {
-        val item = QueueItem(ids.incrementAndGet(), file, side, label, clock())
+    fun add(file: File, side: String, label: String, batch: String = ""): QueueItem {
+        val item = QueueItem(ids.incrementAndGet(), file, side, label, clock(), batch = batch)
         _items.update { it + item }
         wake.trySend(Unit)
         return item

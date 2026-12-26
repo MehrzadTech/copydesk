@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,10 +67,10 @@ fun CdCard(
         Column(Modifier.padding(padding.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (title != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(tr(title), style = MaterialTheme.typography.titleMedium)
                     if (sub != null) {
                         Spacer(Modifier.width(8.dp))
-                        Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(tr(sub), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.weight(1f))
                     trailing?.invoke()
@@ -95,7 +96,7 @@ fun CdButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(tr(text), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     when (kind) {
         Kind.Primary, Kind.Success, Kind.Danger -> {
@@ -149,7 +150,7 @@ fun CdButton(
 @Composable
 fun StatusChip(text: String, color: Color = Cd.Pri, modifier: Modifier = Modifier) {
     Text(
-        text,
+        tr(text),
         modifier = modifier
             .clip(RoundedCornerShape(9.dp))
             .background(color.copy(alpha = 0.13f))
@@ -183,9 +184,9 @@ fun BrandBar(
             }
         }
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(tr(title), color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
-                Text(subtitle, color = Cd.SideSub, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tr(subtitle), color = Cd.SideSub, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         actions()
@@ -221,8 +222,8 @@ fun Tile(
             ) { Text(emoji, fontSize = 22.sp) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = if (enabled) Cd.Text else Cd.Disabled)
-                Text(sub, style = MaterialTheme.typography.bodySmall)
+                Text(tr(title), style = MaterialTheme.typography.titleSmall, color = if (enabled) Cd.Text else Cd.Disabled)
+                Text(tr(sub), style = MaterialTheme.typography.bodySmall)
             }
             badge?.invoke()
         }
@@ -232,8 +233,8 @@ fun Tile(
 @Composable
 fun PageHeader(title: String, sub: String? = null, modifier: Modifier = Modifier) {
     Column(modifier.padding(bottom = 2.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
-        if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall)
+        Text(tr(title), style = MaterialTheme.typography.headlineSmall)
+        if (sub != null) Text(tr(sub), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -247,14 +248,14 @@ fun Banner(text: String, bad: Boolean = false, modifier: Modifier = Modifier) {
             .border(BorderStroke(1.dp, if (bad) Cd.Bad else Cd.Amber), RoundedCornerShape(0.dp))
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        Text(text, color = if (bad) Cd.Bad else Cd.BannerText, style = MaterialTheme.typography.bodySmall)
+        Text(tr(text), color = if (bad) Cd.Bad else Cd.BannerText, style = MaterialTheme.typography.bodySmall)
     }
 }
 
 @Composable
 fun Stat(label: String, value: String, modifier: Modifier = Modifier, valueColor: Color = Cd.Text) {
     Column(modifier) {
-        Text(label, style = MaterialTheme.typography.bodySmall)
+        Text(tr(label), style = MaterialTheme.typography.bodySmall)
         Text(value, style = MaterialTheme.typography.displaySmall.copy(fontSize = 22.sp), color = valueColor, maxLines = 1)
     }
 }
@@ -263,7 +264,7 @@ fun Stat(label: String, value: String, modifier: Modifier = Modifier, valueColor
 @Composable
 fun InfoRow(label: String, value: String, valueColor: Color = Cd.Text) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = Cd.Muted, modifier = Modifier.weight(1f))
+        Text(tr(label), style = MaterialTheme.typography.bodyMedium, color = Cd.Muted, modifier = Modifier.weight(1f))
         Text(value, style = MaterialTheme.typography.bodyMedium, color = valueColor, fontWeight = FontWeight.Medium)
     }
 }

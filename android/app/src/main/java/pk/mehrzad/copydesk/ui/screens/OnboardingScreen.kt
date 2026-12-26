@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -59,8 +60,8 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 .statusBarsPadding()
                 .padding(horizontal = 22.dp, vertical = 26.dp),
         ) {
-            Text("Welcome to CopyDesk", color = Color.White, style = MaterialTheme.typography.headlineSmall)
-            Text("The shop phone's camera for the CopyDesk PC", color = Cd.SideSub, style = MaterialTheme.typography.bodyMedium)
+            Text(tr("Welcome to CopyDesk"), color = Color.White, style = MaterialTheme.typography.headlineSmall)
+            Text(tr("The shop phone's camera for the CopyDesk PC"), color = Cd.SideSub, style = MaterialTheme.typography.bodyMedium)
         }
         Column(
             Modifier
@@ -82,8 +83,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 if (granted) "Camera allowed." else "CopyDesk needs the camera to scan the PC's QR code and take the photos.",
             )
             if (!granted && asked) {
-                Text(
-                    "The camera is still off. You can allow it later in Android Settings > Apps > CopyDesk > Permissions.",
+                Text(tr("The camera is still off. You can allow it later in Android Settings > Apps > CopyDesk > Permissions."),
                     style = MaterialTheme.typography.bodySmall,
                     color = Cd.Warn,
                 )

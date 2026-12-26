@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,6 +72,17 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Un
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val acc = account
+            CdCard(title = "Screen language") {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pk.mehrzad.copydesk.ui.i18n.Lang.CHOICES.forEach { c ->
+                        androidx.compose.material3.FilterChip(
+                            selected = pk.mehrzad.copydesk.ui.i18n.Lang.code == c.code,
+                            onClick = { pk.mehrzad.copydesk.ui.i18n.Lang.set(c.code) },
+                            label = { Text(c.label) },
+                        )
+                    }
+                }
+            }
             CdCard(title = "Account") {
                 if (acc != null) {
                     InfoRow("Signed in", acc.email)
@@ -80,7 +94,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Un
                         note = "Signed out."
                     }, Modifier.fillMaxWidth())
                 } else {
-                    Text("Not signed in. Sign in with Google to see your shop on this phone.", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("Not signed in. Sign in with Google to see your shop on this phone."), style = MaterialTheme.typography.bodySmall)
                     CdButton("Login with Google", onSignIn, Modifier.fillMaxWidth(), Kind.Primary)
                 }
             }
@@ -104,13 +118,13 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Un
             CdCard(title = "Capture") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Auto-capture", style = MaterialTheme.typography.titleSmall)
-                        Text("Takes the photo when the card or page holds still.", style = MaterialTheme.typography.bodySmall)
+                        Text(tr("Auto-capture"), style = MaterialTheme.typography.titleSmall)
+                        Text(tr("Takes the photo when the card or page holds still."), style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = auto, onCheckedChange = { container.prefs.setAutoCapture(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Cd.Pri))
                 }
-                Text("Phone name", style = MaterialTheme.typography.titleSmall)
-                Text("Shown on the PC with each photo.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("Phone name"), style = MaterialTheme.typography.titleSmall)
+                Text(tr("Shown on the PC with each photo."), style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(
                     value = nameField,
                     onValueChange = { nameField = it.take(40) },
@@ -129,8 +143,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Un
                 }
             }
             CdCard(title = "Privacy") {
-                Text(
-                    "Photos are never saved to the gallery. Each one is deleted from this phone as soon as the PC has it, and anything left is wiped when CopyDesk starts. Screenshots are blocked on the camera screen.",
+                Text(tr("Photos are never saved to the gallery. Each one is deleted from this phone as soon as the PC has it, and anything left is wiped when CopyDesk starts. Screenshots are blocked on the camera screen."),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 CdButton(
@@ -147,17 +160,17 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Un
             CdCard(title = "About") {
                 InfoRow("App", "CopyDesk ${BuildConfig.VERSION_NAME}")
                 InfoRow("Publisher", "Mehrzad Technologies")
-                Text("CopyDesk is not affiliated with any government body.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("CopyDesk is not affiliated with any government body."), style = MaterialTheme.typography.bodySmall)
             }
-            Text(" ", modifier = Modifier.navigationBarsPadding())
+            Text(tr(" "), modifier = Modifier.navigationBarsPadding())
         }
     }
 
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
-            title = { Text("Disconnect this phone?") },
-            text = { Text("Photos not yet sent will be deleted. You can connect again any time from Connect phone on the PC. Remove the phone there too if it won't be used again.") },
+            title = { Text(tr("Disconnect this phone?")) },
+            text = { Text(tr("Photos not yet sent will be deleted. You can connect again any time from Connect phone on the PC. Remove the phone there too if it won't be used again.")) },
             confirmButton = {
                 TextButton(onClick = {
                     container.queue.discardUnsent()
@@ -165,9 +178,9 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Un
                     container.link.unpair()
                     confirmUnpair = false
                     note = "Phone disconnected."
-                }) { Text("Disconnect", color = Cd.Bad) }
+                }) { Text(tr("Disconnect"), color = Cd.Bad) }
             },
-            dismissButton = { TextButton(onClick = { confirmUnpair = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmUnpair = false }) { Text(tr("Cancel")) } },
             containerColor = Color.White,
         )
     }

@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.FilterChip
 import android.net.Uri
@@ -138,7 +139,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                 }
             }
             if (tab == 0) {
-                if (orders.isEmpty() && !loading) Text("No payments are waiting for a check.", style = MaterialTheme.typography.bodyMedium)
+                if (orders.isEmpty() && !loading) Text(tr("No payments are waiting for a check."), style = MaterialTheme.typography.bodyMedium)
                 orders.forEach { o ->
                     CdCard(title = o.shopName, sub = o.shopId) {
                         Text("${o.packageName} · ${o.periodLabel} · ${o.pcs} PC${if (o.pcs > 1) "s" else ""} · Rs ${"%,d".format(o.amount)}", style = MaterialTheme.typography.titleSmall)
@@ -178,9 +179,9 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                         }
                     }
                 }
-                Text("Client records, key log, freeing a PC, prices and rules: copydesk.mehrzad.pk/admin", style = MaterialTheme.typography.bodySmall)
+                Text(tr("Client records, key log, freeing a PC, prices and rules: copydesk.mehrzad.pk/admin"), style = MaterialTheme.typography.bodySmall)
             }
-            Text(" ", modifier = Modifier.navigationBarsPadding())
+            Text(tr(" "), modifier = Modifier.navigationBarsPadding())
         }
     }
 
@@ -200,7 +201,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                     act { t -> container.cloud.decideOrder(t, o.id, approve, if (approve) "" else "No payment found with this reference.") }
                 }) { Text(if (approve) "Approve" else "Reject", color = if (approve) Cd.Pri else Cd.Bad) }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(tr("Cancel")) } },
             containerColor = Color.White,
         )
     }
@@ -219,10 +220,10 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                     )
                     if (issue) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("PCs", modifier = Modifier.weight(1f))
-                            TextButton(onClick = { if (pcs > 1) pcs-- }) { Text("−") }
+                            Text(tr("PCs"), modifier = Modifier.weight(1f))
+                            TextButton(onClick = { if (pcs > 1) pcs-- }) { Text(tr("−")) }
                             Text("$pcs", fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { if (pcs < 20) pcs++ }) { Text("+") }
+                            TextButton(onClick = { if (pcs < 20) pcs++ }) { Text(tr("+")) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf("new" to "New", "extra" to "Extra", "free" to "Free", "replacement" to "Replace").forEach { (id, label) ->
@@ -256,7 +257,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                     }
                 }
             },
-            dismissButton = { TextButton(onClick = { monthsFor = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { monthsFor = null }) { Text(tr("Cancel")) } },
             containerColor = Color.White,
         )
     }
@@ -269,7 +270,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(k.key, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text("${k.pcs} PC${if (k.pcs > 1) "s" else ""}" + (if (k.validUntil.isNotBlank()) " · until ${k.validUntil}" else ""), style = MaterialTheme.typography.bodySmall)
-                    Text("It also shows on the shop's My account and in their phone app.", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("It also shows on the shop's My account and in their phone app."), style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
@@ -281,13 +282,13 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                             } catch (e: android.content.ActivityNotFoundException) {
                                 info = "WhatsApp isn't installed. Use Copy."
                             }
-                        }) { Text("WhatsApp") }
+                        }) { Text(tr("WhatsApp")) }
                     }
                     TextButton(onClick = {
                         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("CopyDesk key", k.key))
                         key = null
                         info = "Key copied."
-                    }) { Text("Copy and close") }
+                    }) { Text(tr("Copy and close")) }
                 }
             },
             containerColor = Color.White,

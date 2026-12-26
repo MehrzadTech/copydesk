@@ -245,6 +245,32 @@ class CloudApi(
     fun snapshotJson(token: String, shopId: String, day: LocalDate): String =
         raw("GET", "/v1/owner/shops/$shopId/snapshot?day=$day", null, token)
 
+    /** Counter phone: takes a payment for a PC's job; the PC records it at its next sync. */
+    fun collect(token: String, shopId: String, p: PendingCollect) {
+        call("POST", "/v1/owner/shops/$shopId/collect", JsonObject().apply {
+            addProperty("pc", p.pc); addProperty("day", p.day); addProperty("token_no", p.tokenNo)
+            addProperty("method", p.method); addProperty("amount", p.amount); addProperty("customer", p.customer)
+            addProperty("ref", p.id)
+        }, token)
+    }
+
+    /** The shop's shared setup (rate list, paper types…) as JSON. */
+    fun setupJson(token: String, shopId: String): String = raw("GET", "/v1/owner/shops/$shopId/setup?since=0", null, token)
+
+    /** Saves the rate list (and paper types) from the counter phone; every PC takes them at its next sync. */
+    fun saveSetup(token: String, shopId: String, base: ShopRates, rates: List<RateItem>, papers: List<PaperType>?): String {
+        val changes = JsonArray()
+        changes.add(JsonObject().apply {
+            addProperty("key", "rate_list"); addProperty("base_rev", base.ratesRev)
+            add("value", JsonArray().apply { rates.forEach { add(it.toJson()) } })
+        })
+        if (papers != null) changes.add(JsonObject().apply {
+            addProperty("key", "paper_types"); addProperty("base_rev", base.papersRev)
+            add("value", JsonArray().apply { papers.forEach { p -> add(JsonObject().apply { addProperty("code", p.code); addProperty("name", p.name) }) } })
+        })
+        return raw("POST", "/v1/owner/shops/$shopId/setup", JsonObject().apply { add("changes", changes); addProperty("since", 0) }, token)
+    }
+
     fun signOut(token: String) {
         try {
             call("POST", "/v1/auth/logout", JsonObject(), token)

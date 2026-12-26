@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -114,8 +115,7 @@ private fun OwnerSignInScreen(container: AppContainer, onBack: () -> Unit, onDem
                         "(names and balances only if you switch on ledger sync on the PC).",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Text(
-                    "Sign in with the Google account whose email you gave Mehrzad Technologies for your shop.",
+                Text(tr("Sign in with the Google account whose email you gave Mehrzad Technologies for your shop."),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 CdButton(
@@ -290,7 +290,7 @@ private fun OwnerDashboard(
                             DropdownMenuItem(text = { Text("Sign out (${acc.email})") }, onClick = { menu = false; signOut(container, scope) })
                         }
                         if (onLeaveDemo != null) {
-                            DropdownMenuItem(text = { Text("Leave sample data") }, onClick = { menu = false; onLeaveDemo() })
+                            DropdownMenuItem(text = { Text(tr("Leave sample data")) }, onClick = { menu = false; onLeaveDemo() })
                         }
                     }
                 }
@@ -412,7 +412,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.jobsTab(s: OwnerSnaps
                 Stat("Open tokens", "$open", Modifier.weight(1f))
                 Stat("Still due", Money.rs(due), Modifier.weight(1f), valueColor = if (due > 0) Cd.Warn else Cd.Text)
             }
-            Text("Token level only: customer names and ID images never leave the shop PC.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("Token level only: customer names and ID images never leave the shop PC."), style = MaterialTheme.typography.bodySmall)
         }
     }
     items(s.jobs.sortedByDescending { it.tokenNo }, key = { it.tokenNo }) { j -> JobRow(j) }
@@ -485,7 +485,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.licenceTab(s: OwnerSn
             ) {
                 k.expiryLine(l.warnDays)?.let { Text(it, color = Cd.Warn, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold) }
                 k.activationKey?.let { key ->
-                    Text("Activation key", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("Activation key"), style = MaterialTheme.typography.bodySmall)
                     Text(key, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Cd.Text)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CdButton("Copy", onClick = { actions.onCopy(key) })
@@ -494,12 +494,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.licenceTab(s: OwnerSn
                         }
                     }
                     if (k.pcsUsed < k.pcs && !actions.pcPaired) {
-                        Text("Connect this phone to the shop PC (Home › Connect to Desktop) to activate it from here, or type the key on the PC.",
+                        Text(tr("Connect this phone to the shop PC (Home › Connect to Desktop) to activate it from here, or type the key on the PC."),
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (k.pcsUsed >= k.pcs) {
-                    Text("All PC places are in use. Add PCs with Renew, or ask Mehrzad Technologies to free a replaced PC.", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("All PC places are in use. Add PCs with Renew, or ask Mehrzad Technologies to free a replaced PC."), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -527,7 +527,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.licenceTab(s: OwnerSn
             InfoRow("PCs on this licence", "${l.pcs}")
             InfoRow("Grace period", "${l.graceDays} days")
             l.lastCheckIn?.let { InfoRow("PC last checked the licence", if (it.toLocalDate() == today) "today ${it.format(CLOCK)}" else it.format(DAY)) }
-            Text("Renew here or on copydesk.mehrzad.pk. The shop PC picks up a renewal within a few hours of being online and keeps working through the grace period.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("Renew here or on copydesk.mehrzad.pk. The shop PC picks up a renewal within a few hours of being online and keeps working through the grace period."), style = MaterialTheme.typography.bodySmall)
         }
     }
     item {

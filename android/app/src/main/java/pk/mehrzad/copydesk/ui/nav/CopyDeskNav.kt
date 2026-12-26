@@ -13,6 +13,7 @@ import pk.mehrzad.copydesk.AppContainer
 import pk.mehrzad.copydesk.core.capture.JobKind
 import pk.mehrzad.copydesk.ui.screens.CameraScreen
 import pk.mehrzad.copydesk.ui.screens.CaptureHubScreen
+import pk.mehrzad.copydesk.ui.screens.CounterScreen
 import pk.mehrzad.copydesk.ui.screens.AdminScreen
 import pk.mehrzad.copydesk.ui.screens.HomeScreen
 import pk.mehrzad.copydesk.ui.screens.SendFilesScreen
@@ -36,6 +37,7 @@ object Routes {
     const val QUEUE = "queue"
     const val SETTINGS = "settings"
     const val OWNER = "owner"
+    const val COUNTER = "counter"
     fun camera(kind: JobKind) = "camera/${kind.name}"
 }
 
@@ -83,6 +85,7 @@ fun CopyDeskNav(container: AppContainer, start: String) {
                 onSignIn = { nav.navigate(Routes.LOGIN) },
                 onSendFiles = { nav.navigate(Routes.SEND_FILES) },
                 onAdmin = { nav.navigate(Routes.ADMIN) },
+                onCounter = { nav.navigate(Routes.COUNTER) },
             )
         }
         composable(Routes.SEND_FILES) {
@@ -133,6 +136,9 @@ fun CopyDeskNav(container: AppContainer, start: String) {
                 onPair = { nav.navigate(Routes.PAIR) },
                 onSignIn = { nav.navigate(Routes.LOGIN) },
             )
+        }
+        composable(Routes.COUNTER) {
+            CounterScreen(container = container, onBack = { nav.popBackStack() }, onOwner = { nav.navigate(Routes.OWNER) })
         }
         composable(Routes.OWNER) {
             OwnerScreen(container = container, onBack = { nav.popBackStack() })

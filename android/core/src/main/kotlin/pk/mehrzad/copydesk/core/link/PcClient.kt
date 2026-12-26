@@ -93,15 +93,15 @@ class PcClient(private val http: OkHttpClient) {
         }
     }
 
-    fun upload(code: PairingCode, file: File, side: String, device: String): SendOutcome {
+    fun upload(code: PairingCode, file: File, side: String, device: String, batch: String = ""): SendOutcome {
         if (!file.exists()) return SendOutcome.Failed("The photo is no longer on the phone. Take it again.")
-        val body = MultipartBody.Builder()
+        val mb = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
-            // side and device must come before the file: the PC names the file as it reads.
+            // side, device and batch must come before the file: the PC names the file as it reads.
             .addFormDataPart("side", side.take(10))
             .addFormDataPart("device", device.take(40))
-            .addFormDataPart("file", uploadName(side, file), file.asRequestBody(mimeFor(file)))
-            .build()
+        if (batch.isNotBlank()) mb.addFormDataPart("batch", batch.take(60))
+        val body = mb.addFormDataPart("file", uploadName(side, file), file.asRequestBody(mimeFor(file))).build()
         val req = Request.Builder().url(code.uploadUrl).post(body).build()
         return try {
             http.newCall(req).execute().use { r ->

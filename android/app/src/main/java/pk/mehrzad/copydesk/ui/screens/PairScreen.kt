@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.camera.core.ImageAnalysis
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -179,7 +180,7 @@ fun PairScreen(container: AppContainer, onBack: () -> Unit, onPaired: () -> Unit
                     if (linkNow is LinkState.Online) {
                         CdButton("Done", onBack, Modifier.fillMaxWidth(), Kind.Primary)
                     } else {
-                        Text("To connect to another PC, scan its QR or find it below.", style = MaterialTheme.typography.bodySmall)
+                        Text(tr("To connect to another PC, scan its QR or find it below."), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -206,9 +207,9 @@ fun PairScreen(container: AppContainer, onBack: () -> Unit, onPaired: () -> Unit
                 Text(status!!, color = if (bad) Cd.Bad else Cd.Ok, style = MaterialTheme.typography.bodyMedium)
             }
             CdCard(title = "On the PC", sub = "Once per phone") {
-                Text("1. Open CopyDesk on the PC and press Connect phone (top right).", style = MaterialTheme.typography.bodyMedium)
-                Text("2. Point this phone at the QR above, or find the PC below and type its 6-digit code.", style = MaterialTheme.typography.bodyMedium)
-                Text("The phone then stays connected, even after the PC restarts or its Wi-Fi address changes.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("1. Open CopyDesk on the PC and press Connect phone (top right)."), style = MaterialTheme.typography.bodyMedium)
+                Text(tr("2. Point this phone at the QR above, or find the PC below and type its 6-digit code."), style = MaterialTheme.typography.bodyMedium)
+                Text(tr("The phone then stays connected, even after the PC restarts or its Wi-Fi address changes."), style = MaterialTheme.typography.bodySmall)
             }
             CdCard(title = "Find PC on this Wi-Fi") {
                 CdButton(
@@ -219,8 +220,7 @@ fun PairScreen(container: AppContainer, onBack: () -> Unit, onPaired: () -> Unit
                     enabled = !searching,
                 )
                 if (searched && found.isEmpty() && !searching) {
-                    Text(
-                        "No CopyDesk PC answered. Check that CopyDesk is open on the PC and this phone is on the shop Wi-Fi or hotspot, or scan the QR.",
+                    Text(tr("No CopyDesk PC answered. Check that CopyDesk is open on the PC and this phone is on the shop Wi-Fi or hotspot, or scan the QR."),
                         color = Cd.Warn,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -251,7 +251,7 @@ fun PairScreen(container: AppContainer, onBack: () -> Unit, onPaired: () -> Unit
                         onValueChange = { v -> digits = v.filter { it.isDigit() }.take(6) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        placeholder = { Text("123456") },
+                        placeholder = { Text(tr("123456")) },
                         shape = RoundedCornerShape(8.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { connectCode(pc, digits) }),
@@ -271,7 +271,7 @@ fun PairScreen(container: AppContainer, onBack: () -> Unit, onPaired: () -> Unit
                     onValueChange = { typed = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("http://192.168.1.5:8765/p/…") },
+                    placeholder = { Text(tr("http://192.168.1.5:8765/p/…")) },
                     shape = RoundedCornerShape(8.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { tryCode(typed) }),
@@ -286,8 +286,7 @@ fun PairScreen(container: AppContainer, onBack: () -> Unit, onPaired: () -> Unit
                     CdButton("Connect", { tryCode(typed) }, kind = Kind.Primary, enabled = typed.isNotBlank() && !checking)
                 }
             }
-            Text(
-                "CopyDesk only accepts shop-network addresses, so photos can't be sent to the internet.",
+            Text(tr("CopyDesk only accepts shop-network addresses, so photos can't be sent to the internet."),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.navigationBarsPadding(),
             )

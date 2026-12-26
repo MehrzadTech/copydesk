@@ -14,8 +14,8 @@ android {
         applicationId = "pk.mehrzad.copydesk"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.6.0"
 
         // CopyDesk cloud API (backend/) and the Google OAuth **Web** client id it accepts.
         // Web client from Google Cloud project copydesk-518904 (backend/README.md, step 2).

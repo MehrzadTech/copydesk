@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import android.media.MediaActionSound
 import android.util.Size
 import androidx.camera.core.Camera
@@ -35,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +81,9 @@ fun CameraScreen(kind: JobKind, container: AppContainer, onBack: () -> Unit, onQ
     var torch by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var shooting by remember { mutableStateOf(false) }
+    // ID batch: one id for this round of customers, and the copies each customer wants.
+    val batchId = remember { "b" + java.lang.Long.toString(System.currentTimeMillis() % 100_000_000L, 36) }
+    var copies by remember { mutableIntStateOf(1) }
 
     // Read from the camera threads, so these live outside Compose state.
     val busy = remember { AtomicBoolean(false) }
@@ -109,6 +114,7 @@ fun CameraScreen(kind: JobKind, container: AppContainer, onBack: () -> Unit, onQ
         if (flow.isComplete || !busy.compareAndSet(false, true)) return
         val shot = flow.current
         val step = flow.stepLabel
+        val tag = if (kind == JobKind.ID_BATCH) "$batchId:${flow.customer}:$copies" else ""
         shooting = true
         error = null
         imageCapture.takePicture(captureExecutor, object : ImageCapture.OnImageCapturedCallback() {
@@ -126,7 +132,7 @@ fun CameraScreen(kind: JobKind, container: AppContainer, onBack: () -> Unit, onQ
                 main.execute {
                     if (ok) {
                         if (soundOn.get()) sound.play(MediaActionSound.SHUTTER_CLICK)
-                        val item = container.queue.add(file, shot.side, "${kind.title} · $step")
+                        val item = container.queue.add(file, shot.side, "${kind.title} · $step", tag)
                         lastId = item.id
                         flow = flow.afterShot()
                         shutter.onShot()
@@ -199,7 +205,7 @@ fun CameraScreen(kind: JobKind, container: AppContainer, onBack: () -> Unit, onQ
                         StepPills(flow.steps().map { Triple(it.label, it.done, it.current) })
                     }
                     Text(
-                        kind.tip,
+                        tr(kind.tip),
                         color = Color.White,
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
@@ -247,7 +253,7 @@ fun CameraScreen(kind: JobKind, container: AppContainer, onBack: () -> Unit, onQ
                                     colors = SwitchDefaults.colors(checkedTrackColor = Cd.Pri),
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Auto-capture", style = MaterialTheme.typography.bodyMedium)
+                                Text(tr("Auto-capture"), style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                         Text(
@@ -263,11 +269,22 @@ fun CameraScreen(kind: JobKind, container: AppContainer, onBack: () -> Unit, onQ
                     ShutterButton(label = flow.stepLabel, busy = shooting, onClick = { shoot() })
                     Spacer(Modifier.weight(1f))
                 }
+                if (kind == JobKind.ID_BATCH) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(tr("Copies for this customer"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        CdButton("−", { if (copies > 1) copies-- }, enabled = flow.taken % 2 == 0)
+                        Text("$copies", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        CdButton("+", { if (copies < 50) copies++ }, enabled = flow.taken % 2 == 0)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (flow.taken % 2 == 1) CdButton(tr("No back: next customer"), { flow = flow.nextCustomer(); shutter.reset() }, Modifier.weight(1f))
+                        if (flow.taken > 0) CdButton(tr("Done") + " · " + (flow.customer - if (flow.taken % 2 == 0) 1 else 0) + " " + tr("customers"), onBack, Modifier.weight(1f), Kind.Primary)
+                    }
+                }
                 if (kind == JobKind.DOCUMENT && flow.taken > 0) {
                     CdButton("Done, ${flow.taken} pages sent", onBack, Modifier.fillMaxWidth(), Kind.Primary)
                 }
-                if (kind == JobKind.ID_CARD) Text(
-                    "کارڈ کو گہرے رنگ کی سطح پر رکھیں اور فون سیدھا رکھیں۔",
+                if (kind == JobKind.ID_CARD) Text(tr("کارڈ کو گہرے رنگ کی سطح پر رکھیں اور فون سیدھا رکھیں۔"),
                     fontFamily = UrduFont,
                     fontSize = 14.sp,
                     color = Cd.Muted,
@@ -287,7 +304,7 @@ private fun SendLine(error: String?, label: String?, state: SendState?, failure:
                 StatusChip("Error", Cd.Bad)
                 Text(error, style = MaterialTheme.typography.bodySmall, color = Cd.Bad)
             }
-            label == null || state == null -> Text("Line up the frame and press the button, or hold still for auto-capture.", style = MaterialTheme.typography.bodySmall)
+            label == null || state == null -> Text(tr("Line up the frame and press the button, or hold still for auto-capture."), style = MaterialTheme.typography.bodySmall)
             state == SendState.SENT -> {
                 StatusChip("Sent", Cd.Ok)
                 Text("$label reached the PC and was deleted from this phone.", style = MaterialTheme.typography.bodySmall)

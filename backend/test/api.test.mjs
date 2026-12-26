@@ -740,8 +740,10 @@ test("counter phone: owner edits the rate list for every PC and collects a PC's 
   assert.equal(t.pc_name, "Counter Copy");
   assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/collect", { token: tok, body: { pc: t.pc, token_no: 99, method: "cash", amount: 50 } })).status, 404);
   assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/collect", { token: tok, body: { pc: t.pc, token_no: 7, method: "udhaar", amount: 50 } })).status, 400);
-  r = await call("POST", "/v1/owner/shops/" + shopId + "/collect", { token: tok, body: { pc: t.pc, token_no: 7, method: "cash", amount: 50 } });
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/collect", { token: tok, body: { pc: t.pc, token_no: 7, method: "cash", amount: 50, ref: "qabc123" } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/collect", { token: tok, body: { pc: t.pc, token_no: 7, method: "cash", amount: 50, ref: "qabc123" } });
+  assert.equal(r.data.repeat, true);
   r = await call("GET", "/v1/desktop/commands", { token: pcKey });
   assert.equal(r.data.commands.length, 1);
   assert.equal(r.data.commands[0].token_no, 7);

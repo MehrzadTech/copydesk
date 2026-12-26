@@ -18,7 +18,7 @@ from pathlib import Path
 from ..modules import doc_presets as DP
 
 K_STATE = "setup_sync_state"   # {"rev": n, "items": {key: {"rev": n, "hash": "..."}}}
-KEYS = ("rate_list", "doc_presets", "cert_header", "shop_profile")
+KEYS = ("rate_list", "paper_types", "doc_presets", "cert_header", "shop_profile")
 LOGO_MAX = 300_000
 
 
@@ -33,6 +33,9 @@ def export_item(db, key: str):
         return [{"code": r["service_code"], "en": r["label_en"], "ur": r["label_ur"], "unit": r["unit"],
                  "price": float(r["unit_price"]), "bulk_price": r["bulk_price"], "bulk_from": r["bulk_from_qty"],
                  "active": int(r["active"])} for r in db.q("SELECT * FROM price_item ORDER BY service_code")]
+    if key == "paper_types":
+        from ..modules import rates as R  # noqa: PLC0415
+        return R.papers(db)
     if key == "doc_presets":
         return DP.presets(db)
     if key == "cert_header":
@@ -69,6 +72,11 @@ def import_item(db, key: str, value) -> None:
         if codes:
             marks = ",".join("?" * len(codes))
             db.exec(f"UPDATE price_item SET active=0 WHERE service_code NOT IN ({marks})", codes)
+        return
+    if key == "paper_types":
+        from ..modules import rates as R  # noqa: PLC0415
+        if isinstance(value, list):
+            R.save_papers(db, [v for v in value if isinstance(v, dict)])
         return
     if key == "doc_presets":
         db.set(DP.K_PRESETS, value)
@@ -169,7 +177,7 @@ def sync(db, client, device_key: str) -> dict:
     return {"sent": sent, "taken": sorted(set(taken)), "replaced": sorted(set(replaced))}
 
 
-LABELS = {"rate_list": "rate list", "doc_presets": "document presets", "cert_header": "certificate header", "shop_profile": "shop name"}
+LABELS = {"rate_list": "rate list", "paper_types": "paper types", "doc_presets": "document presets", "cert_header": "certificate header", "shop_profile": "shop name"}
 
 
 def describe(res: dict) -> str:

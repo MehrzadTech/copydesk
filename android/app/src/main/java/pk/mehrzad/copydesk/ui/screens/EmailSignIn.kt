@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,10 +61,10 @@ fun EmailSignInCard(container: AppContainer, onSignedIn: (CloudSession) -> Unit,
 
     CdCard(title = when (mode) { EmailMode.LOGIN -> "Sign in with email"; EmailMode.REGISTER -> "Create an account"; EmailMode.FORGOT -> "Forgot password" }) {
         if (mode == EmailMode.REGISTER) {
-            OutlinedTextField(name, { name = it.take(80) }, label = { Text("Your name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(name, { name = it.take(80) }, label = { Text(tr("Your name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         }
         OutlinedTextField(
-            email, { email = it.trim().take(120) }, label = { Text("Email (Gmail is best)") }, singleLine = true,
+            email, { email = it.trim().take(120) }, label = { Text(tr("Email (Gmail is best)")) }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth(),
         )
         if (mode != EmailMode.FORGOT) {
@@ -98,14 +99,14 @@ fun EmailSignInCard(container: AppContainer, onSignedIn: (CloudSession) -> Unit,
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             if (mode != EmailMode.LOGIN) {
-                TextButton(onClick = { mode = EmailMode.LOGIN }) { Text("Back to sign in", color = Cd.Pri) }
+                TextButton(onClick = { mode = EmailMode.LOGIN }) { Text(tr("Back to sign in"), color = Cd.Pri) }
             } else {
-                TextButton(onClick = { mode = EmailMode.FORGOT }) { Text("Forgot password?", color = Cd.Pri) }
-                TextButton(onClick = { mode = EmailMode.REGISTER }) { Text("Create account", color = Cd.Pri) }
+                TextButton(onClick = { mode = EmailMode.FORGOT }) { Text(tr("Forgot password?"), color = Cd.Pri) }
+                TextButton(onClick = { mode = EmailMode.REGISTER }) { Text(tr("Create account"), color = Cd.Pri) }
             }
         }
         if (mode == EmailMode.REGISTER) {
-            Text("We email you a link to confirm the address.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("We email you a link to confirm the address."), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -58,7 +59,7 @@ fun RenewDialog(container: AppContainer, token: String, shopId: String, currentP
     val total = pkg?.price(period, pcs) ?: 0L
     AlertDialog(
         onDismissRequest = { if (!busy) onClose(null) },
-        title = { Text("Renew or add PCs") },
+        title = { Text(tr("Renew or add PCs")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 error?.let { Text(it, color = Cd.Bad) }
@@ -71,10 +72,10 @@ fun RenewDialog(container: AppContainer, token: String, shopId: String, currentP
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PCs in this shop", modifier = Modifier.weight(1f))
-                        TextButton(onClick = { if (pcs > 1) pcs-- }) { Text("−") }
+                        Text(tr("PCs in this shop"), modifier = Modifier.weight(1f))
+                        TextButton(onClick = { if (pcs > 1) pcs-- }) { Text(tr("−")) }
                         Text("$pcs", fontWeight = FontWeight.Bold)
-                        TextButton(onClick = { if (pcs < (plans?.maxPcs ?: 20)) pcs++ }) { Text("+") }
+                        TextButton(onClick = { if (pcs < (plans?.maxPcs ?: 20)) pcs++ }) { Text(tr("+")) }
                     }
                     Text(
                         if (total > 0) "Total: Rs %,d".format(total) + (if (pcs > 1) " (Rs %,d first PC + %d × Rs %,d)".format(pkg.base(period), pcs - 1, pkg.extra(period)) else "")
@@ -92,7 +93,7 @@ fun RenewDialog(container: AppContainer, token: String, shopId: String, currentP
                             FilterChip(selected = method == m, onClick = { method = m }, label = { Text(METHODS[m] ?: m) })
                         }
                     }
-                    OutlinedTextField(ref, { ref = it.take(60) }, label = { Text("Transaction ID or reference") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(ref, { ref = it.take(60) }, label = { Text(tr("Transaction ID or reference")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             }
         },
@@ -116,6 +117,6 @@ fun RenewDialog(container: AppContainer, token: String, shopId: String, currentP
                 },
             ) { Text(if (busy) "Sending…" else "Send for checking") }
         },
-        dismissButton = { TextButton(onClick = { onClose(null) }, enabled = !busy) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { onClose(null) }, enabled = !busy) { Text(tr("Cancel")) } },
     )
 }

@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -96,8 +97,7 @@ fun CaptureHubScreen(
                     CdButton("Open queue", onQueue, kind = Kind.Ghost)
                 }
             }
-            Text(
-                "Tip: on the PC, ID copy fills Front then Back. Scan to PDF and Passport photo take the photo into the open job.",
+            Text(tr("Tip: on the PC, ID copy fills Front then Back. Scan to PDF and Passport photo take the photo into the open job."),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.navigationBarsPadding(),
             )

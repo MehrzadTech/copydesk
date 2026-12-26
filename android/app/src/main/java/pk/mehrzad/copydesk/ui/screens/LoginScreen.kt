@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,10 +73,10 @@ fun LoginScreen(container: AppContainer, onDone: () -> Unit, onSample: () -> Uni
             Box(
                 Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Cd.Pri),
                 contentAlignment = Alignment.Center,
-            ) { Text("CD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 24.sp) }
+            ) { Text(tr("CD"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 24.sp) }
             Spacer(Modifier.height(12.dp))
-            Text("CopyDesk", color = Color.White, style = MaterialTheme.typography.headlineSmall)
-            Text("Sign in to your shop", color = Cd.SideSub, style = MaterialTheme.typography.bodyMedium)
+            Text(tr("CopyDesk"), color = Color.White, style = MaterialTheme.typography.headlineSmall)
+            Text(tr("Sign in to your shop"), color = Cd.SideSub, style = MaterialTheme.typography.bodyMedium)
         }
         if (!configured) Banner("Google sign-in isn't set up in this build yet. You can still use the app.")
         error?.let { Banner(it.removePrefix("✓ "), bad = !it.startsWith("✓ ")) }
@@ -84,7 +85,7 @@ fun LoginScreen(container: AppContainer, onDone: () -> Unit, onSample: () -> Uni
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             CdCard {
-                Text("Login with Google or email", style = MaterialTheme.typography.titleMedium)
+                Text(tr("Login with Google or email"), style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Use the Google account of the shop owner. It shows your shop's day on this phone and works with " +
                         "My account on copydesk.mehrzad.pk.",
@@ -119,8 +120,7 @@ fun LoginScreen(container: AppContainer, onDone: () -> Unit, onSample: () -> Uni
                     kind = Kind.Primary,
                     enabled = configured && !busy,
                 )
-                Text(
-                    "We only read your name and email from Google. ID cards, photos and customer numbers stay in the shop.",
+                Text(tr("We only read your name and email from Google. ID cards, photos and customer numbers stay in the shop."),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -141,8 +141,7 @@ fun LoginScreen(container: AppContainer, onDone: () -> Unit, onSample: () -> Uni
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    "Use this phone only as the shop camera (sign in later)",
+                Text(tr("Use this phone only as the shop camera (sign in later)"),
                     color = Cd.Pri,
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodySmall,

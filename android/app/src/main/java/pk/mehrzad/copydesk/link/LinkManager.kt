@@ -206,7 +206,7 @@ class LinkManager(context: Context, private val prefs: Prefs) {
         val code = prefs.pairing.value ?: return@withContext SendOutcome.Failed("This phone isn't paired with a PC. Scan the QR on the PC.")
         var last: SendOutcome = SendOutcome.Failed(PcClient.UNREACHABLE)
         for (r in routes()) {
-            val out = r.client.upload(code, item.file, item.side, prefs.phoneName.value)
+            val out = r.client.upload(code, item.file, item.side, prefs.phoneName.value, item.batch)
             when (out) {
                 is SendOutcome.Sent -> {
                     preferWifi = r.name == "Wi-Fi"

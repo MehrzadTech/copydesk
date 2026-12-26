@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,10 +49,10 @@ fun QueueScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Unit)
     if (askBt) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { askBt = false },
-            title = { Text("Did the PC get them?") },
-            text = { Text("If the PC's Print inbox shows them, CopyDesk deletes the unsent copies from this phone.") },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { container.queue.discardUnsent(); askBt = false }) { Text("Yes, delete copies") } },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { askBt = false }) { Text("Not yet") } },
+            title = { Text(tr("Did the PC get them?")) },
+            text = { Text(tr("If the PC's Print inbox shows them, CopyDesk deletes the unsent copies from this phone.")) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { container.queue.discardUnsent(); askBt = false }) { Text(tr("Yes, delete copies")) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { askBt = false }) { Text(tr("Not yet")) } },
             containerColor = androidx.compose.ui.graphics.Color.White,
         )
     }
@@ -66,8 +67,7 @@ fun QueueScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Unit)
             item {
                 CdCard {
                     LinkStatusLine(link)
-                    Text(
-                        "Each photo is deleted from this phone as soon as the PC has it. Photos not sent stay only in CopyDesk's private storage until you retry or delete them, and are wiped when the app restarts.",
+                    Text(tr("Each photo is deleted from this phone as soon as the PC has it. Photos not sent stay only in CopyDesk's private storage until you retry or delete them, and are wiped when the app restarts."),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (link is LinkState.Expired) {
@@ -90,7 +90,7 @@ fun QueueScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Unit)
                 }
             }
             if (items.isEmpty()) {
-                item { Text("No photos yet. Photos you take in capture mode appear here.", style = MaterialTheme.typography.bodySmall) }
+                item { Text(tr("No photos yet. Photos you take in capture mode appear here."), style = MaterialTheme.typography.bodySmall) }
             }
             items(items.reversed(), key = { it.id }) { item ->
                 QueueRow(item, time.format(Date(item.createdAt)), { container.queue.retry(item.id) }, { container.queue.discard(item.id) })

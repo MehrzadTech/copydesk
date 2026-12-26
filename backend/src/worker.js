@@ -1801,7 +1801,12 @@ async function ownerCollect(env, request, shopId) {
   if (method === "udhaar" && !customer) fail(400, "bad_request", "Udhaar needs the customer's name.");
   const line = await env.DB.prepare("SELECT token_no FROM token_lines WHERE shop_id = ? AND pc = ? AND day = ? AND token_no = ?").bind(shop.id, pc, day, tokenNo).first();
   if (!line) fail(404, "no_token", "That token isn't on the shop's list yet. Wait a minute for the PC to send it.");
-  const payload = JSON.stringify({ day, token_no: tokenNo, method, amount: Math.round(amount * 100) / 100, customer, note: str(b.note, "note", 80) });
+  const ref = /^[a-z0-9]{4,30}$/.test(String(b.ref || "")) ? String(b.ref) : "";
+  if (ref) {
+    const seen = await env.DB.prepare("SELECT id FROM shop_commands WHERE shop_id = ? AND kind = 'collect' AND json_extract(payload, '$.ref') = ?").bind(shop.id, ref).first();
+    if (seen) return json({ ok: true, id: seen.id, repeat: true, message: "Already sent to the PC." });
+  }
+  const payload = JSON.stringify({ day, token_no: tokenNo, method, amount: Math.round(amount * 100) / 100, customer, note: str(b.note, "note", 80), ref });
   const r = await env.DB.prepare("INSERT INTO shop_commands(shop_id, pc, kind, payload, created_at, created_by) VALUES (?, ?, 'collect', ?, ?, ?)")
     .bind(shop.id, pc, payload, nowIso(), s.email).run();
   return json({ ok: true, id: r.meta.last_row_id, message: "Sent to the PC. It records the payment within a minute." });

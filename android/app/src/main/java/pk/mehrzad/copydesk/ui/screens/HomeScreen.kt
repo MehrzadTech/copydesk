@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ fun HomeScreen(
     onSignIn: () -> Unit,
     onSendFiles: () -> Unit,
     onAdmin: () -> Unit,
+    onCounter: () -> Unit = {},
 ) {
     val link by container.link.state.collectAsStateWithLifecycle()
     val pairing by container.prefs.pairing.collectAsStateWithLifecycle()
@@ -91,7 +93,7 @@ fun HomeScreen(
             verticalAlignment = Alignment.Top,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("CopyDesk", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+                Text(tr("CopyDesk"), color = Color.White, style = MaterialTheme.typography.headlineSmall)
                 val acc = account
                 Text(
                     when {
@@ -131,6 +133,15 @@ fun HomeScreen(
                     )
                 }
             }
+            if (account?.shops?.isNotEmpty() == true) {
+                Tile(
+                    emoji = "\uD83E\uDDFE",
+                    title = "Counter",
+                    sub = "Every PC's jobs as they happen · take the bills · rates for all PCs",
+                    onClick = onCounter,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (isAdmin) {
                 Tile(
                     emoji = "\uD83D\uDEE1\uFE0F",
@@ -142,11 +153,11 @@ fun HomeScreen(
             }
             if (account == null) {
                 CdCard {
-                    Text("Sign in with Google to see your shop's day and licence on this phone.", style = MaterialTheme.typography.bodyMedium)
+                    Text(tr("Sign in with Google to see your shop's day and licence on this phone."), style = MaterialTheme.typography.bodyMedium)
                     CdButton("Login with Google", onSignIn, Modifier.fillMaxWidth())
                 }
             }
-            Text("Capture for the PC", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+            Text(tr("Capture for the PC"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
             JobKind.entries.forEach { kind ->
                 Tile(
                     emoji = kind.emoji,
@@ -172,7 +183,7 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxWidth(),
                 badge = if (unsent > 0) { { StatusChip("$unsent", Cd.Warn) } } else null,
             )
-            Text("Shop", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+            Text(tr("Shop"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
             Tile(
                 emoji = "\uD83D\uDCCA",
                 title = "Owner dashboard",

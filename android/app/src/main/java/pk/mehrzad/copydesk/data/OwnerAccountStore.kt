@@ -60,6 +60,12 @@ class OwnerAccountStore(context: Context) : SnapshotCache {
         _account.value = null
     }
 
+    /** Payments taken at the counter with no internet, until they reach the cloud. */
+    val collectQueue = object : pk.mehrzad.copydesk.core.owner.CollectQueueStore {
+        override fun read(): String? = sp.getString("collect_queue", null)
+        override fun write(json: String) { sp.edit().putString("collect_queue", json).apply() }
+    }
+
     override fun read(shopId: String): String? = sp.getString(K_SNAP + shopId, null)
 
     override fun write(shopId: String, json: String) {

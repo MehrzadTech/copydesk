@@ -1,5 +1,6 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import pk.mehrzad.copydesk.ui.i18n.tr
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -60,13 +61,11 @@ fun CameraPermissionGate(content: @Composable () -> Unit) {
         content()
     } else {
         CdCard(Modifier.fillMaxWidth().padding(16.dp), title = "Camera needed") {
-            Text(
-                "CopyDesk uses the camera to read the PC's QR code and to photograph cards and pages. Photos go only to the shop PC.",
+            Text(tr("CopyDesk uses the camera to read the PC's QR code and to photograph cards and pages. Photos go only to the shop PC."),
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (denied) {
-                Text(
-                    "If Android doesn't ask again, allow it in Settings > Apps > CopyDesk > Permissions.",
+                Text(tr("If Android doesn't ask again, allow it in Settings > Apps > CopyDesk > Permissions."),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
