@@ -85,6 +85,8 @@ class LedgerScreen(QWidget):
         l1.addWidget(self.cust, 1)
         b = QHBoxLayout()
         b.addWidget(T.button("New customer", "", self._new))
+        b.addWidget(T.button("WhatsApp reminder", "", self._remind, "Polite Urdu reminder of the amount due"))
+        b.addWidget(T.button("Save list…", "ghost", self._export, "Excel, Word or PDF"))
         b.addStretch(1)
         self.total = T.label("", "H2")
         b.addWidget(self.total)
@@ -146,6 +148,32 @@ class LedgerScreen(QWidget):
                 det = f"{C.METHOD_NAMES.get(e['method'], e['method'])} {det}".strip()
             amt = -float(e["amount"]) if e["type"] == "payment" else float(e["amount"])
             _set_row(self.ent, [e["created_at"][:16], e["type"], det, C.money(amt), C.money(e["running"])])
+
+    def _remind(self):
+        from ... import whatsapp as WA  # noqa: PLC0415
+        from .extra import _ask_number  # noqa: PLC0415
+        cid = self._need()
+        if not cid:
+            return
+        db = self.ctx.db
+        r = db.one("SELECT name, phone FROM customer WHERE id=?", (cid,))
+        bal = C.balance(db, cid)
+        if bal <= 0:
+            T.info(self, f"{r['name']} owes nothing.")
+            return
+        num = WA.norm_number(r["phone"] or "") or _ask_number(self, f"WhatsApp number for {r['name']}")
+        if not num:
+            return
+        shop = db.shop()["name"] if db.shop() else "CopyDesk"
+        WA.open_chat(num, WA.udhaar_text(shop, r["name"], bal))
+        db.audit("whatsapp", self.ctx.staff_id, f"udhaar reminder customer {cid}")
+
+    def _export(self):
+        from ... import export as X  # noqa: PLC0415
+        rows = [[self.cust.item(i, c).text() if self.cust.item(i, c) else "" for c in range(self.cust.columnCount())]
+                for i in range(self.cust.rowCount())]
+        X.ask_and_save_table(self, "Udhaar ledger", ["Name", "Kind", "Phone", "Balance", "Last entry"], rows,
+                             f"{self.ctx.db.shop()['name']} · {date.today():%d-%m-%Y}", "Udhaar ledger")
 
     def _new(self):
         d = CustomerPicker(self.ctx, self, "New customer")
@@ -229,6 +257,9 @@ class CashCloseScreen(QWidget):
         row.addWidget(T.button("Cash paid out…", "", self._cash_out))
         row.addWidget(T.button("Set opening cash (owner)…", "ghost", self._opening))
         row.addStretch(1)
+        row.addWidget(T.button("Page count check…", "", self._page_count, "Printer counters against the pages billed"))
+        row.addWidget(T.button("Day report on WhatsApp", "", self._wa_report, "Today's totals to the owner's phone"))
+        row.addWidget(T.button("Save…", "ghost", self._export, "Excel, Word or PDF"))
         l1.addLayout(row)
         left.addWidget(c1)
         left.addStretch(1)
@@ -286,6 +317,35 @@ class CashCloseScreen(QWidget):
                 _set_row(self.hist, [r["day"], C.money(r["expected"]), C.money(r["counted"])])
         else:
             _set_row(self.hist, ["Owner only", "", ""])
+
+    def _page_count(self):
+        from .shop_tools import PageCountDialog  # noqa: PLC0415
+        PageCountDialog(self.ctx, self).exec()
+
+    def _report_text(self):
+        from ... import whatsapp as WA  # noqa: PLC0415
+        from ...modules import stock as ST  # noqa: PLC0415
+        db = self.ctx.db
+        day = date.today().isoformat()
+        return WA.day_report_text(db.shop()["name"], date.today().strftime("%d-%m-%Y"), self.s, ST.pages_on(db, day), ST.low(db))
+
+    def _wa_report(self):
+        from ... import whatsapp as WA  # noqa: PLC0415
+        from .extra import _ask_number  # noqa: PLC0415
+        db = self.ctx.db
+        num = WA.norm_number(db.get("owner_whatsapp") or "")
+        if not num:
+            num = _ask_number(self, "Owner's WhatsApp number (saved for next time)")
+            if not num:
+                return
+            db.set("owner_whatsapp", num)
+        WA.open_chat(num, self._report_text())
+
+    def _export(self):
+        from ... import export as X  # noqa: PLC0415
+        rows = [[self.t.item(i, 0).text().strip(), self.t.item(i, 1).text()] for i in range(self.t.rowCount())]
+        X.ask_and_save_table(self, "Day report", ["", "Amount"], rows, f"{self.ctx.db.shop()['name']} · {date.today():%d-%m-%Y}",
+                             f"Day report {date.today():%Y-%m-%d}")
 
     def _diff(self):
         d = self.counted.value() - self.s.expected

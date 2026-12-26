@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QGroupBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGroupBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
                                QInputDialog, QLineEdit, QListWidget, QPlainTextEdit, QSpinBox, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
@@ -20,7 +20,7 @@ from ...sync import packs
 from .. import theme as T
 
 AREA = [("urban", "Urban (city, volume shop)"), ("town", "Small town"), ("village", "Village point")]
-LANGS = [("en", "English"), ("ur", "اردو"), ("sd", "سنڌي")]
+from ...i18n import LANGUAGES as LANGS
 
 
 class SettingsScreen(QWidget):
@@ -62,23 +62,51 @@ class SettingsScreen(QWidget):
         f.addRow("Shop name", self.s_name)
         f.addRow("City / area", self.s_city)
         f.addRow("Area type", self.s_area)
-        f.addRow("Language", self.s_lang)
+        f.addRow("Screen language", self.s_lang)
+        self.s_main = T.label("", "Muted", wrap=True)
+        f.addRow(self.s_main)
+        self.s_copier = QCheckBox("Photocopy machine buttons on the counter (+1, +5, +10 copies)")
+        self.s_exp = QCheckBox("Expenses and profit page (this PC, owner only)")
+        f.addRow(self.s_copier)
+        f.addRow(self.s_exp)
         row = QHBoxLayout()
         row.addWidget(T.button("Save", "primary", self._save_shop))
         row.addWidget(T.button("Reset prices to area defaults", "", self._reset_prices))
         row.addStretch(1)
         f.addRow(row)
-        f.addRow(T.label("Screens are in English in this version; Urdu and Sindhi are used for forms and typing.",
+        f.addRow(T.label("The screen language is for this PC. CopyDesk restarts its screens in the new language.",
                          "Muted", wrap=True))
         return w
 
     def _save_shop(self):
-        self.ctx.db.save_shop(self.s_name.text().strip() or "My shop", self.s_city.text().strip(),
-                              self.s_area.currentData(), self.s_lang.currentData())
+        from ... import i18n  # noqa: PLC0415
+        from ...modules import rates as R  # noqa: PLC0415
+        db = self.ctx.db
+        lang = self.s_lang.currentData()
+        changed = lang != i18n.current()
+        if R.is_main_pc(db):
+            s = db.shop()
+            db.save_shop(self.s_name.text().strip() or "My shop", self.s_city.text().strip(),
+                         self.s_area.currentData(), {"ru": "ur"}.get(lang, lang) if not s else s["language"])
+        db.set(i18n.K_LANG, lang)
+        from .shop_tools import K_COPIER, K_EXPENSES  # noqa: PLC0415
+        db.set(K_COPIER, self.s_copier.isChecked())
+        db.set(K_EXPENSES, self.s_exp.isChecked() and R.is_main_pc(db))
+        if hasattr(self.window(), "refresh_nav"):
+            self.window().refresh_nav()
+        self.ctx.jobs_updated.emit()
         self._audit("shop details")
-        T.info(self, "Saved.")
+        if changed:
+            i18n.set_language(lang)
+            self.ctx.language_changed.emit(lang)
+        else:
+            T.info(self, "Saved.")
 
     def _reset_prices(self):
+        from ...modules import rates as R  # noqa: PLC0415
+        if not R.is_main_pc(self.ctx.db):
+            T.warn(self, R.main_pc_note(self.ctx.db))
+            return
         if T.ask(self, "Set every price to the default for this area type?"):
             self.ctx.db.seed_prices(self.s_area.currentData(), replace=True)
             self._audit("prices reset to area defaults")
@@ -94,12 +122,76 @@ class SettingsScreen(QWidget):
         self.p_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.p_table.verticalHeader().hide()
         lay.addWidget(self.p_table, 1)
+        self._p_trig = self.p_table.editTriggers()
+        self.p_note = T.label("", "Muted", wrap=True)
+        lay.addWidget(self.p_note)
         row = QHBoxLayout()
-        row.addWidget(T.button("Add service", "", self._add_price))
+        self.p_btns = [T.button("Add service", "", self._add_price),
+                       T.button("Add paper rate…", "", self._add_paper_rate, "A different rate for premium, legal or glossy paper"),
+                       T.button("Paper types…", "ghost", self._paper_types)]
+        for b in self.p_btns:
+            row.addWidget(b)
+        row.addWidget(T.button("Save list…", "ghost", self._export_prices, "Excel, Word or PDF rate list"))
         row.addStretch(1)
-        row.addWidget(T.button("Save prices", "primary", self._save_prices))
+        self.p_save = T.button("Save prices", "primary", self._save_prices)
+        row.addWidget(self.p_save)
         lay.addLayout(row)
         return w
+
+    def _add_paper_rate(self):
+        from ...modules import rates as R  # noqa: PLC0415
+        db = self.ctx.db
+        d = QDialog(self)
+        d.setWindowTitle("Rate for another paper")
+        f = QFormLayout(d)
+        svc, pap = QComboBox(), QComboBox()
+        for r in db.q("SELECT service_code, label_en FROM price_item WHERE instr(service_code, '.') = 0 AND active=1 ORDER BY label_en"):
+            svc.addItem(r["label_en"], r["service_code"])
+        for p in R.papers(db):
+            if p["code"]:
+                pap.addItem(p["name"], p["code"])
+        price = QDoubleSpinBox()
+        price.setRange(0, 100000)
+        price.setDecimals(0)
+        price.setPrefix("Rs ")
+        f.addRow("Service", svc)
+        f.addRow("Paper", pap)
+        f.addRow("Rate per page", price)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        f.addRow(bb)
+        if not d.exec() or not svc.currentData() or not pap.currentData():
+            return
+        base = db.one("SELECT * FROM price_item WHERE service_code=?", (svc.currentData(),))
+        code = f"{base['service_code']}.{pap.currentData()}"
+        db.exec("INSERT INTO price_item(service_code,label_en,label_ur,unit,unit_price) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(service_code) DO UPDATE SET unit_price=excluded.unit_price, active=1",
+                (code, f"{base['label_en'].split(',')[0]}, {pap.currentText()}", base["label_ur"], base["unit"], price.value()))
+        self._audit(f"paper rate {code}")
+        self.refresh()
+
+    def _paper_types(self):
+        from ...modules import rates as R  # noqa: PLC0415
+        cur = "\n".join(p["name"] for p in R.papers(self.ctx.db))
+        txt, ok = QInputDialog.getMultiLineText(self, "Paper types", "One paper per line. The first line is your normal paper.", cur)
+        if not ok:
+            return
+        rows = []
+        for i, line in enumerate(x.strip() for x in txt.splitlines()):
+            if not line:
+                continue
+            old = next((p for p in R.papers(self.ctx.db) if p["name"] == line), None)
+            code = "" if i == 0 else (old["code"] if old and old["code"] else "".join(ch for ch in line.lower() if ch.isalnum())[:20])
+            rows.append({"code": code, "name": line})
+        R.save_papers(self.ctx.db, rows)
+        self._audit("paper types")
+
+    def _export_prices(self):
+        from ... import export as X  # noqa: PLC0415
+        rows = [[r["label_en"], r["unit"], f"{r['unit_price']:g}", "" if r["bulk_price"] is None else f"{r['bulk_price']:g} from {r['bulk_from_qty']}"]
+                for r in self.ctx.db.q("SELECT * FROM price_item WHERE active=1 ORDER BY label_en")]
+        X.ask_and_save_table(self, "Rate list", ["Service", "Per", "Rate (Rs)", "Bulk rate"], rows, self.ctx.db.shop()["name"], "Rate list")
 
     def _add_price(self):
         code, ok = QInputDialog.getText(self, "New service", "Short code (letters, no spaces), e.g. spiral_binding")
@@ -200,7 +292,10 @@ class SettingsScreen(QWidget):
         f = QFormLayout()
         self.d_printer = QComboBox()
         self.d_ticket = QComboBox()
+        self.d_bw, self.d_colour = QComboBox(), QComboBox()
         f.addRow("Default printer", self.d_printer)
+        f.addRow("B&W printer", self.d_bw)
+        f.addRow("Colour printer", self.d_colour)
         f.addRow("Ticket printer", self.d_ticket)
         self.d_scanner = QComboBox()
         self.d_dpi = QComboBox()
@@ -242,6 +337,7 @@ class SettingsScreen(QWidget):
         db = self.ctx.db
         db.set("default_printer", self.d_printer.currentText())
         db.set("ticket_printer", self.d_ticket.currentText())
+        db.set("printer_roles", {"bw": self.d_bw.currentText(), "colour": self.d_colour.currentText()})
         db.set("scanner_id", self.d_scanner.currentData())
         db.set("scan_dpi", self.d_dpi.currentData())
         db.set("watch_folders", [self.wf.item(i).text() for i in range(self.wf.count())])
@@ -261,9 +357,29 @@ class SettingsScreen(QWidget):
         self.pv_hours = QSpinBox()
         self.pv_hours.setRange(config.PURGE_MIN_HOURS, config.PURGE_MAX_HOURS)
         self.pv_hours.setSuffix(" hours")
-        f.addRow("Delete job files after", self.pv_hours)
-        f.addRow(T.label("Scans, photos and PDFs are deleted automatically. You can choose 1 to 72 hours; "
-                         "deleting cannot be switched off.", "Muted", wrap=True))
+        f.addRow("Delete working copies after", self.pv_hours)
+        f.addRow(T.label("CopyDesk's working copies of scans, photos and PDFs are deleted automatically after 1 to 72 hours.",
+                         "Muted", wrap=True))
+        self.pv_arch = QCheckBox("Keep each day's jobs in a dated folder on this PC")
+        f.addRow(self.pv_arch)
+        self.pv_root = QLineEdit()
+        self.pv_root.setReadOnly(True)
+        rr = QHBoxLayout()
+        rr.addWidget(self.pv_root, 1)
+        rr.addWidget(T.button("Change…", "ghost", self._pick_root))
+        f.addRow("Job folders", rr)
+        self.pv_id = QSpinBox()
+        self.pv_id.setRange(1, 365)
+        self.pv_id.setSuffix(" days")
+        f.addRow("Delete ID card copies after", self.pv_id)
+        self.pv_other = QSpinBox()
+        self.pv_other.setRange(0, 3650)
+        self.pv_other.setSuffix(" days")
+        self.pv_other.setSpecialValueText("Keep until deleted")
+        f.addRow("Delete other job files after", self.pv_other)
+        f.addRow(T.label("A job marked Keep files (or saved with a customer) is never deleted by date. Delete files now on a "
+                         "job deletes it at once, for a customer who asks. The folder is on D: (or another drive) when the PC "
+                         "has one, else on the Desktop.", "Muted", wrap=True))
         self.pv_lock = QSpinBox()
         self.pv_lock.setRange(1, 60)
         self.pv_lock.setSuffix(" minutes")
@@ -277,7 +393,19 @@ class SettingsScreen(QWidget):
                          "Every scan, print, export and deletion is logged without the content.", "Muted", wrap=True))
         return w
 
+    def _pick_root(self):
+        from ...storage import shopfiles  # noqa: PLC0415
+        p = QFileDialog.getExistingDirectory(self, "Folder for job files", self.pv_root.text())
+        if p:
+            self.ctx.db.set(shopfiles.K_ROOT, p)
+            self.pv_root.setText(str(shopfiles.root(self.ctx.db)))
+
     def _save_privacy(self):
+        from ...storage import archive  # noqa: PLC0415
+        db = self.ctx.db
+        db.set(archive.K_ON, self.pv_arch.isChecked())
+        db.set(archive.K_ID_DAYS, self.pv_id.value())
+        db.set(archive.K_OTHER_DAYS, self.pv_other.value())
         h = ws.set_purge_hours(self.ctx.db, self.pv_hours.value())
         self.ctx.db.set("lock_minutes", self.pv_lock.value())
         self._audit(f"purge after {h} h, lock after {self.pv_lock.value()} min")
@@ -528,7 +656,23 @@ class SettingsScreen(QWidget):
             self.s_name.setText(s["name"])
             self.s_city.setText(s["city"])
             self.s_area.setCurrentIndex(max(0, self.s_area.findData(s["area_type"])))
-            self.s_lang.setCurrentIndex(max(0, self.s_lang.findData(s["language"])))
+            from ... import i18n  # noqa: PLC0415
+            from ...modules import rates as R  # noqa: PLC0415
+            self.s_lang.setCurrentIndex(max(0, self.s_lang.findData(i18n.current())))
+            main = R.is_main_pc(db)
+            for wdg in (self.s_name, self.s_city, self.s_area):
+                wdg.setEnabled(main)
+            self.s_main.setText("" if main else R.main_pc_note(db))
+            from .shop_tools import K_COPIER, K_EXPENSES  # noqa: PLC0415
+            self.s_copier.setChecked(bool(db.get(K_COPIER)))
+            self.s_exp.setChecked(bool(db.get(K_EXPENSES)))
+            self.s_exp.setEnabled(main)
+            self.s_main.setVisible(not main)
+            for b in self.p_btns + [self.p_save]:
+                b.setEnabled(main)
+            self.p_note.setText("Rates with a paper name (like “premium”) are used when that paper is picked in the print window."
+                                if main else R.main_pc_note(db))
+            self.p_table.setEditTriggers(self._p_trig if main else QTableWidget.EditTrigger.NoEditTriggers)
         rows = db.q("SELECT * FROM price_item ORDER BY id")
         self.p_table.setRowCount(0)
         for r in rows:
@@ -551,11 +695,14 @@ class SettingsScreen(QWidget):
             it.setData(Qt.ItemDataRole.UserRole, r["id"])
             self.st_list.addItem(it)
         names = printers.printer_names()
-        for combo, key in ((self.d_printer, "default_printer"), (self.d_ticket, "ticket_printer")):
+        roles = db.get("printer_roles") or {}
+        for combo, val in ((self.d_printer, db.get("default_printer")), (self.d_ticket, db.get("ticket_printer")),
+                           (self.d_bw, roles.get("bw") or db.get("default_printer")),
+                           (self.d_colour, roles.get("colour") or db.get("default_printer"))):
             combo.clear()
             combo.addItems(names)
-            if db.get(key) in names:
-                combo.setCurrentText(db.get(key))
+            if val in names:
+                combo.setCurrentText(val)
         self.d_scanner.clear()
         for sc in scanner.list_scanners():
             self.d_scanner.addItem(sc.name, sc.device_id)
@@ -583,6 +730,11 @@ class SettingsScreen(QWidget):
         self.wf.clear()
         self.wf.addItems(db.get("watch_folders", []) or [])
         self.pv_hours.setValue(ws.purge_hours(db))
+        from ...storage import archive, shopfiles  # noqa: PLC0415
+        self.pv_arch.setChecked(archive.enabled(db))
+        self.pv_root.setText(str(shopfiles.root(db)))
+        self.pv_id.setValue(archive.id_days(db))
+        self.pv_other.setValue(archive.other_days(db))
         self.pv_lock.setValue(int(db.get("lock_minutes", 10)))
         self.bk_dir.setText(db.get("backup_dir") or str(config.backups_dir()))
         self.bk_list.clear()

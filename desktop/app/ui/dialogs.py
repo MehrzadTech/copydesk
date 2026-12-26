@@ -15,6 +15,7 @@ class PinPad(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # digits stay 1 2 3 in Urdu and Sindhi too
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
         self.edit = QLineEdit()
@@ -218,28 +219,37 @@ class PaymentDialog(QDialog):
 class PrintOptions(QDialog):
     """Printer, copies, colour, duplex. Values in .result_opts after accept."""
 
-    def __init__(self, ctx, parent=None, duplex: bool = False, colour: bool = True, title: str = "Print"):
+    def __init__(self, ctx, parent=None, duplex: bool = False, colour: bool = True, title: str = "Print",
+                 service: str = "bw_print"):
         super().__init__(parent)
         from ..devices import printers  # noqa: PLC0415
+        from ..modules import rates as R  # noqa: PLC0415
         self.ctx = ctx
+        self.R = R
+        self.service = service
         self.setWindowTitle(title)
         lay = QFormLayout(self)
         self.printer = QComboBox()
         names = printers.printer_names()
         self.printer.addItems(names or ["(no printer found)"])
-        default = ctx.db.get("default_printer") or (printers.default_printer() if names else "")
+        default = R.printer_for(ctx.db, colour) or (printers.default_printer() if names else "")
         if default in names:
             self.printer.setCurrentText(default)
+        self.names = names
         self.copies = QSpinBox()
         self.copies.setRange(1, 99)
         self.colour = QCheckBox("Colour")
         self.colour.setChecked(colour)
+        self.paper = QComboBox()
+        self._papers()
+        self.colour.toggled.connect(self._colour_changed)
         self.duplex = QComboBox()
         self.duplex.addItems(["Use printer profile", "Single-sided"])
         self.duplex.setEnabled(duplex)
         lay.addRow("Printer", self.printer)
         lay.addRow("Copies", self.copies)
         lay.addRow("", self.colour)
+        lay.addRow("Paper", self.paper)
         if duplex:
             lay.addRow("Double-sided", self.duplex)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -249,13 +259,40 @@ class PrintOptions(QDialog):
         lay.addRow(bb)
         self.has_printer = bool(names)
 
+    def _base(self) -> str:
+        if self.service in ("bw_print", "colour_print"):
+            return "colour_print" if self.colour.isChecked() else "bw_print"
+        return self.service
+
+    def _papers(self):
+        keep = self.paper.currentData()
+        self.paper.clear()
+        base = self._base()
+        for p in self.R.papers_for(self.ctx.db, base):
+            code = self.R.code_for(self.ctx.db, base, p["code"])
+            try:
+                from ..modules.bills import counter as C  # noqa: PLC0415
+                price = f"  ·  {C.money(C.unit_price(self.ctx.db, code, 1))}"
+            except Exception:  # noqa: BLE001
+                price = ""
+            self.paper.addItem(p["name"] + price, p["code"])
+        i = self.paper.findData(keep)
+        self.paper.setCurrentIndex(max(0, i))
+
+    def _colour_changed(self, on: bool):
+        want = self.R.printer_for(self.ctx.db, on)
+        if want in self.names:
+            self.printer.setCurrentText(want)
+        self._papers()
+
     @property
     def opts(self) -> dict:
         name = self.printer.currentText() if self.has_printer else None
         prof = self.ctx.db.printer_profile(name or "")
         mode = prof["duplex_mode"] if self.duplex.currentIndex() == 0 else "none"
         return {"printer": name, "copies": self.copies.value(), "colour": self.colour.isChecked(),
-                "duplex": mode, "offset_x": prof["offset_x_mm"], "offset_y": prof["offset_y_mm"]}
+                "duplex": mode, "offset_x": prof["offset_x_mm"], "offset_y": prof["offset_y_mm"],
+                "paper": self.paper.currentData() or ""}
 
 
 def text_prompt(parent, title: str, label: str, value: str = "") -> str | None:
@@ -270,3 +307,58 @@ def text_prompt(parent, title: str, label: str, value: str = "") -> str | None:
     bb.rejected.connect(d.reject)
     lay.addWidget(bb)
     return e.text() if d.exec() else None
+
+
+class FeedbackDialog(QDialog):
+    """A note (and, if the user ticks it, a picture of the CopyDesk window) to Mehrzad Technologies."""
+
+    def __init__(self, ctx, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QFormLayout, QLineEdit, QPlainTextEdit  # noqa: PLC0415
+        self.ctx, self.win = ctx, parent
+        self.setWindowTitle("Send feedback to Mehrzad Technologies")
+        self.setMinimumWidth(480)
+        f = QFormLayout(self)
+        self.text = QPlainTextEdit()
+        self.text.setPlaceholderText("What went wrong, or what should CopyDesk do better?")
+        f.addRow("Your note", self.text)
+        self.contact = QLineEdit()
+        self.contact.setPlaceholderText("WhatsApp number, if you want a reply")
+        f.addRow("Contact", self.contact)
+        self.shot = QCheckBox("Add a picture of the CopyDesk window")
+        f.addRow(self.shot)
+        f.addRow(T.label("Check first that no customer's ID card or document is on the screen.", "Muted", wrap=True))
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        send = bb.addButton("Send", QDialogButtonBox.ButtonRole.AcceptRole)
+        send.clicked.connect(self._send)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+        f.addRow(T.label("Or WhatsApp 0333 6366291 · copydesk@mehrzad.pk", "Muted"))
+
+    def _send(self):
+        from PySide6.QtCore import QBuffer, QIODevice  # noqa: PLC0415
+
+        from .. import support  # noqa: PLC0415
+        msg = self.text.toPlainText().strip()
+        if not msg:
+            T.warn(self, "Type a few words first.")
+            return
+        jpeg = None
+        if self.shot.isChecked() and self.win is not None:
+            pm = self.win.grab()
+            if pm.width() > 1600:
+                pm = pm.scaledToWidth(1600)
+            buf = QBuffer()
+            buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            pm.save(buf, "JPG", 70)
+            jpeg = bytes(buf.data())
+        try:
+            out = support.send_feedback(msg, self.contact.text(), jpeg, self.ctx.db.get("cloud_device_key"))
+        except OSError:
+            T.warn(self, "No internet just now. Your note wasn't sent; try again later, or WhatsApp 0333 6366291.")
+            return
+        except Exception as e:  # noqa: BLE001
+            T.warn(self, f"The note wasn't sent: {e}")
+            return
+        T.info(self, out)
+        self.accept()

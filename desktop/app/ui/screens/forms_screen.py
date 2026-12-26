@@ -198,7 +198,7 @@ class FormsScreen(QWidget):
     def _print(self):
         if not self.tpl:
             return
-        dlg = PrintOptions(self.ctx, self, colour=False)
+        dlg = PrintOptions(self.ctx, self, colour=False, service="form_print")
         if dlg.exec():
             out = self._pdf(quiet=True)
             if out:
@@ -285,7 +285,7 @@ class UrduPadScreen(QWidget):
         T.info(self, f"Saved to the token folder:\n{out}")
 
     def _print(self):
-        dlg = PrintOptions(self.ctx, self, colour=False)
+        dlg = PrintOptions(self.ctx, self, colour=False, service="form_print")
         if dlg.exec():
             out = self._pdf(quiet=True)
             if out:

@@ -289,7 +289,8 @@ class PrintInboxScreen(QWidget):
                 elif print_:
                     printers.print_any(path, o["printer"], colour, o["copies"])
                     self.ctx.db.audit("print", self.ctx.staff_id, f"inbox {path.name}")
-                code = "colour_print" if colour else "bw_print"
+                from ...modules import rates as R  # noqa: PLC0415
+                code = R.code_for(self.ctx.db, "colour_print" if colour else "bw_print", (o or {}).get("paper", ""))
                 n = pages * (o["copies"] if o else 1)
                 self.ctx.add_line(code, n, f"Print: {path.name[:40]}", "inbox")
                 self.done.add(str(path))

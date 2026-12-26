@@ -105,6 +105,149 @@ def straighten(img: np.ndarray, info: FaceInfo) -> tuple[np.ndarray, FaceInfo]:
     return out, new if new.box else info
 
 
+# Photo sizes asked for in Pakistan, beyond the ones in the catalog. Sizes vary by office: check the form.
+EXTRA_SPECS = [
+    PhotoSpec("Pakistani forms 1.5 x 2 in (38 x 51 mm)", 38, 51, 0.62, 0.78, (4, 6, 8, 12)),
+    PhotoSpec("Pakistani forms 1 x 1.25 in (25 x 32 mm)", 25.4, 31.75, 0.62, 0.78, (8, 12, 16)),
+    PhotoSpec("US visa 2 x 2 in (51 x 51 mm)", 51, 51, 0.50, 0.69, (2, 4, 6)),
+    PhotoSpec("UAE / Gulf visa 43 x 55 mm", 43, 55, 0.70, 0.80, (2, 4, 6)),
+    PhotoSpec("Saudi visa 40 x 60 mm", 40, 60, 0.60, 0.75, (2, 4, 6)),
+    PhotoSpec("China visa 33 x 48 mm", 33, 48, 0.58, 0.69, (4, 6, 8)),
+    PhotoSpec("Canada 50 x 70 mm", 50, 70, 0.44, 0.51, (2, 4)),
+    PhotoSpec("Square for online forms 50 x 50 mm", 50, 50, 0.50, 0.69, (2, 4, 6)),
+]
+
+# Background colours for the photo. White is what most passport and visa offices want.
+BACKGROUNDS = {
+    "White": (255, 255, 255),
+    "Off-white": (238, 242, 245),
+    "Light blue": (240, 214, 170),
+    "Sky blue": (235, 190, 120),
+    "Royal blue": (160, 80, 20),
+    "Light grey": (215, 215, 215),
+    "Red": (40, 40, 200),
+}
+DRESSES = ["None", "Coat and tie", "Waistcoat and tie", "Shirt and tie"]
+
+
+def person_mask(img: np.ndarray, info: FaceInfo, iterations: int = 5) -> np.ndarray | None:
+    """0..1 float mask of the person (head, hair, neck, shoulders), from GrabCut seeded by the face."""
+    h, w = img.shape[:2]
+    if not info.box:
+        return None
+    x, y, fw, fh = info.box
+    scale = 800.0 / max(h, w) if max(h, w) > 800 else 1.0
+    small = cv2.resize(img, (int(w * scale), int(h * scale))) if scale != 1 else img
+    sh, sw = small.shape[:2]
+    mask = np.full((sh, sw), cv2.GC_PR_BGD, np.uint8)
+    px0, px1 = int((x - fw * 1.2) * scale), int((x + fw * 2.2) * scale)
+    py0 = int((y - fh * 0.65) * scale)
+    mask[max(py0, 0):, max(px0, 0):min(px1, sw)] = cv2.GC_PR_FGD
+    fx0, fy0 = int((x + fw * 0.2) * scale), int((y + fh * 0.1) * scale)
+    fx1, fy1 = int((x + fw * 0.8) * scale), int((y + fh * 0.95) * scale)
+    mask[fy0:fy1, fx0:fx1] = cv2.GC_FGD
+    mask[min(fy1 + int(fh * 0.3 * scale), sh - 1):, int((x + fw * 0.3) * scale):int((x + fw * 0.7) * scale)] = cv2.GC_FGD
+    b = max(2, int(0.02 * sw))
+    mask[:b, :] = cv2.GC_BGD
+    mask[:, :b] = np.where(mask[:, :b] == cv2.GC_FGD, cv2.GC_FGD, cv2.GC_BGD)
+    mask[:, -b:] = np.where(mask[:, -b:] == cv2.GC_FGD, cv2.GC_FGD, cv2.GC_BGD)
+    mask[:max(0, py0), :] = cv2.GC_BGD
+    bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
+    try:
+        cv2.grabCut(small, mask, None, bgd, fgd, iterations, cv2.GC_INIT_WITH_MASK)
+    except cv2.error:
+        return None
+    fg = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(fg)
+    if n > 1:
+        # keep the face's blob and the biggest one (shoulders), drop specks in the background
+        big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        keep = {big} | set(int(v) for v in np.unique(lab[fy0:fy1, fx0:fx1]) if v)
+        fg = np.where(np.isin(lab, list(keep)), 255, 0).astype(np.uint8)
+    # fill holes (eyes, buttons) and smooth the outline
+    inv = cv2.bitwise_not(fg)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(inv)
+    for i in range(1, n):
+        x0, y0, ww, hh, area = stats[i]
+        if x0 > 0 and y0 > 0 and x0 + ww < sw and y0 + hh < sh:
+            fg[lab == i] = 255
+    fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    m = cv2.resize(fg.astype(np.float32) / 255.0, (w, h), interpolation=cv2.INTER_LINEAR)
+    # soft edge, a little wider for hair
+    return cv2.GaussianBlur(m, (0, 0), max(1.0, w / 700))
+
+
+def replace_background(img: np.ndarray, info: FaceInfo, colour: tuple[int, int, int] = (255, 255, 255),
+                       mask: np.ndarray | None = None) -> np.ndarray:
+    """The person on a plain background of the chosen colour (BGR)."""
+    m = mask if mask is not None else person_mask(img, info)
+    if m is None:
+        return img
+    bg = np.empty_like(img)
+    bg[:] = colour
+    m3 = m[..., None]
+    return (img.astype(np.float32) * m3 + bg.astype(np.float32) * (1 - m3)).clip(0, 255).astype(np.uint8)
+
+
+def add_dress(img: np.ndarray, info: FaceInfo, style: str, mask: np.ndarray | None = None) -> np.ndarray:
+    """Draws a plain formal dress (coat or waistcoat, white shirt collar and a tie) over the shoulders,
+    under the chin. Drawn shapes, not a photo: fine for school and job forms; offices that check
+    passports and visas may refuse an edited photo."""
+    if style == "None" or not info.box:
+        return img
+    out = img.copy()
+    h, w = out.shape[:2]
+    x, y, fw, fh = info.box
+    cx = x + fw / 2
+    chin = y + fh * 1.02
+    neck_w = fw * 0.46
+    shoulder_y = chin + fh * 0.42
+    half = fw * 1.35
+    dark = (40, 34, 30) if style == "Coat and tie" else (55, 50, 48)
+    canvas_ = np.zeros((h, w), np.uint8)
+    body = np.array([[cx - neck_w / 2, chin - fh * 0.02], [cx + neck_w / 2, chin - fh * 0.02],
+                     [cx + half * 0.55, shoulder_y - fh * 0.08], [cx + half, shoulder_y + fh * 0.12],
+                     [cx + half * 1.1, h + 10], [cx - half * 1.1, h + 10],
+                     [cx - half, shoulder_y + fh * 0.12], [cx - half * 0.55, shoulder_y - fh * 0.08]], np.int32)
+    cv2.fillPoly(canvas_, [body], 255, lineType=cv2.LINE_AA)
+    # keep the face and the neck where the person is: only the clothes area below the chin changes
+    clothes = canvas_.astype(np.float32) / 255.0
+    clothes[: int(chin), :] = 0
+    layer = out.copy()
+    if style == "Shirt and tie":
+        layer[:] = (250, 250, 250)
+    else:
+        layer[:] = dark
+    # white shirt V and collar
+    v_depth = shoulder_y + fh * (0.95 if style != "Shirt and tie" else 1.6)
+    shirt = np.array([[cx - neck_w * 0.62, chin], [cx + neck_w * 0.62, chin], [cx + neck_w * 0.2, v_depth], [cx - neck_w * 0.2, v_depth]], np.int32)
+    cv2.fillPoly(layer, [shirt], (250, 250, 250), lineType=cv2.LINE_AA)
+    collar_l = np.array([[cx - neck_w * 0.62, chin - fh * 0.04], [cx - neck_w * 0.05, chin + fh * 0.22], [cx - neck_w * 0.5, chin + fh * 0.28]], np.int32)
+    collar_r = np.array([[cx + neck_w * 0.62, chin - fh * 0.04], [cx + neck_w * 0.05, chin + fh * 0.22], [cx + neck_w * 0.5, chin + fh * 0.28]], np.int32)
+    for c in (collar_l, collar_r):
+        cv2.fillPoly(layer, [c], (255, 255, 255), lineType=cv2.LINE_AA)
+        cv2.polylines(layer, [c], True, (200, 200, 200), 1, cv2.LINE_AA)
+    # tie: knot and blade
+    tie = (60, 30, 120)
+    knot = np.array([[cx - neck_w * 0.12, chin + fh * 0.12], [cx + neck_w * 0.12, chin + fh * 0.12], [cx + neck_w * 0.08, chin + fh * 0.26], [cx - neck_w * 0.08, chin + fh * 0.26]], np.int32)
+    blade = np.array([[cx - neck_w * 0.08, chin + fh * 0.26], [cx + neck_w * 0.08, chin + fh * 0.26], [cx + neck_w * 0.17, v_depth], [cx, v_depth + fh * 0.12], [cx - neck_w * 0.17, v_depth]], np.int32)
+    cv2.fillPoly(layer, [knot], tie, lineType=cv2.LINE_AA)
+    cv2.fillPoly(layer, [blade], tie, lineType=cv2.LINE_AA)
+    if style == "Coat and tie":
+        # lapels
+        for sgn in (-1, 1):
+            lap = np.array([[cx + sgn * neck_w * 0.62, chin + fh * 0.05], [cx + sgn * neck_w * 0.2, v_depth], [cx + sgn * neck_w * 0.95, shoulder_y + fh * 0.2]], np.int32)
+            cv2.fillPoly(layer, [lap], (30, 26, 24), lineType=cv2.LINE_AA)
+    if style == "Waistcoat and tie":
+        # shirt sleeves at the shoulders, waistcoat in the middle
+        for sgn in (-1, 1):
+            sleeve = np.array([[cx + sgn * neck_w * 0.62, chin], [cx + sgn * half * 0.55, shoulder_y - fh * 0.08], [cx + sgn * half, shoulder_y + fh * 0.12],
+                               [cx + sgn * half * 1.1, h + 10], [cx + sgn * half * 0.62, h + 10], [cx + sgn * neck_w * 0.9, shoulder_y + fh * 0.3]], np.int32)
+            cv2.fillPoly(layer, [sleeve], (245, 245, 245), lineType=cv2.LINE_AA)
+    a = cv2.GaussianBlur(clothes, (0, 0), 1.2)[..., None]
+    return (out.astype(np.float32) * (1 - a) + layer.astype(np.float32) * a).clip(0, 255).astype(np.uint8)
+
+
 def white_background(img: np.ndarray, info: FaceInfo, iterations: int = 4) -> np.ndarray:
     """Replace the background with white using GrabCut seeded from the face position."""
     h, w = img.shape[:2]

@@ -164,6 +164,75 @@ CREATE TABLE IF NOT EXISTS printer_profile (
 CREATE INDEX IF NOT EXISTS ix_job_day ON job(day);
 CREATE INDEX IF NOT EXISTS ix_ledger_customer ON ledger_entry(customer_id);
 CREATE INDEX IF NOT EXISTS ix_job_file_purge ON job_file(purge_at) WHERE purged_at IS NULL;
+
+-- Stock the shop counts (paper, toner, lamination pouches). What was used comes from the jobs billed
+-- since the last count, so nothing has to be typed after each job.
+CREATE TABLE IF NOT EXISTS stock_item (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    unit TEXT NOT NULL DEFAULT 'ream',
+    per_unit REAL NOT NULL DEFAULT 500,
+    uses TEXT NOT NULL DEFAULT '',
+    counted_qty REAL NOT NULL DEFAULT 0,
+    counted_at TEXT NOT NULL,
+    alert_at REAL NOT NULL DEFAULT 1,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+-- Customer forms service: details a customer agreed to have kept on THIS PC to fill their forms
+-- faster. Never sent to the cloud or to the shop's other PCs; removed after 90 days unused.
+CREATE TABLE IF NOT EXISTS customer_profile (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    father_name TEXT NOT NULL DEFAULT '',
+    cnic TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    dob TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    qualification TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    consent_at TEXT NOT NULL,
+    consent_by INTEGER,
+    last_used TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+-- Daily job folders on the shop's drive (a CopyDesk folder on D: or the Desktop, one folder per day). ID copies go after id_keep_days
+-- (default 30) unless the job is kept for the customer; other files stay until deleted (or other_keep_days).
+CREATE TABLE IF NOT EXISTS archive_file (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER REFERENCES job(id),
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    path TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    delete_after TEXT,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS archive_file_job ON archive_file(job_id);
+
+-- Printer page counters read at the start and end of the day, against the pages billed.
+CREATE TABLE IF NOT EXISTS printer_count (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL,
+    printer TEXT NOT NULL,
+    start_count INTEGER,
+    end_count INTEGER,
+    staff_id INTEGER,
+    updated_at TEXT NOT NULL,
+    UNIQUE (day, printer)
+);
+
+-- Optional: the shop's own expenses, for monthly profit (Main PC only).
+CREATE TABLE IF NOT EXISTS expense (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL,
+    category TEXT NOT NULL,
+    amount REAL NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    staff_id INTEGER,
+    created_at TEXT NOT NULL
+);
+
 """
 
 CATALOG_SCHEMA = """

@@ -142,7 +142,7 @@ class PvcScreen(QWidget):
         try:
             if not self._check():
                 return
-            dlg = PrintOptions(self.ctx, self, colour=True)
+            dlg = PrintOptions(self.ctx, self, colour=True, service="pvc_card")
             if not dlg.exec():
                 return
             o = dlg.opts

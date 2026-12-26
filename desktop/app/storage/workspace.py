@@ -58,6 +58,8 @@ def register_file(db: ShopDB, job_id: int | None, path: Path, kind: str,
                    purge_at.replace(microsecond=0).isoformat(sep=" ")))
     if kind in ("id_scan", "photo", "scan"):
         db.audit("scan", staff_id, f"{kind} saved", fid)
+    from . import archive  # noqa: PLC0415
+    archive.copy_in(db, job_id, path, kind)
     return fid
 
 
@@ -111,6 +113,8 @@ def purge_due(db: ShopDB, now: datetime | None = None, root: Path | None = None)
 
 
 def purge_now_for_job(db: ShopDB, job_id: int, staff_id: int | None = None) -> int:
+    from . import archive  # noqa: PLC0415
+    archive.delete_now(db, job_id, staff_id)
     rows = db.q("SELECT id, path FROM job_file WHERE job_id=? AND purged_at IS NULL", (job_id,))
     for r in rows:
         p = Path(r["path"])

@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "CopyDesk"
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 PUBLISHER = "Mehrzad Technologies"
 NOT_AFFILIATED = "CopyDesk is not affiliated with any government body."
 
@@ -43,7 +43,7 @@ PHONE_SERVER_PORT = 8765
 
 # CopyDesk cloud (licence check-in and the owner's daily totals). Used only when online.
 CLOUD_URL = "https://copydesk-api.mehrzad.pk"
-CLOUD_SYNC_INTERVAL_MS = 15 * 60 * 1000
+CLOUD_SYNC_INTERVAL_MS = 60 * 1000  # only changed jobs go up; the check-in itself stays every 3 hours
 
 
 def cloud_url() -> str:

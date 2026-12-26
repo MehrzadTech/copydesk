@@ -22,10 +22,12 @@ class AppContext(QObject):
     phone_file = Signal(str, str)      # path, side (front/back/page)
     phone_paired = Signal(str)         # a phone finished connecting (its name)
     phone_doc = Signal(str, str)       # a file sent from the phone app (path, phone name)
+    phone_batch = Signal(str, str, str, str, int, int, str)  # ID batch photo: path, side, phone, batch, customer, copies, name
     licence_changed = Signal()
     staff_changed = Signal()
     cloud_done = Signal(object)        # SyncResult from a background cloud pass
     cloud_activated = Signal(object)   # SyncResult from online activation
+    language_changed = Signal(str)     # screen language picked in Settings
 
     def __init__(self, db: ShopDB | None = None, catalog: CatalogDB | None = None,
                  licence: LicenceService | None = None):
@@ -155,7 +157,8 @@ class AppContext(QObject):
                                       db=self.db, info=self._pc_info, on_paired=self.phone_paired.emit,
                                       docs_dir=config.phone_docs_dir(),
                                       on_document=lambda p, dev: self.phone_doc.emit(str(p), dev),
-                                      on_activate=self._activate_from_phone, licence_info=self._licence_info)
+                                      on_activate=self._activate_from_phone, licence_info=self._licence_info,
+                                      on_batch=lambda p, side, dev, b, no, n, name: self.phone_batch.emit(str(p), side, dev, b, no, n, name))
         if not (self._phone._thread and self._phone._thread.is_alive()):
             self._phone.start()
         return self._phone

@@ -10,6 +10,9 @@ Server side: backend/ (docs/BACKEND_ARCHITECTURE.md).
 """
 from __future__ import annotations
 
+import hashlib
+import time
+
 import json
 import socket
 import ssl
@@ -33,6 +36,9 @@ CHECKIN_EVERY_HOURS = 3  # renewals, stops and PC changes made on the website or
 K_SYNCED_THROUGH = "cloud_synced_through"  # last day whose totals reached the cloud
 K_REVOKED = "cloud_revoked_signature"  # signature of a licence the cloud says was stopped
 K_STATUS = "cloud_status"              # {"at", "ok", "message"} for the settings screen
+K_PC_NAME = "pc_name"                  # this PC's name, given by the server from the subscription
+K_SENT_TOKENS = "cloud_sent_tokens"    # {"day": ..., "hashes": {token_no: hash}} so only changed jobs go up
+K_LAST_SETUP = "setup_sync_message"
 
 BACKLOG_DAYS = 14
 
@@ -92,6 +98,9 @@ class CloudClient:
     def sync(self, device_key: str, payload: dict) -> dict:
         return self.call("POST", "/v1/desktop/sync", payload, token=device_key)
 
+    def shop_day(self, device_key: str, day: str) -> dict:
+        return self.call("GET", f"/v1/desktop/shop-day?day={day}", token=device_key)
+
 
 # ---------------------------------------------------------------- what is sent
 
@@ -104,23 +113,49 @@ def udhaar_total(db: ShopDB) -> int:
                       "WHEN 'payment' THEN -amount END),0) FROM ledger_entry", (), 0))
 
 
-def day_payload(db: ShopDB, day: str) -> dict:
-    """Totals and token lines for one day. Services come from the price list; no customer data."""
+def _pay_kind(db: ShopDB, job_id: int, total: float, paid: float) -> str:
+    methods = {r[0] for r in db.q("SELECT DISTINCT method FROM payment WHERE job_id=?", (job_id,))}
+    udhaar = C.udhaar_for_job(db, job_id) > 0
+    kinds = set()
+    if "cash" in methods:
+        kinds.add("cash")
+    if methods - {"cash"}:
+        kinds.add("digital")
+    if udhaar:
+        kinds.add("udhaar")
+    return "mixed" if len(kinds) > 1 else (kinds.pop() if kinds else "")
+
+
+def day_payload(db: ShopDB, day: str, with_names: bool = False) -> dict:
+    """Totals and token lines for one day. Services come from the price list. A customer's display name
+    goes only when the owner switched ledger sync on; never phone numbers, ID numbers or notes."""
+    from ..modules import stock as ST  # noqa: PLC0415
     s = C.day_summary(db, day)
     totals = {"jobs": s.jobs, "delivered": s.delivered, "billed": _rs(s.billed), "opening": _rs(s.opening),
               "cash_in": _rs(s.cash_in), "cash_out": _rs(s.cash_out), "digital_in": _rs(s.digital_in),
               "new_udhaar": _rs(s.new_udhaar), "udhaar_received": _rs(s.udhaar_received),
               "udhaar_total": udhaar_total(db), "closed": bool(s.closed),
-              "counted": _rs(s.counted) if s.closed else None}
+              "counted": _rs(s.counted) if s.closed else None,
+              "pages": ST.pages_on(db, day)}
+    if day == date.today().isoformat():
+        try:
+            totals["stock"] = ST.cloud_low(db)
+        except Exception:  # noqa: BLE001  (stock never blocks the totals)
+            totals["stock"] = []
     tokens = []
-    for j in db.q("SELECT id, token_no, created_at, total, paid, status FROM job WHERE day=? ORDER BY token_no", (day,)):
+    for j in db.q("SELECT j.id, j.token_no, j.created_at, j.total, j.paid, j.status, c.display_name, s.name AS staff_name FROM job j "
+                  "LEFT JOIN customer c ON c.id = j.customer_id LEFT JOIN staff s ON s.id = j.staff_id WHERE j.day=? ORDER BY j.token_no", (day,)):
         labels: dict[str, float] = {}
         for it in db.q("SELECT label, qty FROM job_item WHERE job_id=? ORDER BY id", (j["id"],)):
             labels[it["label"]] = labels.get(it["label"], 0) + float(it["qty"])
         services = ", ".join(f"{k} ×{v:g}" if v != 1 else k for k, v in labels.items())
+        pages = db.val("SELECT COALESCE(SUM(i.qty),0) FROM job_item i JOIN price_item p ON p.service_code=i.service_code "
+                       "WHERE i.job_id=? AND p.unit='page'", (j["id"],), 0) or 0
         tokens.append({"token_no": int(j["token_no"]), "time": (j["created_at"] or "")[11:16],
                        "services": services[:200], "total": _rs(j["total"]), "paid": _rs(j["paid"]),
-                       "status": j["status"]})
+                       "status": j["status"], "pages": int(pages), "pay": _pay_kind(db, j["id"], j["total"], j["paid"]),
+                       "customer": ((j["display_name"] or "")[:60] if with_names else ""),
+                       "staff": (j["staff_name"] or "")[:40]})
     return {"day": day, "totals": totals, "tokens": tokens}
 
 
@@ -204,6 +239,10 @@ class CloudSync:
         if not st.can_work:
             return SyncResult(False, st.message)
         self.db.set(K_DEVICE_KEY, r.get("device_key"))
+        if r.get("pc_name"):
+            self.db.set(K_PC_NAME, r["pc_name"])
+        if r.get("pc_no") is not None:
+            self.db.set("pc_no", int(r.get("pc_no") or 0))
         self.db.set(K_LAST_CHECKIN, date.today().isoformat())
         self.db.set(K_REVOKED, None)
         msg = f"Activated online: {st.plan_name}. {st.message}"
@@ -230,6 +269,10 @@ class CloudSync:
         self.licence.guard.accept_ticket(r.get("time_ticket"))
         if r.get("device_key"):
             self.db.set(K_DEVICE_KEY, r["device_key"])
+        if r.get("pc_name"):
+            self.db.set(K_PC_NAME, r["pc_name"])
+        if r.get("pc_no") is not None:
+            self.db.set("pc_no", int(r.get("pc_no") or 0))
         if status == "revoked":
             self.db.set(K_REVOKED, lic.get("signature"))
             self.db.audit("settings_change", None, "cloud: licence stopped")
@@ -257,8 +300,27 @@ class CloudSync:
             return SyncResult(False, "This PC has no cloud key yet. It gets one at the next licence check-in.")
         days = days_to_send(self.db, today)
         ledger_on = bool(self.db.get(K_LEDGER, False))
-        payload: dict = {"days": [day_payload(self.db, d) for d in days], "ledger_sync": ledger_on,
+        day_list = [day_payload(self.db, d, ledger_on) for d in days]
+        # Only the jobs that changed since the last send go up for today (fewer database writes).
+        sent = self.db.get(K_SENT_TOKENS) or {}
+        new_hashes: dict[str, str] = {}
+        for d in day_list:
+            if d["day"] != today.isoformat():
+                continue
+            hashes = {str(t["token_no"]): json.dumps(t, sort_keys=True) for t in d["tokens"]}
+            new_hashes = hashes
+            if sent.get("day") == d["day"] and sent.get("names") == ledger_on:
+                old = sent.get("hashes", {})
+                if set(old) <= set(hashes):
+                    d["tokens"] = [t for t in d["tokens"] if old.get(str(t["token_no"])) != hashes[str(t["token_no"])]]
+                    d["tokens_mode"] = "upsert"
+        payload: dict = {"days": day_list, "ledger_sync": ledger_on,
                          "capture_devices": capture_devices(self.db)}
+        # Nothing changed since the last send: skip it (the sync runs every minute), but send at least
+        # every 15 minutes so the shop sees this PC is on.
+        whole = hashlib.sha256(json.dumps([new_hashes, [d["totals"] for d in day_list], ledger_on], sort_keys=True, default=str).encode()).hexdigest()
+        if sent.get("whole") == whole and time.time() - float(sent.get("at") or 0) < 15 * 60:
+            return SyncResult(True, "", sent_days=[])
         if ledger_on:
             payload["ledger"] = ledger_payload(self.db)
         try:
@@ -270,7 +332,24 @@ class CloudSync:
             raise
         if days:
             self.db.set(K_SYNCED_THROUGH, max(days))
+        self.db.set(K_SENT_TOKENS, {"day": today.isoformat(), "names": ledger_on, "hashes": new_hashes, "whole": whole, "at": time.time()})
         return SyncResult(True, f"Sent totals for {len(days)} day(s).", sent_days=days)
+
+    # -- shared shop setup and the jobs portal
+    def share_setup(self) -> str:
+        from . import setup as SU  # noqa: PLC0415
+        key = self.db.get(K_DEVICE_KEY)
+        if not key:
+            return ""
+        res = SU.sync(self.db, self.client, key)
+        msg = SU.describe(res)
+        if msg:
+            self.db.set(K_LAST_SETUP, {"at": datetime.now().isoformat(timespec="seconds"), "message": msg})
+        return msg
+
+    def refresh_jobs(self) -> int:
+        from . import content as CT  # noqa: PLC0415
+        return CT.refresh(self.db, self.client).get("new_count", 0)
 
     def run(self, today: date | None = None, force_checkin: bool = False) -> SyncResult:
         today = today or date.today()
@@ -287,7 +366,39 @@ class CloudSync:
                         raise
                     ci = self.checkin(today, force=True)
                     st = self.send_totals(today)
-                msg = f"{ci.message} {st.message}".strip()
+                extra = []
+                try:
+                    extra.append(self.share_setup())
+                except CloudError as e:
+                    extra.append("Shop setup not shared: " + str(e))
+                try:
+                    from . import commands as CM  # noqa: PLC0415
+                    got = CM.run(self.db, self.client, self.db.get(K_DEVICE_KEY))
+                    if got:
+                        extra.append("From the counter phone: " + "; ".join(got) + ".")
+                        self.send_totals(today)
+                except CloudError:
+                    pass
+                slow = time.time() - float(self.db.get("cloud_slow_at") or 0) > 30 * 60
+                if slow:
+                    self.db.set("cloud_slow_at", time.time())
+                    try:
+                        from .. import support  # noqa: PLC0415
+                        support.send_pending_crashes(self.db.get(K_DEVICE_KEY))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    try:
+                        n = self.refresh_jobs()
+                        if n:
+                            extra.append(f"{n} new post(s) in Govt jobs.")
+                    except CloudError:
+                        pass
+                    try:
+                        from ..modules import templates as TP  # noqa: PLC0415
+                        TP.refresh(self.db, self.client)
+                    except (CloudError, OSError, ValueError):
+                        pass
+                msg = " ".join(x for x in [ci.message, st.message, *extra] if x).strip()
                 _status(self.db, True, msg)
                 return SyncResult(True, msg, licence_changed=ci.licence_changed, sent_days=st.sent_days)
             _status(self.db, ci.ok, ci.message)

@@ -344,7 +344,7 @@ class IdCopyScreen(QWidget):
     def _print(self):
         if not self._ready():
             return
-        dlg = PrintOptions(self.ctx, self, duplex=self.mode.currentData() == "duplex", colour=not self.grey.isChecked())
+        dlg = PrintOptions(self.ctx, self, duplex=self.mode.currentData() == "duplex", colour=not self.grey.isChecked(), service="id_copy")
         if not dlg.exec():
             return
         o = dlg.opts
@@ -365,7 +365,7 @@ class IdCopyScreen(QWidget):
             T.warn(self, f"{e}\n\nThe PDF is saved in the token folder.")
 
     def _calibration(self):
-        dlg = PrintOptions(self.ctx, self, duplex=True, colour=False, title="Print calibration sheet")
+        dlg = PrintOptions(self.ctx, self, duplex=True, colour=False, title="Print calibration sheet", service="id_copy")
         if not dlg.exec():
             return
         o = dlg.opts

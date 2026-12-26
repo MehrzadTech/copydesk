@@ -4,7 +4,7 @@
 ; Silent install for AnyDesk sessions:  CopyDesk-Setup-0.1.0.exe /VERYSILENT /NORESTART
 
 #define AppName "CopyDesk"
-#define AppVersion "0.5.0"
+#define AppVersion "0.6.0"
 #define Publisher "Mehrzad Technologies"
 
 [Setup]

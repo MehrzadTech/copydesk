@@ -55,7 +55,7 @@ def guess_kind(aspect: float) -> tuple[str, float]:
     return (best if score > 0.0 else "custom"), score
 
 
-def find_card_corners(img: np.ndarray, min_area_ratio: float = 0.08) -> tuple[np.ndarray | None, float]:
+def find_card_corners(img: np.ndarray, min_area_ratio: float = 0.05) -> tuple[np.ndarray | None, float]:
     """Find the four corners of the largest card-like quadrilateral. Returns (corners, score)."""
     h0, w0 = img.shape[:2]
     scale = 1000.0 / max(h0, w0) if max(h0, w0) > 1000 else 1.0
@@ -65,6 +65,8 @@ def find_card_corners(img: np.ndarray, min_area_ratio: float = 0.08) -> tuple[np
     area_img = gray.shape[0] * gray.shape[1]
 
     masks = []
+    # The card against the table: pixels that differ from the colour around the photo's edge.
+    masks.append(_foreground_mask(small))
     edges = cv2.Canny(gray, 30, 110)
     masks.append(cv2.dilate(edges, np.ones((5, 5), np.uint8), iterations=2))
     _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -97,6 +99,66 @@ def find_card_corners(img: np.ndarray, min_area_ratio: float = 0.08) -> tuple[np
             if score > best_score:
                 best, best_score = c / scale, score
     return best, best_score
+
+
+def _foreground_mask(small: np.ndarray) -> np.ndarray:
+    """Separate the card from whatever is behind it by colour: the background is taken from a band
+    around the photo's edge, and every pixel far from it (in LAB colour) counts as card."""
+    if small.ndim != 3:
+        small = cv2.cvtColor(small, cv2.COLOR_GRAY2BGR)
+    lab = cv2.cvtColor(cv2.GaussianBlur(small, (7, 7), 0), cv2.COLOR_BGR2LAB).astype(np.float32)
+    h, w = lab.shape[:2]
+    b = max(4, int(min(h, w) * 0.04))
+    band = np.concatenate([lab[:b].reshape(-1, 3), lab[-b:].reshape(-1, 3), lab[:, :b].reshape(-1, 3), lab[:, -b:].reshape(-1, 3)])
+    bg = np.median(band, axis=0)
+    dist = np.linalg.norm(lab - bg, axis=2)
+    dist = cv2.normalize(dist, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    _, m = cv2.threshold(dist, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    return cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+
+
+def find_all_cards(img: np.ndarray, min_area_ratio: float = 0.02, max_cards: int = 12) -> list[np.ndarray]:
+    """Several cards in one photo or scan (for example four CNICs on the scanner glass).
+    Returns the corners of each card-shaped area, top-to-bottom then left-to-right."""
+    h0, w0 = img.shape[:2]
+    scale = 1200.0 / max(h0, w0) if max(h0, w0) > 1200 else 1.0
+    small = cv2.resize(img, (int(w0 * scale), int(h0 * scale))) if scale != 1.0 else img.copy()
+    area_img = small.shape[0] * small.shape[1]
+    found: list[np.ndarray] = []
+    for m in (_foreground_mask(small),):
+        contours, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for cnt in sorted(contours, key=cv2.contourArea, reverse=True)[: max_cards * 3]:
+            area = cv2.contourArea(cnt)
+            if area / area_img < min_area_ratio:
+                continue
+            quad = cv2.boxPoints(cv2.minAreaRect(cnt)).astype(np.float32)
+            rectness = area / max(cv2.contourArea(quad), 1.0)
+            c = order_corners(quad)
+            w, h = _quad_size(c)
+            _, close = guess_kind(max(w, h) / max(min(w, h), 1.0))
+            if rectness < 0.82 or close < 0.3:
+                continue
+            found.append(c / scale)
+    found.sort(key=lambda c: (round(float(c[:, 1].mean()) / max(1.0, h0 * 0.15)), float(c[:, 0].mean())))
+    return found[:max_cards]
+
+
+def round_corners(card: np.ndarray, size_mm: tuple[float, float], radius_mm: float = 3.18, inset_mm: float = 0.35) -> np.ndarray:
+    """Whiten whatever of the table still shows: outside the card's rounded corners and a hair-thin edge."""
+    h, w = card.shape[:2]
+    pxmm = w / size_mm[0]
+    r = max(1, int(round(radius_mm * pxmm)))
+    ins = max(0, int(round(inset_mm * pxmm)))
+    mask = np.zeros((h, w), np.uint8)
+    x0, y0, x1, y1 = ins, ins, w - 1 - ins, h - 1 - ins
+    cv2.rectangle(mask, (x0 + r, y0), (x1 - r, y1), 255, -1)
+    cv2.rectangle(mask, (x0, y0 + r), (x1, y1 - r), 255, -1)
+    for cx, cy in ((x0 + r, y0 + r), (x1 - r, y0 + r), (x0 + r, y1 - r), (x1 - r, y1 - r)):
+        cv2.circle(mask, (cx, cy), r, 255, -1, lineType=cv2.LINE_AA)
+    out = card.copy()
+    out[mask == 0] = 255
+    return out
 
 
 def flatten(img: np.ndarray, corners: np.ndarray, size_mm: tuple[float, float], dpi: int = 300) -> np.ndarray:
@@ -160,7 +222,22 @@ def process_card(img: np.ndarray, kind: str | None = None, dpi: int = 300, grey:
         size, k = CARD_SIZES_MM["ID-1"], "ID-1"
     flat = flatten(img, corners, size, dpi)
     out = enhance(flat, grey) if clean else flat
+    if found and k != "custom":
+        out = round_corners(out, size)
     return CardResult(out, corners if found else None, found, k, size, score if found else 0.0)
+
+
+def process_many(img: np.ndarray, dpi: int = 300, grey: bool = False, clean: bool = True) -> list[CardResult]:
+    """Every card in one photo or scan, each flattened to true size with the background removed."""
+    out = []
+    for c in find_all_cards(img):
+        w, h = _quad_size(c)
+        k, _ = guess_kind(max(w, h) / max(min(w, h), 1.0))
+        size = CARD_SIZES_MM.get(k, CARD_SIZES_MM["ID-1"])
+        flat = flatten(img, c, size, dpi)
+        card = enhance(flat, grey) if clean else flat
+        out.append(CardResult(round_corners(card, size), c, True, k if k in CARD_SIZES_MM else "ID-1", size, 1.0))
+    return out
 
 
 def load_image(path: str) -> np.ndarray:

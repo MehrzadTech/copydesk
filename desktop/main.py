@@ -46,11 +46,16 @@ def main() -> int:
         app.setWindowIcon(QIcon(str(icon)))
 
     _finish_restore()
+    from app import support
+    support.install_crash_handler()
     from app.ui.context import AppContext
     from app.ui.main_window import MainWindow
     from app.ui.setup_wizard import SetupWizard
 
     ctx = AppContext()
+    from app import i18n
+    i18n.load_from(ctx.db)
+    i18n.install(app)
     if not ctx.db.is_set_up():
         if SetupWizard(ctx).exec() != SetupWizard.DialogCode.Accepted:
             return 0

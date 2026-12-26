@@ -38,6 +38,8 @@ class PassportScreen(QWidget):
             sp = P.PhotoSpec(r["name"], r["width_mm"], r["height_mm"], r["face_ratio_min"], r["face_ratio_max"],
                              tuple(int(x) for x in r["sheet_layouts"].split(",")))
             self.spec.addItem(r["name"], sp)
+        for sp in P.EXTRA_SPECS:
+            self.spec.addItem(sp.name, sp)
         self.spec.currentIndexChanged.connect(self._spec_changed)
         l1.addWidget(self.spec)
         self.bar = CaptureBar(ctx, sides=("photo",), webcam_overlay=self._overlay)
@@ -62,13 +64,23 @@ class PassportScreen(QWidget):
         self.out.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.out.setStyleSheet(f"border: 1px solid {T.LINE};")
         l2.addWidget(self.out, alignment=Qt.AlignmentFlag.AlignHCenter)
-        self.white = QCheckBox("White background")
-        self.white.setChecked(True)
-        self.white.toggled.connect(self._render)
+        self.white = QComboBox()
+        self.white.addItem("Keep original background", None)
+        for name, col in P.BACKGROUNDS.items():
+            self.white.addItem(f"{name} background", col)
+        self.white.setCurrentIndex(1)
+        self.white.currentIndexChanged.connect(lambda _: self._render(False))
+        self.dress = QComboBox()
+        for d in P.DRESSES:
+            self.dress.addItem("No dress change" if d == "None" else d, d)
+        self.dress.setToolTip("Draws a formal coat or waistcoat with a tie. Fine for school and job forms; "
+                              "passport and visa offices may refuse an edited photo.")
+        self.dress.currentIndexChanged.connect(lambda _: self._render(False))
         self.straight = QCheckBox("Straighten head")
         self.straight.setChecked(True)
         self.straight.toggled.connect(self._render)
         l2.addWidget(self.white)
+        l2.addWidget(self.dress)
         l2.addWidget(self.straight)
         g = QGridLayout()
         for (txt, dx, dy, dz, r, c) in (("▲", 0, -0.02, 0, 0, 1), ("◀", -0.02, 0, 0, 1, 0), ("▶", 0.02, 0, 0, 1, 2),
@@ -91,6 +103,10 @@ class PassportScreen(QWidget):
         acts.addWidget(T.button("Save sheet PDF", "", self._save_sheet))
         acts.addWidget(T.button("Print sheet", "primary", self._print))
         l2.addLayout(acts)
+        more = QHBoxLayout()
+        more.addWidget(T.button("Send on WhatsApp…", "", self._whatsapp, "Save the photo and open the customer's chat"))
+        more.addWidget(T.button("Save as…", "ghost", self._save_as, "JPG, PDF or Word"))
+        l2.addLayout(more)
         l2.addWidget(T.button("Use for a portal upload →", "ghost", self._to_portal))
         l2.addStretch(1)
         c2.setFixedWidth(330)
@@ -148,8 +164,18 @@ class PassportScreen(QWidget):
             self._work = img
             if self.straight.isChecked() and self.info.box:
                 self._work, self.info = P.straighten(img, self.info)
-            self._white = P.white_background(self._work, self.info) if self.info.box else self._work
-        base = self._white if self.white.isChecked() else self._work
+            self._mask = P.person_mask(self._work, self.info) if self.info.box else None
+            self._bgs = {}
+        col = self.white.currentData()
+        if col is None or self._mask is None:
+            base = self._work
+        else:
+            if col not in self._bgs:
+                self._bgs[col] = P.replace_background(self._work, self.info, col, self._mask)
+            base = self._bgs[col]
+        dress = self.dress.currentData()
+        if dress and dress != "None" and self.info.box:
+            base = P.add_dress(base, self.info, dress, self._mask)
         self.view.setPixmap(T.bgr_to_pixmap(P.guide_overlay(self._work, self.info, self._spec), 520, 390))
         self.final = P.crop_to_spec(base, self.info, self._spec, 300, self.nx, self.ny, self.zoom)
         self.out.setPixmap(T.bgr_to_pixmap(self.final, 210, 270))
@@ -180,7 +206,7 @@ class PassportScreen(QWidget):
         if self.final is None:
             T.warn(self, "Take or import a photo first.")
             return
-        dlg = PrintOptions(self.ctx, self, colour=True)
+        dlg = PrintOptions(self.ctx, self, colour=True, service="passport_set")
         if not dlg.exec():
             return
         out = self._sheet_pdf()
@@ -190,6 +216,60 @@ class PassportScreen(QWidget):
             self.ctx.db.audit("print", self.ctx.staff_id, "passport sheet")
         except printers.PrintError as e:
             T.warn(self, f"{e}\n\nThe sheet PDF is saved in the token folder.")
+
+    def _photo_file(self, suffix=".jpg"):
+        if self.final is None:
+            T.warn(self, "Take or import a photo first.")
+            return None
+        out = self.ctx.token_folder() / f"photo-{datetime.now():%H%M%S}{suffix}"
+        save_image(str(out), self.final, 95)
+        self.ctx.register(out, "photo")
+        return out
+
+    def _whatsapp(self):
+        from ... import whatsapp as WA  # noqa: PLC0415
+        from .extra import _ask_number  # noqa: PLC0415
+        num = _ask_number(self, "Send the photo on WhatsApp")
+        if not num:
+            return
+        out = self._photo_file()
+        if not out:
+            return
+        WA.copy_file(out)
+        WA.open_chat(num, "Your photo from " + (self.ctx.db.shop()["name"] if self.ctx.db.shop() else "the shop"))
+        self.ctx.db.audit("whatsapp", self.ctx.staff_id, "passport photo sent")
+        T.info(self, "WhatsApp is opening the customer's chat.\n\nThe photo is copied: click in the message box, "
+                     "press Ctrl+V, then Send.\n\nThe photo is also saved in the token folder:\n" + str(out))
+
+    def _save_as(self):
+        from PySide6.QtWidgets import QFileDialog  # noqa: PLC0415
+
+        from ... import export as X  # noqa: PLC0415
+        if self.final is None:
+            T.warn(self, "Take or import a photo first.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save the photo", f"Photo {datetime.now():%Y-%m-%d %H%M}",
+                                              "JPG picture (*.jpg);;PDF sheet (*.pdf);;Word document (*.docx)")
+        if not path:
+            return
+        try:
+            if path.lower().endswith(".pdf") or path.lower().endswith(".docx"):
+                pdf = self._sheet_pdf()
+                if not pdf:
+                    return
+                if path.lower().endswith(".docx"):
+                    X.pdf_to_docx(pdf, path)
+                else:
+                    import shutil  # noqa: PLC0415
+                    shutil.copyfile(pdf, path)
+            else:
+                if not path.lower().endswith((".jpg", ".jpeg")):
+                    path += ".jpg"
+                save_image(path, self.final, 95)
+        except Exception as e:  # noqa: BLE001
+            T.warn(self, f"Could not save: {e}")
+            return
+        T.info(self, f"Saved:\n{path}")
 
     def _to_portal(self):
         if self.final is None:

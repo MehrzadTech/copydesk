@@ -94,9 +94,14 @@ def valid_pin_format(pin: str) -> bool:
 
 DEFAULT_PRICES = [
     # code, label_en, label_ur, unit, urban price, bulk price, bulk from
-    ("bw_copy", "B&W photocopy A4", "سیاہ و سفید فوٹو کاپی", "page", 10, 9, 50),
-    ("bw_print", "B&W print A4", "سیاہ و سفید پرنٹ", "page", 15, None, None),
-    ("colour_print", "Colour print / copy A4", "رنگین پرنٹ", "page", 50, None, None),
+    ("bw_copy", "B&W photocopy A4, normal paper", "سیاہ و سفید فوٹو کاپی", "page", 5, 4, 100),
+    ("bw_copy.premium", "B&W photocopy A4, premium 80 gsm", "سیاہ و سفید فوٹو کاپی (اچھا کاغذ)", "page", 10, None, None),
+    ("bw_copy.legal", "B&W photocopy, Legal size", "فوٹو کاپی لیگل سائز", "page", 8, None, None),
+    ("bw_print", "B&W print A4, normal paper", "سیاہ و سفید پرنٹ", "page", 10, None, None),
+    ("bw_print.premium", "B&W print A4, premium 80 gsm", "سیاہ و سفید پرنٹ (اچھا کاغذ)", "page", 15, None, None),
+    ("colour_print", "Colour print / copy A4", "رنگین پرنٹ", "page", 40, None, None),
+    ("colour_print.premium", "Colour print A4, premium 80 gsm", "رنگین پرنٹ (اچھا کاغذ)", "page", 60, None, None),
+    ("colour_print.glossy", "Colour print on glossy photo paper", "رنگین پرنٹ فوٹو پیپر", "page", 100, None, None),
     ("id_copy", "ID card copy (front + back)", "شناختی کارڈ کاپی", "page", 20, None, None),
     ("passport_set", "Passport photo sheet", "پاسپورٹ تصویریں", "set", 150, None, None),
     ("photo_digital", "Photo for portal (digital)", "پورٹل تصویر", "file", 50, None, None),
@@ -124,6 +129,21 @@ class ShopDB(_Base):
         super().__init__(path or config.shop_db_path())
         with self._lock:
             self.conn.executescript(SHOP_SCHEMA)
+        self._upgrade()
+
+    def _upgrade(self) -> None:
+        """One-time changes for shops that set up with an older CopyDesk."""
+        cols = {r[1] for r in self.q("PRAGMA table_info(job)")}
+        for col, ddl in (("keep", "INTEGER NOT NULL DEFAULT 0"), ("pickup_date", "TEXT NOT NULL DEFAULT ''"),
+                         ("order_note", "TEXT NOT NULL DEFAULT ''")):
+            if col not in cols:
+                self.exec(f"ALTER TABLE job ADD COLUMN {col} {ddl}")
+        if self.get("rates_v6") or not self.one("SELECT 1 FROM shop WHERE id=1"):
+            return
+        from ..modules import rates  # noqa: PLC0415
+        if self.val("SELECT COUNT(*) FROM price_item", (), 0):
+            rates.add_paper_rates(self, AREA_FACTOR.get(self.shop()["area_type"], 1.0))
+        self.set("rates_v6", 1)
 
     # ---- setup state
     def is_set_up(self) -> bool:
@@ -154,6 +174,7 @@ class ShopDB(_Base):
                 self.exec("INSERT OR IGNORE INTO price_item(service_code,label_en,label_ur,unit,unit_price,"
                           "bulk_price,bulk_from_qty) VALUES(?,?,?,?,?,?,?)",
                           (code, en, ur, unit, p, b, bulk_from))
+        self.set("rates_v6", 1)
 
     # ---- settings
     def get(self, key: str, default: Any = None) -> Any:

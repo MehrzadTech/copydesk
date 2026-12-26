@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -25,6 +25,9 @@ from .screens.print_inbox import PrintInboxScreen
 from .screens.pvc import PvcScreen
 from .screens.scan_pdf import ScanPdfScreen
 from .screens.settings import SettingsScreen
+from .screens.shop_tools import CustomersScreen, ExpensesScreen
+from .screens.templates_screen import TemplatesScreen
+from .screens.extra import CustomerFormsScreen, IdBatchScreen, JobsScreen, ShopTodayScreen, StockScreen
 
 # key, sidebar label, screen class, licence module (None = always), owner only
 NAV = [
@@ -34,14 +37,22 @@ NAV = [
     ("portal", "🌐  Portal presets", PortalScreen, "portal", False),
     ("scan_pdf", "📄  Scan to PDF", ScanPdfScreen, "scan_pdf", False),
     ("pvc", "💳  PVC copy", PvcScreen, "pvc_copy", False),
+    ("id_batch", "🗂  ID batch", IdBatchScreen, "id_copy", False),
     ("print_inbox", "📥  Print inbox", PrintInboxScreen, "print_inbox", False),
     ("forms", "📝  Forms", FormsScreen, "forms", False),
+    ("templates", "📁  Word & Excel templates", TemplatesScreen, "forms", False),
     ("urdu", "✍  Urdu typing", UrduPadScreen, "urdu", False),
+    ("customers", "👤  Customer forms", CustomerFormsScreen, "forms", False),
+    ("jobs", "🏛  Govt jobs", JobsScreen, None, False),
+    ("shop_today", "🖥  Shop today (all PCs)", ShopTodayScreen, None, False),
+    ("customers_book", "👥  Customers and orders", CustomersScreen, None, False),
     ("ledger", "📒  Ledger", LedgerScreen, "ledger_read", False),
     ("cash", "💵  Cash close", CashCloseScreen, "ledger_read", False),
+    ("stock", "📦  Stock", StockScreen, None, False),
+    ("expenses", "🧾  Expenses and profit", ExpensesScreen, None, True),
     ("settings", "⚙  Settings", SettingsScreen, None, True),
 ]
-JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu"}
+JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch"}
 
 
 class IdleFilter(QObject):
@@ -154,14 +165,30 @@ class MainWindow(QMainWindow):
         sl.addWidget(self.brand_sub)
         self.nav_btns: dict[str, QPushButton] = {}
         self.nav_group = QButtonGroup(self)
+        from PySide6.QtWidgets import QScrollArea  # noqa: PLC0415
+        navw = QWidget()
+        navw.setObjectName("Sidebar")
+        nl = QVBoxLayout(navw)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.setSpacing(2)
         for key, text, *_ in NAV:
-            b = QPushButton(text)
+            b = QPushButton(text.replace("&", "&&"))
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, k=key: self.go(k))
             self.nav_group.addButton(b)
             self.nav_btns[key] = b
-            sl.addWidget(b)
-        sl.addStretch(1)
+            nl.addWidget(b)
+        nl.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidget(navw)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }")
+        sl.addWidget(scroll, 1)
+        fb = QPushButton("💬  Send feedback")
+        fb.clicked.connect(self._feedback)
+        sl.addWidget(fb)
         self.who = QLabel("")
         self.who.setStyleSheet("color: #AEB8D6; padding: 4px 16px;")
         sl.addWidget(self.who)
@@ -190,6 +217,12 @@ class MainWindow(QMainWindow):
         tl.addWidget(T.button("New token", "ghost", self._new_token))
         tl.addWidget(T.button("📂  Open file", "ghost", self._open_file, "Open a PDF, picture or Word file to print"))
         tl.addStretch(1)
+        self.stock_btn = T.button("", "ghost", lambda: self.go("stock"), "Stock running low")
+        self.stock_btn.hide()
+        tl.addWidget(self.stock_btn)
+        self.update_btn = T.button("", "primary", self._update, "A new CopyDesk version is ready")
+        self.update_btn.hide()
+        tl.addWidget(self.update_btn)
         self.phone_lbl = T.label("", "Muted")
         tl.addWidget(self.phone_lbl)
         self.phone_btn = T.button("📱  Connect phone", "", self._connect_phone,
@@ -234,6 +267,13 @@ class MainWindow(QMainWindow):
         ctx.phone_paired.connect(lambda _: self._phone_status())
         ctx.phone_file.connect(lambda *_: self._phone_status())
         ctx.phone_doc.connect(self._phone_doc)
+        ctx.phone_batch.connect(self._phone_batch)
+        ctx.language_changed.connect(self._restart_for_language)
+        ctx.cloud_done.connect(lambda _: (self._brand(), self._stock_check()))
+        QTimer.singleShot(60_000, self._check_update)
+        self.update_timer = QTimer(self)
+        self.update_timer.timeout.connect(self._check_update)
+        self.update_timer.start(6 * 3600 * 1000)
         self._purge()
         self._auto_backup()
         self.lock()
@@ -269,6 +309,83 @@ class MainWindow(QMainWindow):
         from pathlib import Path  # noqa: PLC0415
         self.phone_lbl.setText(f"● {Path(path).name[:30]} from {device[:20]}: see Print inbox")
 
+    def _restart_for_language(self, lang):
+        import sys  # noqa: PLC0415
+
+        from PySide6.QtCore import QProcess  # noqa: PLC0415
+        from PySide6.QtWidgets import QApplication  # noqa: PLC0415
+        args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
+        if QProcess.startDetached(sys.executable, args):
+            QApplication.quit()
+        else:
+            T.info(self, "Close CopyDesk and open it again to see the new language.")
+
+    def _brand(self):
+        s = self.ctx.db.shop()
+        pc = self.ctx.db.get("pc_name") or ""
+        name = s["name"] if s else ""
+        self.brand_sub.setText(pc if pc.startswith(name) and pc else (f"{name}\n{pc}" if pc else name))
+
+    def _stock_check(self):
+        try:
+            from ..modules import stock as ST  # noqa: PLC0415
+            low = ST.low(self.ctx.db)
+        except Exception:  # noqa: BLE001
+            low = []
+        self.stock_btn.setVisible(bool(low))
+        if low:
+            self.stock_btn.setText("⚠ Low stock: " + ", ".join(x.name for x in low[:2]) + ("…" if len(low) > 2 else ""))
+
+    def _phone_batch(self, path, side, device, batch, no, copies, name):
+        scr = self.screens.get("id_batch")
+        if scr:
+            scr.receive_photo(path, side, device, batch, no, copies, name)
+        self.phone_lbl.setText(f"● ID batch: customer {no} {side} from {device[:20]}")
+        if self.stack.currentWidget() is not scr and self._allowed("id_batch"):
+            self.go("id_batch")
+
+    def _feedback(self):
+        from .dialogs import FeedbackDialog  # noqa: PLC0415
+        FeedbackDialog(self.ctx, self).exec()
+
+    def _check_update(self):
+        from .. import support  # noqa: PLC0415
+        from .screens.extra import run_bg  # noqa: PLC0415
+
+        def done(rel, err):
+            self._release = rel if not err else None
+            if self._release:
+                self.update_btn.setText(f"⬆ Update to {rel['version']}")
+                self.update_btn.show()
+        run_bg(self, support.check_update, done)
+
+    def _update(self):
+        from .. import support  # noqa: PLC0415
+        from .screens.extra import run_bg  # noqa: PLC0415
+        rel = getattr(self, "_release", None)
+        if not rel:
+            return
+        if not T.ask(self, f"Install CopyDesk {rel['version']}?\n\n{rel.get('notes') or ''}\n\nCopyDesk closes while the update "
+                           "installs and opens again. Your data stays as it is."):
+            return
+        self.update_btn.setText("Downloading…")
+        self.update_btn.setEnabled(False)
+
+        def done(path, err):
+            self.update_btn.setEnabled(True)
+            if err:
+                self.update_btn.setText(f"⬆ Update to {rel['version']}")
+                T.warn(self, f"The update could not be downloaded: {err}")
+                return
+            try:
+                support.run_installer(path)
+            except support.UpdateError as e:
+                T.warn(self, str(e))
+                return
+            from PySide6.QtWidgets import QApplication  # noqa: PLC0415
+            QApplication.quit()
+        run_bg(self, lambda: support.download_update(rel), done)
+
     def _connect_phone(self):
         from .capture import ConnectPhoneDialog  # noqa: PLC0415
         ConnectPhoneDialog(self.ctx, self).show()
@@ -280,10 +397,18 @@ class MainWindow(QMainWindow):
         self.signin.reload()
         self.root.setCurrentWidget(self.signin)
 
+    def refresh_nav(self):
+        from ..modules import rates as R  # noqa: PLC0415
+        from .screens.shop_tools import K_EXPENSES  # noqa: PLC0415
+        b = self.nav_btns.get("expenses")
+        if b:
+            b.setVisible(bool(self.ctx.db.get(K_EXPENSES)) and R.is_main_pc(self.ctx.db) and self.ctx.is_owner)
+
     def _after_signin(self):
+        self.refresh_nav()
         self.who.setText(f"{self.ctx.staff['name']} · {self.ctx.staff['role']}")
-        s = self.ctx.db.shop()
-        self.brand_sub.setText(s["name"] if s else "")
+        self._brand()
+        self._stock_check()
         self._apply_licence()
         self.root.setCurrentWidget(self.app_page)
         self.go("counter")
@@ -365,6 +490,8 @@ class MainWindow(QMainWindow):
     def _purge(self):
         try:
             ws.purge_due(self.ctx.db)
+            from ..storage import archive  # noqa: PLC0415
+            archive.purge_due(self.ctx.db)
         except Exception:  # noqa: BLE001  (a locked file is retried on the next run)
             pass
 

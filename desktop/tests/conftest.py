@@ -28,6 +28,10 @@ def db(home):
     d = ShopDB(home / "shop.db")
     d.save_shop("Test Photostate", "Jacobabad", "urban", "en")
     d.seed_prices("urban")
+    # Most tests were written with Rs 10 copies (Rs 9 from 50); the shipped default is now Rs 5.
+    d.exec("UPDATE price_item SET unit_price=10, bulk_price=9, bulk_from_qty=50 WHERE service_code='bw_copy'")
+    d.exec("UPDATE price_item SET unit_price=15 WHERE service_code='bw_print'")
+    d.exec("UPDATE price_item SET unit_price=50 WHERE service_code='colour_print'")
     d.add_staff("Owner", "owner", "1234")
     d.add_staff("Operator", "operator", "5678")
     return d

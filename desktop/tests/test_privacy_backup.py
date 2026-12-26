@@ -52,6 +52,11 @@ def test_backup_round_trip_and_keep_14(db, tmp_path):
         B.decrypt_backup(files[-1], B.new_key())
 
 
-def test_no_cnic_field_in_schema():
+def test_cnic_only_in_the_opt_in_forms_service():
+    """The only CNIC field is the customer forms service (owner switches it on, customer agrees,
+    this PC only). Job, customer and ledger tables still have none."""
+    import re
     from app.storage.schema import SHOP_SCHEMA
-    assert "cnic" not in SHOP_SCHEMA.lower().replace("no cnic number field", "")
+    tables = dict(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\n\);", SHOP_SCHEMA, re.S))
+    with_cnic = sorted(t for t, body in tables.items() if "cnic" in body.lower())
+    assert with_cnic == ["customer_profile"]

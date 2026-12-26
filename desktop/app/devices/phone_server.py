@@ -88,8 +88,10 @@ class PhoneServer:
                  port: int = config.PHONE_SERVER_PORT, db=None, info: Callable[[], dict] | None = None,
                  discovery_port: int | None = DISCOVERY_PORT, on_paired: Callable[[str], None] | None = None,
                  docs_dir: Path | None = None, on_document: Callable[[Path, str], None] | None = None,
-                 on_activate: Callable[[str], dict] | None = None, licence_info: Callable[[], dict] | None = None):
+                 on_activate: Callable[[str], dict] | None = None, licence_info: Callable[[], dict] | None = None,
+                 on_batch: Callable[..., None] | None = None):
         self.incoming = incoming
+        self.on_batch = on_batch            # ID batch photos: (path, side, device, batch, customer, copies, name)
         self.on_file = on_file
         self.docs_dir = docs_dir or (incoming.parent / "_from_phone")
         self.on_document = on_document
@@ -401,7 +403,7 @@ class PhoneServer:
     async def _upload(self, request: web.Request) -> web.Response:
         name = self._check(request)
         reader = await request.multipart()
-        side, device, saved = "front", name, []
+        side, device, saved, batch = "front", name, [], ""
         while True:
             part = await reader.next()
             if part is None:
@@ -410,6 +412,8 @@ class PhoneServer:
                 side = (await part.text())[:10]
             elif part.name == "device":
                 device = (await part.text())[:40] or name
+            elif part.name == "batch":
+                batch = (await part.text())[:60]
             elif part.name == "file" and part.filename:
                 ext = Path(part.filename).suffix.lower() or ".jpg"
                 is_doc = side == "file"
@@ -444,6 +448,14 @@ class PhoneServer:
             if side == "file":
                 if self.on_document:
                     self.on_document(p, device)
+            elif batch and self.on_batch and side in ("front", "back"):
+                # ID batch from the phone: "<batch id>:<customer no>:<copies>[:<name>]"
+                bits = batch.split(":")
+                try:
+                    self.on_batch(p, side, device, bits[0][:20], int(bits[1]), max(1, min(50, int(bits[2]))),
+                                  bits[3][:40] if len(bits) > 3 else "")
+                except (IndexError, ValueError):
+                    self.on_file(p, side, device)
             else:
                 self.on_file(p, side, device)
         return web.json_response({"ok": bool(saved), "count": len(saved)})

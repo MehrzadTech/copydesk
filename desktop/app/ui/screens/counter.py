@@ -58,6 +58,15 @@ class CounterScreen(QWidget):
             grid.addWidget(b, i // 2, i % 2)
             self.tiles[key] = b
         mid.addLayout(grid)
+        qcard2, ql2 = T.card(title="Quick rates", sub="Set the quantity on the ticket, then tap")
+        self.quick = QGridLayout()
+        self.quick.setSpacing(6)
+        ql2.addLayout(self.quick)
+        mid.addWidget(qcard2)
+        from .shop_tools import CopierCard  # noqa: PLC0415
+        self.copier = CopierCard(ctx)
+        self.copier.hide()
+        mid.addWidget(self.copier)
         ccard, cl = T.card(title="Today")
         row = QHBoxLayout()
         self.k_tokens = T.label("0", "Big")
@@ -122,10 +131,18 @@ class CounterScreen(QWidget):
         b1.addWidget(T.button("Ready", "", lambda: self._status("ready")))
         b1.addWidget(T.button("Delivered", "", lambda: self._status("delivered")))
         tl.addLayout(b1)
-        b2 = QHBoxLayout()
-        b2.addWidget(T.button("Print ticket", "", self._ticket))
-        b2.addWidget(T.button("Delete files now", "", self._purge))
-        b2.addWidget(T.button("Cancel token", "danger", self._cancel))
+        b2 = QGridLayout()
+        b2.setSpacing(6)
+        self.keep_btn = T.button("Keep files", "", self._keep, "The customer will need this again: the job's files are not deleted by date")
+        acts = [T.button("WhatsApp bill", "", self._wa_receipt, "Send the bill to the customer's WhatsApp"),
+                T.button("Save customer", "", self._to_customers, "Save the customer with this job, to find it later by name or phone"),
+                self.keep_btn,
+                T.button("Print ticket", "ghost", self._ticket),
+                T.button("Delete files now", "ghost", self._purge, "When the customer asks: delete this job's scans and files from the PC"),
+                T.button("Cancel token", "danger", self._cancel)]
+        for i, btn in enumerate(acts):
+            btn.setMinimumHeight(34)
+            b2.addWidget(btn, i // 3, i % 3)
         tl.addLayout(b2)
         root.addWidget(tcard)
 
@@ -138,8 +155,58 @@ class CounterScreen(QWidget):
         self.refresh()
         super().showEvent(e)
 
+    QUICK_ORDER = ["bw_copy", "colour_print", "id_copy", "bw_print", "lamination", "binding", "passport_set", "form_print",
+                   "scan_pdf", "pvc_card", "photo_digital", "form_typing"]
+
+    def _fill_quick(self):
+        while self.quick.count():
+            w = self.quick.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        rows = {r["service_code"]: r for r in self.ctx.db.q("SELECT * FROM price_item WHERE active=1")}
+        codes = [c for c in self.QUICK_ORDER if c in rows] + sorted(c for c in rows if c not in self.QUICK_ORDER)
+        for i, code in enumerate(codes[:12]):
+            r = rows[code]
+            from ... import i18n  # noqa: PLC0415
+            name = i18n.label_of(r)
+            b = T.button(f"{name[:24]}\n{C.money(r['unit_price'])}", "", lambda _=False, c=code: self._quick_add(c), name)
+            b.setMinimumHeight(46)
+            self.quick.addWidget(b, i // 4, i % 4)
+
+    def _quick_add(self, code):
+        if self.ctx.jobs_locked:
+            T.warn(self, self.ctx.status.message)
+            return
+        qty = self.qty.value()
+        self._guard(lambda: self.ctx.add_line(code, qty))
+        self.qty.setValue(1)
+
+    def _wa_receipt(self):
+        from ... import whatsapp as WA  # noqa: PLC0415
+        from .extra import _ask_number  # noqa: PLC0415
+        jid = self.ctx.job_id
+        if not jid:
+            T.warn(self, "Pick a token first.")
+            return
+        db = self.ctx.db
+        j = C.job(db, jid)
+        num = None
+        if j["customer_id"]:
+            num = WA.norm_number(db.val("SELECT phone FROM customer WHERE id=?", (j["customer_id"],), "") or "")
+        if not num:
+            num = _ask_number(self, "Send the receipt on WhatsApp")
+        if not num:
+            return
+        lines = [(it["label"], float(it["qty"]), float(it["line_total"])) for it in C.items(db, jid)]
+        shop = db.shop()["name"] if db.shop() else "CopyDesk"
+        WA.open_chat(num, WA.receipt_text(shop, j["token_no"], lines, float(j["total"]), float(j["paid"])))
+        db.audit("whatsapp", self.ctx.staff_id, f"receipt token {j['token_no']}")
+
     def refresh(self):
         db = self.ctx.db
+        self._fill_quick()
+        from .shop_tools import K_COPIER  # noqa: PLC0415
+        self.copier.setVisible(bool(db.get(K_COPIER)))
         self.svc.clear()
         for r in db.q("SELECT * FROM price_item WHERE active=1 ORDER BY label_en"):
             self.svc.addItem(f"{r['label_en']}  ({C.money(r['unit_price'])}/{r['unit']})", r["service_code"])
@@ -197,7 +264,10 @@ class CounterScreen(QWidget):
         ud = C.udhaar_for_job(db, jid)
         self.t_total.setText(f"Total {C.money(j['total'])}")
         self.t_due.setText(f"Paid {C.money(j['paid'])}" + (f"  ·  udhaar {C.money(ud)}" if ud else "")
-                           + f"  ·  due {C.money(C.due(db, jid))}")
+                           + f"  ·  due {C.money(C.due(db, jid))}"
+                           + (f"  ·  pickup {j['pickup_date']}" if "pickup_date" in j.keys() and j["pickup_date"] else ""))
+        kept = "keep" in j.keys() and j["keep"]
+        self.keep_btn.setText("✓ Files kept" if kept else "Keep files")
 
     # ------------------------------------------------------------------ actions
     def _guard(self, fn, *a):
@@ -268,6 +338,25 @@ class CounterScreen(QWidget):
                 C.cancel_job(self.ctx.db, self.ctx.job_id)
                 ws.purge_now_for_job(self.ctx.db, self.ctx.job_id, self.ctx.staff_id)
             self._guard(do)
+
+    def _keep(self):
+        from ...storage import archive  # noqa: PLC0415
+        if not self._need_job():
+            return
+        on = not bool(self.ctx.db.val("SELECT keep FROM job WHERE id=?", (self.ctx.job_id,), 0))
+        archive.keep(self.ctx.db, self.ctx.job_id, on)
+        T.info(self, "Files kept for the customer; they won't be deleted by date." if on else "Files go back to the shop's normal rule.")
+        self._show_ticket()
+
+    def _to_customers(self):
+        from ...storage import archive  # noqa: PLC0415
+        if not self._need_job():
+            return
+        d = CustomerPicker(self.ctx, self)
+        if d.exec() and d.customer_id:
+            self._guard(C.set_customer, self.ctx.db, self.ctx.job_id, d.customer_id)
+            archive.keep(self.ctx.db, self.ctx.job_id, True)
+            T.info(self, "Saved in the customer list with this job; its files are kept. Find it in Customers and orders.")
 
     def _purge(self):
         if self._need_job() and T.ask(self, "Delete this token's scans and files from the PC now?"):

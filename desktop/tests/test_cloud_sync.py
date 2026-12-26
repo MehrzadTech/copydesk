@@ -121,9 +121,13 @@ def test_daily_pass_sends_totals_without_customer_data(db, issuer, home, cloud):
     text = json.dumps(cloud.requests)
     for private in ("03001234567", "Bank account opening", "Al-Noor"):
         assert private not in text
-    # Second pass the same day: no second check-in, totals sent again.
+    # Second pass the same day with nothing new: no second check-in, nothing sent again.
     CL.CloudSync(db, lic, CL.CloudClient(cloud.url, timeout=5)).run()
     assert len(cloud.sent("/v1/desktop/checkin")) == 1
+    assert len(cloud.sent("/v1/desktop/sync")) == 1
+    # A new job goes up at the next pass.
+    C.add_item(db, C.new_job(db, 1), "bw_copy", 2)
+    CL.CloudSync(db, lic, CL.CloudClient(cloud.url, timeout=5)).run()
     assert len(cloud.sent("/v1/desktop/sync")) == 2
 
 

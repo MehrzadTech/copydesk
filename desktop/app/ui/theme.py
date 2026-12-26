@@ -96,11 +96,11 @@ def card(parent: QWidget | None = None, title: str | None = None, sub: str | Non
     lay.setSpacing(10)
     if title:
         h = QHBoxLayout()
-        t = QLabel(title)
+        t = QLabel(_tr(title))
         t.setObjectName("H2")
         h.addWidget(t)
         if sub:
-            s = QLabel(sub)
+            s = QLabel(_tr(sub))
             s.setObjectName("Muted")
             h.addWidget(s)
         h.addStretch(1)
@@ -109,19 +109,19 @@ def card(parent: QWidget | None = None, title: str | None = None, sub: str | Non
 
 
 def button(text: str, kind: str = "", slot=None, tip: str = "") -> QPushButton:
-    b = QPushButton(text)
+    b = QPushButton(_tr(text).replace("&", "&&"))
     if kind:
         b.setProperty("kind", kind)
     if slot:
         b.clicked.connect(slot)
     if tip:
-        b.setToolTip(tip)
+        b.setToolTip(_tr(tip))
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     return b
 
 
 def label(text: str, name: str = "", wrap: bool = False) -> QLabel:
-    lab = QLabel(text)
+    lab = QLabel(_tr(text))
     if name:
         lab.setObjectName(name)
     lab.setWordWrap(wrap)
@@ -162,13 +162,45 @@ def bgr_to_pixmap(img: np.ndarray, max_w: int | None = None, max_h: int | None =
     return pm
 
 
+def _tr(text):
+    from .. import i18n  # noqa: PLC0415
+    return i18n.tr(text)
+
+
+# Rush hour: notices never stop the counter. info() and warn() show a strip at the bottom of the
+# window that goes away by itself (click it to close); only ask() still waits for an answer.
+
+def toast(parent, text: str, kind: str = "info", ms: int = 0) -> None:
+    from PySide6.QtCore import QTimer  # noqa: PLC0415
+    win = parent.window() if parent is not None else None
+    if win is None or not win.isVisible():
+        (QMessageBox.warning if kind == "warn" else QMessageBox.information)(parent, "CopyDesk", text)
+        return
+    col = {"warn": WARN, "ok": OK}.get(kind, PRI)
+    lab = QLabel(text, win)
+    lab.setWordWrap(True)
+    lab.setStyleSheet(f"background: {col}; color: white; border-radius: 10px; padding: 10px 16px; font-size: 13px;")
+    fm = lab.fontMetrics()
+    lab.setFixedWidth(min(560, max(220, win.width() - 80), fm.horizontalAdvance(text) + 48))
+    lab.adjustSize()
+    stack = [w for w in win.findChildren(QLabel, "Toast") if w.isVisible()]
+    y = win.height() - 24 - lab.height() - sum(w.height() + 8 for w in stack)
+    lab.setObjectName("Toast")
+    lab.move(max(16, (win.width() - lab.width()) // 2), max(16, y))
+    lab.setCursor(Qt.CursorShape.PointingHandCursor)
+    lab.mousePressEvent = lambda _e: lab.deleteLater()
+    lab.show()
+    lab.raise_()
+    QTimer.singleShot(ms or min(9000, 3500 + 45 * len(text)), lab.deleteLater)
+
+
 def info(parent, text: str, title: str = "CopyDesk") -> None:
-    QMessageBox.information(parent, title, text)
+    toast(parent, _tr(text), "info")
 
 
 def warn(parent, text: str, title: str = "CopyDesk") -> None:
-    QMessageBox.warning(parent, title, text)
+    toast(parent, _tr(text), "warn")
 
 
 def ask(parent, text: str, title: str = "CopyDesk") -> bool:
-    return QMessageBox.question(parent, title, text) == QMessageBox.StandardButton.Yes
+    return QMessageBox.question(parent, title, _tr(text)) == QMessageBox.StandardButton.Yes
