@@ -39,8 +39,9 @@ export const fees = [
     item: 'Installation in person, outside Karachi',
     price: 'Rs 2,000 + travel at cost, or free when 3 or more shops in one town book the same day',
   },
-  { item: 'Extra PC in the same shop', price: '50% of the package price' },
-  { item: 'Free trial', price: '14 days of Basic: start it yourself on My account, or we install it over AnyDesk' },
+  { item: 'Each extra PC in the same shop', price: 'Rs 1,000 a month, Rs 2,800 for 3 months or Rs 10,000 a year' },
+  { item: 'Free trial', price: '14 days of Basic on 1 PC: start it yourself on My account, or we install it over AnyDesk' },
+  { item: 'Renewal reminders', price: 'CopyDesk warns 5 days before the end and keeps working 3 days after it' },
   { item: 'Founding-shop offer', price: 'First 100 shops: no installation fee and the yearly price fixed for 2 years' },
 ];
 

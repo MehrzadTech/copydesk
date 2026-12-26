@@ -9,5 +9,5 @@ export default defineConfig({
   output: 'static',
   trailingSlash: 'ignore',
   build: { format: 'directory' },
-  integrations: [sitemap({ filter: (page) => !/\/(admin|account)\/?$/.test(page) })],
+  integrations: [sitemap({ filter: (page) => !/\/(admin|account)(\/.*)?$/.test(page) })],
 });

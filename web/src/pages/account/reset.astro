@@ -1,0 +1,43 @@
+---
+import Base from '../../layouts/Base.astro';
+import { site } from '../../data/site';
+---
+<Base title="Set a new password" description="Set a new password for your CopyDesk account." noindex>
+  <section class="section">
+    <div class="wrap" style="max-width:460px">
+      <div class="card">
+        <h1 style="font-size:1.6rem;margin-top:0">Set a new password</h1>
+        <p id="msg" class="note" role="alert" hidden></p>
+        <form id="f">
+          <div class="field"><label for="p1">New password (8 characters or more)</label><input id="p1" type="password" autocomplete="new-password" required minlength="8" maxlength="200" /></div>
+          <div class="field"><label for="p2">Type it again</label><input id="p2" type="password" autocomplete="new-password" required minlength="8" maxlength="200" /></div>
+          <button class="btn btn-primary" type="submit" style="width:100%">Save password and sign in</button>
+        </form>
+      </div>
+    </div>
+  </section>
+</Base>
+<script define:vars={{ API: site.api }}>
+  const t = new URLSearchParams(location.search).get('t') || '';
+  const msg = document.getElementById('msg');
+  const say = (text, ok) => { msg.textContent = text; msg.className = ok ? 'note info' : 'note'; msg.hidden = false; };
+  if (!t) say('This link is missing its code. Open the link from the email again, or ask for a new one on My account.');
+  document.getElementById('f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const p1 = document.getElementById('p1').value, p2 = document.getElementById('p2').value;
+    if (p1 !== p2) return say('The two passwords are not the same.');
+    const b = e.target.querySelector('button');
+    b.disabled = true;
+    try {
+      const r = await fetch(API + '/v1/auth/reset', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: t, password: p1, device_name: 'Website' }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((d.error && d.error.message) || 'Something went wrong. Try again.');
+      localStorage.setItem('copydesk_session', d.token);
+      say('Password saved. Opening your account…', true);
+      setTimeout(() => { location.href = '/account/'; }, 800);
+    } catch (err) {
+      say(err.message === 'Failed to fetch' ? 'Could not reach the CopyDesk server. Check the internet and try again.' : err.message);
+      b.disabled = false;
+    }
+  });
+</script>

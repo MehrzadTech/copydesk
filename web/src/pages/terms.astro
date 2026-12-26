@@ -1,0 +1,56 @@
+---
+import Base from '../layouts/Base.astro';
+import { site } from '../data/site';
+---
+<Base title="Terms of service" description="The terms for using CopyDesk software, the CopyDesk Android app and copydesk.mehrzad.pk.">
+  <section class="section alt">
+    <div class="wrap">
+      <span class="eyebrow">Terms</span>
+      <h1>Terms of service</h1>
+      <p class="lead">The terms for using CopyDesk on a shop PC, the CopyDesk Android app and this website.</p>
+      <p class="muted small">Last updated: {site.lastUpdated}</p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="wrap prose">
+      <h2>Who provides CopyDesk</h2>
+      <p>CopyDesk is provided by {site.company}, Pakistan (“we”). These terms apply to the shop that uses CopyDesk (“you”).</p>
+
+      <h2>Your account</h2>
+      <ul>
+        <li>You can sign in with Google or with an email address and password. Keep your password private; you are responsible for what is done with your account.</li>
+        <li>Give a real shop name, city and mobile number. We use them for licences, renewals and support.</li>
+        <li>One account can hold up to 5 shops. Contact us for more.</li>
+      </ul>
+
+      <h2>Licences and activation keys</h2>
+      <ul>
+        <li>A licence is for one shop and covers the number of PCs paid for. Its activation key works on that many PCs and no more.</li>
+        <li>If you replace a PC, contact us and we free its place so the key works on the new PC.</li>
+        <li>CopyDesk checks the licence online from time to time and needs an internet connection at least once every 30 days.</li>
+        <li>CopyDesk warns 5 days before a licence ends and keeps working for 3 days after it. After that, new jobs lock until you renew; the ledger, statements and backups stay open.</li>
+        <li>Don’t share, sell or try to get around a licence or key, change the PC date to extend a licence, or change the software to skip its checks. We may stop a licence that is misused.</li>
+      </ul>
+
+      <h2>Prices and payment</h2>
+      <ul>
+        <li>Prices are shown on the <a href="/pricing/">pricing page</a> and on My account. A package starts or renews once we have checked your payment.</li>
+        <li>The 14-day free trial is once per account.</li>
+        <li>Payments for a period that has started are not refunded, except where the law requires it.</li>
+      </ul>
+
+      <h2>Customer data at your shop</h2>
+      <p>You decide what your customers’ documents are used for. CopyDesk keeps ID images on your PC only and deletes them on a timer, as described in the <a href="/privacy/">privacy policy</a>. Follow the law and NADRA’s guidance on copies of identity documents.</p>
+
+      <h2>Service and changes</h2>
+      <ul>
+        <li>We work to keep the CopyDesk cloud running, but it may sometimes be unavailable. The desktop app keeps working offline within the 30-day rule above.</li>
+        <li>We may update CopyDesk and these terms. We will show important changes on this website or in the app.</li>
+        <li>CopyDesk is provided as it is. To the extent the law allows, our liability is limited to the amount you paid for the current licence period.</li>
+      </ul>
+
+      <h2>Law and contact</h2>
+      <p>These terms follow the laws of Pakistan. For questions, see the <a href="/contact/">contact page</a>.</p>
+    </div>
+  </section>
+</Base>

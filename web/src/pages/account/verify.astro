@@ -1,0 +1,28 @@
+---
+import Base from '../../layouts/Base.astro';
+import { site } from '../../data/site';
+---
+<Base title="Confirm your email" description="Confirm the email address of your CopyDesk account." noindex>
+  <section class="section">
+    <div class="wrap center" style="max-width:520px">
+      <h1 style="font-size:1.6rem">Confirm your email</h1>
+      <p id="msg" class="note info">Checking the link…</p>
+      <p><a class="btn btn-primary" href="/account/">Open My account</a></p>
+    </div>
+  </section>
+</Base>
+<script define:vars={{ API: site.api }}>
+  const msg = document.getElementById('msg');
+  const t = new URLSearchParams(location.search).get('t') || '';
+  (async () => {
+    try {
+      const r = await fetch(API + '/v1/auth/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: t }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((d.error && d.error.message) || 'Something went wrong.');
+      msg.textContent = 'Thanks. ' + d.email + ' is confirmed.';
+    } catch (e) {
+      msg.className = 'note';
+      msg.textContent = e.message === 'Failed to fetch' ? 'Could not reach the CopyDesk server. Try again.' : e.message;
+    }
+  })();
+</script>

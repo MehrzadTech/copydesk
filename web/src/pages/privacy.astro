@@ -50,7 +50,7 @@ import { site } from '../data/site';
       <p>Customer phone numbers are never sent. Customer names are sent, with their balances only, if the owner switches on ledger sync to see each customer’s udhaar on their phone; switching it off deletes them from our servers. ID images are never sent in any case.</p>
 
       <h2>Shop owner account</h2>
-      <p>The owner signs in with Google, on this website’s My account page and in the Android app. We receive the Google account’s name and email address only. A shop account holds that name and email, the shop’s name and city, the licence details and any package payments the owner reports (package, amount, payment method and transaction ID). We use it to issue and renew licences, send renewal and update notices, and give support. Payments are made by cash, JazzCash, Easypaisa, Raast or bank transfer; we do not store card or bank account numbers.</p>
+      <p>The owner signs in on this website’s My account page and in the Android app, either with Google or with an email address and password. With Google we receive the account’s name and email address only. With email, we keep the email, the name you type and a salted hash of the password (never the password itself); we may email you a link to confirm the address or to set a new password. A shop account holds that name and email, the shop’s name, city and mobile number (for licence and support messages), the licence details, the shop’s activation keys (stored encrypted, shown only to that account and to Mehrzad Technologies), the PCs activated with each key (as a code made from the PC’s hardware, not its serial numbers) and any package payments the owner reports (package, number of PCs, amount, payment method and transaction ID). We use it to issue and renew licences, send renewal and update notices, and give support. Payments are made by cash, JazzCash, Easypaisa, Raast or bank transfer; we do not store card or bank account numbers.</p>
 
       <h2>Remote support</h2>
       <p>Our staff connect to a shop PC with AnyDesk only when the owner approves the session on screen. During support we do not open customer job folders or export customer data, and each session is recorded in the shop’s audit log.</p>
@@ -59,7 +59,7 @@ import { site } from '../data/site';
       <p>This website is a set of static pages. It sets no cookies and runs no analytics or advertising scripts. The My account page loads Google’s sign-in script and keeps your CopyDesk sign-in in this browser’s local storage until you sign out. The pilot form does not send anything to a server: it opens WhatsApp or your email app with your details filled in, and nothing is sent unless you press send there. Our hosting provider may keep standard technical logs, such as IP addresses and request times, to keep the site secure and working.</p>
 
       <h2>Sharing</h2>
-      <p>We do not sell or rent any data. We share data only with service providers that host our servers or deliver messages for us, and where the law requires it.</p>
+      <p>We do not sell or rent any data. We share data only with service providers that host our servers (Cloudflare) or deliver our emails (Resend), and Google for sign-in, and where the law requires it.</p>
 
       <h2>Retention</h2>
       <p>Licence and account records are kept while the shop holds a licence and for up to 2 years after it ends, unless the law requires longer. A shop owner can ask us to delete their account at any time.</p>
