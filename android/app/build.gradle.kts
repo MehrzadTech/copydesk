@@ -14,13 +14,13 @@ android {
         applicationId = "pk.mehrzad.copydesk"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
 
         // CopyDesk cloud API (backend/) and the Google OAuth **Web** client id it accepts.
-        // Fill GOOGLE_WEB_CLIENT_ID after creating it in Google Cloud console (backend/README.md, step 2).
+        // Web client from Google Cloud project copydesk-518904 (backend/README.md, step 2).
         buildConfigField("String", "CLOUD_URL", "\"https://copydesk-api.mehrzad.pk\"")
-        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"49772957812-8b6c7onqot2r6bctgkcs7obht06idv4u.apps.googleusercontent.com\"")
     }
 
     signingConfigs {

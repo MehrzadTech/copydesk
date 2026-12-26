@@ -36,6 +36,7 @@ jobs:
             curl -fsS "$base/v1/health" | tee /tmp/h.json; echo
             grep -q '"database":true' /tmp/h.json
             grep -q '"licence_signing":true' /tmp/h.json
+            grep -q '"google_sign_in":true' /tmp/h.json
             curl -fsS "$base/v1/licence-keys"; echo
             code=$(curl -s -o /tmp/a.json -w '%{http_code}' -H 'content-type: application/json' \
               -d '{"activation_key":"short","machine_code":"ABCD-EFGH-IJKL-MNOP"}' "$base/v1/desktop/activate")
