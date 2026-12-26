@@ -136,8 +136,9 @@ def enhance(img: np.ndarray, grey: bool = False, glare: bool = True) -> np.ndarr
 
 
 def process_card(img: np.ndarray, kind: str | None = None, dpi: int = 300, grey: bool = False,
-                 custom_mm: tuple[float, float] | None = None) -> CardResult:
-    """Full pipeline: corners → perspective fix → true size → clean-up."""
+                 custom_mm: tuple[float, float] | None = None, clean: bool = True) -> CardResult:
+    """Full pipeline: corners → perspective fix → true size → clean-up.
+    clean=False returns the flattened card untouched, for a tone preset chosen on screen."""
     corners, score = find_card_corners(img)
     if corners is None:
         h, w = img.shape[:2]
@@ -158,7 +159,8 @@ def process_card(img: np.ndarray, kind: str | None = None, dpi: int = 300, grey:
     else:
         size, k = CARD_SIZES_MM["ID-1"], "ID-1"
     flat = flatten(img, corners, size, dpi)
-    return CardResult(enhance(flat, grey), corners if found else None, found, k, size, score if found else 0.0)
+    out = enhance(flat, grey) if clean else flat
+    return CardResult(out, corners if found else None, found, k, size, score if found else 0.0)
 
 
 def load_image(path: str) -> np.ndarray:

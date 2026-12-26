@@ -6,7 +6,7 @@ from datetime import datetime
 import cv2
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QListWidget, QListWidgetItem, QSpinBox,
+from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QListWidget, QListWidgetItem, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from ...devices import printers
@@ -16,6 +16,7 @@ from ...modules.scan_pdf import pages as PG
 from .. import theme as T
 from ..capture import CaptureBar
 from ..dialogs import PrintOptions
+from ..tone_picker import TonePicker
 
 
 class ScanPdfScreen(QWidget):
@@ -35,18 +36,16 @@ class ScanPdfScreen(QWidget):
         self.bar.captured.connect(self._add)
         l1.addWidget(self.bar)
         opts = QHBoxLayout()
-        self.mode = QComboBox()
-        self.mode.addItem("Clean greyscale", "grey")
-        self.mode.addItem("Black & white (text)", "bw")
-        self.mode.addItem("Colour", "colour")
-        self.mode.currentIndexChanged.connect(self._reclean)
         self.crop = QCheckBox("Find page edges")
         self.crop.setChecked(True)
         self.crop.toggled.connect(self._reclean)
-        opts.addWidget(self.mode)
         opts.addWidget(self.crop)
         opts.addStretch(1)
         l1.addLayout(opts)
+        l1.addWidget(T.label("Correction before printing: tap the look you want. It applies to every page.", "H2"))
+        self.tone = TonePicker(ctx, "page")
+        self.tone.changed.connect(lambda *_: self._reclean())
+        l1.addWidget(self.tone)
         self.list = QListWidget()
         self.list.setViewMode(QListWidget.ViewMode.IconMode)
         self.list.setIconSize(QSize(150, 210))
@@ -101,18 +100,23 @@ class ScanPdfScreen(QWidget):
         save_image(str(p), img)
         self.ctx.register(p, "scan")
         self.raw.append(img)
-        c = PG.clean_page(img, self.mode.currentData(), self.crop.isChecked())
+        if len(self.raw) == 1:
+            self.tone.set_source(PG.clean_page(img, auto_crop=self.crop.isChecked(), preset="original"))
+        c = self._clean(img)
         self.clean.append(c)
         it = QListWidgetItem(self._thumb(c), f"Page {len(self.raw)}")
         it.setData(Qt.ItemDataRole.UserRole, len(self.raw) - 1)
         self.list.addItem(it)
         self.count.setText(f"{self.list.count()} pages")
 
+    def _clean(self, img):
+        return PG.clean_page(img, auto_crop=self.crop.isChecked(), preset=self.tone.preset, strength=self.tone.strength)
+
     def _order(self) -> list[int]:
         return [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())]
 
     def _reclean(self):
-        self.clean = [PG.clean_page(r, self.mode.currentData(), self.crop.isChecked()) for r in self.raw]
+        self.clean = [self._clean(r) for r in self.raw]
         for i in range(self.list.count()):
             it = self.list.item(i)
             it.setIcon(self._thumb(self.clean[it.data(Qt.ItemDataRole.UserRole)]))
@@ -134,6 +138,8 @@ class ScanPdfScreen(QWidget):
     def _clear(self):
         self.list.clear()
         self.raw, self.clean = [], []
+        self.tone.set_source(None)
+        self.tone.reset_choice()
         self.count.setText("0 pages")
         self.result.setText("")
 
@@ -157,7 +163,7 @@ class ScanPdfScreen(QWidget):
             T.info(self, f"Saved to the token folder:\n{out}")
 
     def _print(self):
-        dlg = PrintOptions(self.ctx, self, colour=self.mode.currentData() == "colour")
+        dlg = PrintOptions(self.ctx, self, colour=self.tone.is_colour())
         if not dlg.exec():
             return
         out = self._build()

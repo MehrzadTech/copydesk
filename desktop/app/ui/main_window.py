@@ -189,6 +189,11 @@ class MainWindow(QMainWindow):
         tl.addWidget(self.token_lbl)
         tl.addWidget(T.button("New token", "ghost", self._new_token))
         tl.addStretch(1)
+        self.phone_lbl = T.label("", "Muted")
+        tl.addWidget(self.phone_lbl)
+        self.phone_btn = T.button("📱  Connect phone", "", self._connect_phone,
+                                  "Connect the shop phone over Wi-Fi (QR or 6-digit code)")
+        tl.addWidget(self.phone_btn)
         self.clock = T.label("", "Muted")
         tl.addWidget(self.clock)
         right.addWidget(top)
@@ -218,16 +223,43 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self.idle)
         self.tick = QTimer(self)
         self.tick.timeout.connect(self._tick)
+        self.tick.timeout.connect(self._phone_status)
         self.tick.start(15_000)
         self.cloud_timer = QTimer(self)
         self.cloud_timer.timeout.connect(lambda: ctx.start_cloud_sync())
         self.cloud_timer.start(config.CLOUD_SYNC_INTERVAL_MS)
         QTimer.singleShot(20_000, lambda: ctx.start_cloud_sync())
+        QTimer.singleShot(800, self._start_phone)  # phones reconnect by themselves once the PC is listening
+        ctx.phone_paired.connect(lambda _: self._phone_status())
+        ctx.phone_file.connect(lambda *_: self._phone_status())
         self._purge()
         self._auto_backup()
         self.lock()
 
     # ------------------------------------------------------------------
+    def _start_phone(self):
+        try:
+            self.ctx.phone()
+        except Exception:  # noqa: BLE001  (never block the counter over the phone link)
+            pass
+        self._phone_status()
+
+    def _phone_status(self):
+        srv = self.ctx._phone
+        if srv is None:
+            return
+        n = len(srv.devices())
+        if srv.error:
+            self.phone_lbl.setText("Phone link off: port busy")
+        elif srv.connected_recently():
+            self.phone_lbl.setText(f"● {srv.last_device or 'Phone'} online")
+        else:
+            self.phone_lbl.setText(f"{n} phone{'s' if n != 1 else ''} connected" if n else "No phone yet")
+
+    def _connect_phone(self):
+        from .capture import ConnectPhoneDialog  # noqa: PLC0415
+        ConnectPhoneDialog(self.ctx, self).show()
+
     def lock(self):
         """Sign out and hide every screen (ID previews are not left on show)."""
         if self.ctx.staff:

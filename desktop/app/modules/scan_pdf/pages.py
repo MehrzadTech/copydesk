@@ -53,7 +53,10 @@ def rotate(img: np.ndarray, angle: float) -> np.ndarray:
     return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_CUBIC, borderValue=(255, 255, 255))
 
 
-def clean_page(img: np.ndarray, mode: str = "grey", auto_crop: bool = True) -> np.ndarray:
+def clean_page(img: np.ndarray, mode: str = "grey", auto_crop: bool = True, preset: str | None = None,
+               strength: float = 1.0) -> np.ndarray:
+    """Find, flatten and straighten the page, then clean it. With a tone preset (see modules/tone.py)
+    the preset decides the look and `mode` is ignored."""
     if auto_crop:
         c = find_page(img)
         if c is not None:
@@ -61,6 +64,9 @@ def clean_page(img: np.ndarray, mode: str = "grey", auto_crop: bool = True) -> n
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     ang = deskew(gray)
     img = rotate(img, ang)
+    if preset:
+        from .. import tone  # noqa: PLC0415
+        return tone.apply(img, preset, strength)
     if mode == "colour":
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
         l, a, b = cv2.split(lab)

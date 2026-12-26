@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "CopyDesk"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 PUBLISHER = "Mehrzad Technologies"
 NOT_AFFILIATED = "CopyDesk is not affiliated with any government body."
 

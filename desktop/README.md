@@ -106,9 +106,19 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
   scanner, watched folders, privacy (auto-delete 1–72 h, screen lock), backup/restore with the
   recovery code, licence, update packs, audit log.
 
-Phone capture: Pair a phone from any capture panel; the phone scans the QR and opens a page
-served by the PC on the shop Wi-Fi/hotspot (no internet). Allow CopyDesk through Windows
-Firewall for private networks (the installer adds this rule).
+**Correction before printing (v0.3).** ID copy and Scan to PDF show the customer's own card or page
+with each tone preset already applied: Original, Standard clean, Auto balance, Faded card, Dark photo,
+Whiten paper (removes shadows), Clean greyscale, B&W photocopy (pages), Darken light text and Vivid
+colour. A suggestion is picked for each new picture; tap another one and it stays for the next
+picture. A strength slider softens it. The print and PDF use the full-resolution picture
+(`app/modules/tone.py`).
+
+**Connect phone (v0.3).** The phone link starts with CopyDesk. "Connect phone" (top bar) shows a QR
+and a 6-digit code. The CopyDesk Android app scans the QR, or uses "Find PC on this Wi-Fi" and the
+code, and gets its own token, so it stays connected after restarts and IP changes until removed in
+the same window. Any phone camera can still open the QR's upload page. Ports: TCP 8765 (photos),
+UDP 8766 (Wi-Fi search). The installer allows CopyDesk for the local network on private and public
+Wi-Fi profiles (local subnet only).
 
 ## 4. Tests
 

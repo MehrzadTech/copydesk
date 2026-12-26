@@ -4,7 +4,7 @@
 ; Silent install for AnyDesk sessions:  CopyDesk-Setup-0.1.0.exe /VERYSILENT /NORESTART
 
 #define AppName "CopyDesk"
-#define AppVersion "0.1.0"
+#define AppVersion "0.3.0"
 #define Publisher "Mehrzad Technologies"
 
 [Setup]
@@ -43,7 +43,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\CopyDesk.exe"; Tasks: desktop
 
 [Run]
 ; Let phones on the shop Wi-Fi reach the capture page (private networks only).
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""CopyDesk phone capture"" dir=in action=allow program=""{app}\CopyDesk.exe"" profile=private enable=yes"; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""CopyDesk phone capture"" dir=in action=allow program=""{app}\CopyDesk.exe"" profile=private,public remoteip=localsubnet enable=yes"; Flags: runhidden
 Filename: "{app}\CopyDesk.exe"; Description: "Start CopyDesk"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

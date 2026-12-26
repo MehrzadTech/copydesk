@@ -20,6 +20,7 @@ class AppContext(QObject):
     job_changed = Signal(int)          # active token changed (0 = none)
     jobs_updated = Signal()            # queue or ticket changed
     phone_file = Signal(str, str)      # path, side (front/back/page)
+    phone_paired = Signal(str)         # a phone finished connecting (its name)
     licence_changed = Signal()
     staff_changed = Signal()
     cloud_done = Signal(object)        # SyncResult from a background cloud pass
@@ -149,10 +150,17 @@ class AppContext(QObject):
     def phone(self) -> PhoneServer:
         if self._phone is None:
             incoming = config.workspace_dir() / "_incoming"
-            self._phone = PhoneServer(incoming, lambda p, side, dev: self.phone_file.emit(str(p), side))
+            self._phone = PhoneServer(incoming, lambda p, side, dev: self.phone_file.emit(str(p), side),
+                                      db=self.db, info=self._pc_info, on_paired=self.phone_paired.emit)
         if not (self._phone._thread and self._phone._thread.is_alive()):
             self._phone.start()
         return self._phone
+
+    def _pc_info(self) -> dict:
+        import socket  # noqa: PLC0415
+        shop = self.db.shop()
+        name = self.db.get("pc_name") or socket.gethostname()
+        return {"name": name, "shop": shop["name"] if shop else ""}
 
     def shutdown(self) -> None:
         if self._phone:

@@ -14,6 +14,7 @@ from ...modules.cnic_copy import detect, layout as L
 from .. import theme as T
 from ..capture import CaptureBar
 from ..dialogs import PrintOptions
+from ..tone_picker import TonePicker
 
 KINDS = [("ID-1", "ID-1 card · CNIC, licence, student card (85.6 × 54 mm)"),
          ("ID-2", "ID-2 card (105 × 74 mm)"),
@@ -53,6 +54,7 @@ class IdCopyScreen(QWidget):
         self.ctx, self.go = ctx, go
         self.raw = {"front": None, "back": None}
         self.card = {"front": None, "back": None}
+        self.flat = {"front": None, "back": None}
         self.kinds = {"front": None, "back": None}
         self.charged_for = None
         root = QHBoxLayout(self)
@@ -108,13 +110,19 @@ class IdCopyScreen(QWidget):
         tools.addWidget(T.button("Clear", "ghost", self._clear))
         l2.addLayout(tools)
         left.addWidget(c2)
+        c4, l4 = T.card(title="3. Correction before printing",
+                        sub="Tap the look you want; the print uses it.")
+        self.tone = TonePicker(ctx, "card")
+        self.tone.changed.connect(lambda *_: self._retone())
+        l4.addWidget(self.tone)
+        left.addWidget(c4)
         left.addStretch(1)
         lw = QWidget()
         lw.setLayout(left)
         lw.setMaximumWidth(680)
         root.addWidget(lw, 1)
 
-        c3, l3 = T.card(title="3. Layout preview", sub="A4 at print scale")
+        c3, l3 = T.card(title="4. Layout preview", sub="A4 at print scale")
         opts = QHBoxLayout()
         self.mode = QComboBox()
         self.mode.addItem("Double-sided (back behind front)", "duplex")
@@ -185,7 +193,7 @@ class IdCopyScreen(QWidget):
         detect.save_image(str(raw_path), img)
         self.ctx.register(raw_path, "id_scan")
         self.raw[side] = img
-        self._process(side)
+        self._process(side, new_picture=True)
         if side == "front" and self.raw["back"] is None:
             self._set_side("back")
         self._preview()
@@ -195,21 +203,38 @@ class IdCopyScreen(QWidget):
         self.custom_row.setVisible(k == "custom")
         return (None if k == "auto" else k), ((self.cw.value(), self.ch.value()) if k == "custom" else None)
 
-    def _process(self, side):
+    def _process(self, side, new_picture=False):
         img = self.raw[side]
         if img is None:
             return
         k, custom = self._kind_arg()
-        res = detect.process_card(img, k, 300, self.grey.isChecked(), custom)
+        res = detect.process_card(img, k, 300, False, custom, clean=False)
         self.kinds[side] = res
-        out = L.apply_stamp(res.image, C.stamp_text(self.stamp.text()))
-        self.card[side] = out
+        self.flat[side] = res.image
+        if side == "front" or self.flat["front"] is None:
+            self.tone.set_source(res.image, new_picture=new_picture)
+        self._finish(side)
         box = self.box[side]
-        box.pic.setPixmap(T.bgr_to_pixmap(out, 300, 190))
         if res.found:
             box.note.setText(f"Edges found · {res.kind} {res.size_mm[0]:g} × {res.size_mm[1]:g} mm")
         else:
             box.note.setText("Edges not found: the whole picture is used. Retake on a darker mat for a clean crop.")
+
+    def _finish(self, side):
+        """Tone preset, greyscale and stamp on the flattened card, at full resolution."""
+        if self.flat[side] is None:
+            return
+        img = self.tone.apply(self.flat[side])
+        if self.grey.isChecked():
+            img = cv2.cvtColor(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+        out = L.apply_stamp(img, C.stamp_text(self.stamp.text()))
+        self.card[side] = out
+        self.box[side].pic.setPixmap(T.bgr_to_pixmap(out, 300, 190))
+
+    def _retone(self):
+        for s in ("front", "back"):
+            self._finish(s)
+        self._preview()
 
     def _reprocess(self):
         self._kind_arg()
@@ -232,6 +257,9 @@ class IdCopyScreen(QWidget):
     def _clear(self):
         self.raw = {"front": None, "back": None}
         self.card = {"front": None, "back": None}
+        self.flat = {"front": None, "back": None}
+        self.tone.set_source(None)
+        self.tone.reset_choice()
         for b in self.box.values():
             b.pic.clear()
             b.pic.setText("Not captured yet")
