@@ -42,14 +42,22 @@ For the Play Store, make a release build signed with your own upload key
 
 ## Use it with the PC
 
-1. On the PC: open CopyDesk, pick **ID copy** (or Scan to PDF / Passport photo) and press
-   **Phone (QR)**.
-2. On the phone: **Capture mode**, scan the QR. Phone and PC must be on the same Wi-Fi or hotspot,
-   or joined by USB tethering. No internet is needed.
-3. Pick **ID card**: shoot the front, flip the card, shoot the back. With auto-capture on, the
+1. Open the app: welcome pages, then **Login with Google** (the shop owner's account). "Try with
+   sample data" shows owner mode with made-up numbers; "Use this phone only as the shop camera"
+   skips sign-in.
+2. Home shows **Connect to Desktop** and every module: ID card, Document pages, Passport photo,
+   Send queue, Owner dashboard, Settings and account.
+3. On the PC (desktop v0.3): press **Connect phone** at the top right. On the phone: Connect to
+   Desktop, then either scan the QR, or **Find PC on this Wi-Fi**, pick the PC and type its
+   6-digit code. Phone and PC must be on the same Wi-Fi or hotspot, or joined by USB tethering.
+   No internet is needed.
+4. The phone gets its own token from the PC and stays connected: after the PC restarts, and when
+   the router gives the PC a new address (the phone finds the same PC again on the Wi-Fi). Remove
+   a phone on the PC in Connect phone.
+5. Pick **ID card**: shoot the front, flip the card, shoot the back. With auto-capture on, the
    phone shoots by itself when the card holds still.
-4. If the PC shows a new code (New code, or CopyDesk restarted), scan again.
-5. If Windows Firewall asks, allow CopyDesk on private networks (port 8765).
+6. If Windows Firewall asks, allow CopyDesk (TCP 8765 for photos, UDP 8766 for the Wi-Fi search).
+   Older desktop versions (v0.1/v0.2) still work by QR only.
 
 ## Test against the desktop phone server
 
@@ -60,7 +68,9 @@ the pairing window, then:
 COPYDESK_IT_PC=http://<pc-ip>:8765/p/<key> ./gradlew :core:test --tests '*DesktopServerIT*'
 ```
 
-It checks status, uploads a front, back, page and photo, and checks that an old key is refused.
+It checks status, uploads a front, back, page and photo, checks that an old key is refused, and
+(v0.3 desktop) swaps the QR key and the 6-digit code (`COPYDESK_IT_CODE`) for tokens and finds the
+PC with the Wi-Fi search.
 
 ## Layout
 

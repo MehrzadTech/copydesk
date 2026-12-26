@@ -55,7 +55,7 @@ fun QueueScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Unit)
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (link is LinkState.Expired) {
-                        CdButton("Scan the new QR", onPair, Modifier.fillMaxWidth(), Kind.Primary)
+                        CdButton("Connect again", onPair, Modifier.fillMaxWidth(), Kind.Primary)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CdButton("Retry all", { container.queue.retryAll() }, Modifier.weight(1f), enabled = failed > 0)

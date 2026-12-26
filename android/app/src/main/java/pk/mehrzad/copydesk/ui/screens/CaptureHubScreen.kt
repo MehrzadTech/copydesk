@@ -65,7 +65,7 @@ fun CaptureHubScreen(
             CdCard(title = "Shop PC") {
                 LinkStatusLine(link)
                 if (link is LinkState.Expired || link is LinkState.NotPaired) {
-                    CdButton("Scan the new QR", onPair, Modifier.fillMaxWidth(), Kind.Primary)
+                    CdButton("Connect again", onPair, Modifier.fillMaxWidth(), Kind.Primary)
                 }
             }
             PageHeader("What are you capturing?", "Open the same job on the PC first, then shoot here.")

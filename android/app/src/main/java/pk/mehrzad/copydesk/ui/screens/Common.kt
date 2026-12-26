@@ -51,8 +51,8 @@ fun LinkStatusLine(state: LinkState) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Cd.Pri)
                 StatusChip("Checking", Cd.Pri)
             }
-            LinkState.NotPaired -> StatusChip("Not paired", Cd.Muted)
-            is LinkState.Expired -> StatusChip("Scan new QR", Cd.Warn)
+            LinkState.NotPaired -> StatusChip("Not connected", Cd.Muted)
+            is LinkState.Expired -> StatusChip("Connect again", Cd.Warn)
             is LinkState.Offline -> StatusChip("Can't reach PC", Cd.Bad)
         }
         Spacer(Modifier.width(2.dp))
@@ -63,7 +63,7 @@ fun LinkStatusLine(state: LinkState) {
 fun linkLine(state: LinkState): String = when (state) {
     is LinkState.Online -> "Shop PC ${state.pc} · ${state.route}"
     LinkState.Checking -> "Looking for the shop PC…"
-    LinkState.NotPaired -> "Scan the QR code on the PC to pair this phone."
+    LinkState.NotPaired -> "Open Connect phone on the PC, then scan its QR or type its code."
     is LinkState.Expired -> state.message
     is LinkState.Offline -> state.message
 }

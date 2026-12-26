@@ -78,12 +78,13 @@ private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy")
 private val CLOCK = DateTimeFormatter.ofPattern("h:mm a")
 
 @Composable
-fun OwnerScreen(container: AppContainer, onBack: () -> Unit, initialTab: Int = 0) {
+fun OwnerScreen(container: AppContainer, onBack: () -> Unit, initialTab: Int = 0, startInDemo: Boolean = false) {
     val account by container.ownerAccount.account.collectAsState()
-    var demo by rememberSaveable { mutableStateOf(false) }
+    var demo by rememberSaveable { mutableStateOf(startInDemo) }
     val acc = account
     when {
-        demo -> OwnerDashboard(container, container.sampleOwner, null, onBack, initialTab, onLeaveDemo = { demo = false })
+        demo -> OwnerDashboard(container, container.sampleOwner, null, onBack, initialTab,
+            onLeaveDemo = { if (startInDemo) onBack() else demo = false })
         acc == null -> OwnerSignInScreen(container, onBack, onDemo = { demo = true })
         acc.shops.isEmpty() -> NoShopScreen(container, acc, onBack)
         else -> OwnerDashboard(container, container.cloudOwner, acc, onBack, initialTab, onLeaveDemo = null)

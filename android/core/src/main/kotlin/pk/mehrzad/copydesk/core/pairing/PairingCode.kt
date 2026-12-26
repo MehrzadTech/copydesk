@@ -5,13 +5,26 @@ import java.net.URI
 /**
  * The pairing code the CopyDesk desktop shows as a QR: http://<pc-ip>:<port>/p/<key>.
  * Only private LAN addresses are accepted, so a photo can never be sent to the internet.
+ *
+ * After pairing, [key] holds this phone's own token from the PC (POST /pair), which lasts until
+ * the shop removes the phone. [pcId] lets the phone find the same PC again when its address
+ * changes; [pcName] and [shop] are for display.
  */
-data class PairingCode(val host: String, val port: Int, val key: String) {
+data class PairingCode(
+    val host: String,
+    val port: Int,
+    val key: String,
+    val pcId: String = "",
+    val pcName: String = "",
+    val shop: String = "",
+) {
     val baseUrl: String get() = "http://$host:$port"
     val statusUrl: String get() = "$baseUrl/s/$key"
     val uploadUrl: String get() = "$baseUrl/u/$key"
     val pageUrl: String get() = "$baseUrl/p/$key"
-    val display: String get() = "$host:$port"
+    val display: String get() = if (pcName.isNotBlank()) "$pcName ($host)" else "$host:$port"
+
+    fun movedTo(newHost: String, newPort: Int = port): PairingCode = copy(host = newHost, port = newPort)
 
     companion object {
         const val DEFAULT_PORT = 8765

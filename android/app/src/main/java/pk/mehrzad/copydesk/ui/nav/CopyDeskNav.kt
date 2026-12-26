@@ -12,6 +12,7 @@ import pk.mehrzad.copydesk.core.capture.JobKind
 import pk.mehrzad.copydesk.ui.screens.CameraScreen
 import pk.mehrzad.copydesk.ui.screens.CaptureHubScreen
 import pk.mehrzad.copydesk.ui.screens.HomeScreen
+import pk.mehrzad.copydesk.ui.screens.LoginScreen
 import pk.mehrzad.copydesk.ui.screens.OnboardingScreen
 import pk.mehrzad.copydesk.ui.screens.OwnerScreen
 import pk.mehrzad.copydesk.ui.screens.PairScreen
@@ -20,6 +21,8 @@ import pk.mehrzad.copydesk.ui.screens.SettingsScreen
 
 object Routes {
     const val ONBOARDING = "onboarding"
+    const val LOGIN = "login"
+    const val OWNER_DEMO = "owner_demo"
     const val HOME = "home"
     const val PAIR = "pair"
     const val HUB = "hub"
@@ -37,26 +40,40 @@ fun CopyDeskNav(container: AppContainer, start: String) {
         composable(Routes.ONBOARDING) {
             OnboardingScreen(onDone = {
                 container.prefs.onboarded = true
-                nav.navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true } }
+                val next = if (container.prefs.loginDone || container.ownerAccount.account.value != null) Routes.HOME else Routes.LOGIN
+                nav.navigate(next) { popUpTo(Routes.ONBOARDING) { inclusive = true } }
             })
+        }
+        composable(Routes.LOGIN) {
+            LoginScreen(
+                container = container,
+                onDone = {
+                    if (!nav.popBackStack(Routes.HOME, inclusive = false)) {
+                        nav.navigate(Routes.HOME) { popUpTo(Routes.LOGIN) { inclusive = true } }
+                    }
+                },
+                onSample = { nav.navigate(Routes.OWNER_DEMO) },
+            )
+        }
+        composable(Routes.OWNER_DEMO) {
+            OwnerScreen(container = container, onBack = { nav.popBackStack() }, startInDemo = true)
         }
         composable(Routes.HOME) {
             HomeScreen(
                 container = container,
-                onCapture = {
-                    if (container.prefs.pairing.value == null) nav.navigate(Routes.PAIR) else nav.navigate(Routes.HUB)
-                },
+                onConnect = { nav.navigate(Routes.PAIR) },
+                onJob = { kind -> nav.navigate(Routes.camera(kind)) },
+                onQueue = { nav.navigate(Routes.QUEUE) },
                 onOwner = { nav.navigate(Routes.OWNER) },
                 onSettings = { nav.navigate(Routes.SETTINGS) },
+                onSignIn = { nav.navigate(Routes.LOGIN) },
             )
         }
         composable(Routes.PAIR) {
             PairScreen(
                 container = container,
                 onBack = { nav.popBackStack() },
-                onPaired = {
-                    nav.navigate(Routes.HUB) { popUpTo(Routes.PAIR) { inclusive = true } }
-                },
+                onPaired = { nav.popBackStack() },
             )
         }
         composable(Routes.HUB) {
@@ -87,6 +104,7 @@ fun CopyDeskNav(container: AppContainer, start: String) {
                 container = container,
                 onBack = { nav.popBackStack() },
                 onPair = { nav.navigate(Routes.PAIR) },
+                onSignIn = { nav.navigate(Routes.LOGIN) },
             )
         }
         composable(Routes.OWNER) {

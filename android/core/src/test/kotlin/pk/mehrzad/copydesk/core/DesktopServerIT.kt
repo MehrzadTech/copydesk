@@ -50,4 +50,25 @@ class DesktopServerIT {
         assertTrue(client.status(wrong) is LinkStatus.Expired)
         assertTrue(client.upload(wrong, jpeg(), "front", "x") is SendOutcome.Expired)
     }
+
+    /** v0.3 desktop: the QR key, then the 6-digit code (COPYDESK_IT_CODE), each give a lasting token. */
+    @Test fun pairingGivesToken() {
+        assumeTrue("set COPYDESK_IT_PC to run", url != null)
+        val client = PcClient(PcClient.baseHttp())
+        val c = code()
+        val r = client.pair(c.host, c.port, c.key, null, "CopyDesk app · IT")
+        assertTrue("pair: $r", r is pk.mehrzad.copydesk.core.link.PairResult.Paired)
+        val tok = (r as pk.mehrzad.copydesk.core.link.PairResult.Paired).code
+        assertTrue(tok.key != c.key && tok.pcId.isNotBlank())
+        assertEquals(LinkStatus.Online("front"), client.status(tok))
+        assertEquals(SendOutcome.Sent(1), client.upload(tok, jpeg(), "front", "CopyDesk app · IT"))
+        val digits = System.getenv("COPYDESK_IT_CODE")
+        if (digits != null) {
+            val r2 = client.pair(c.host, c.port, null, digits, "Second phone")
+            assertTrue("code: $r2", r2 is pk.mehrzad.copydesk.core.link.PairResult.Paired)
+        }
+        val found = pk.mehrzad.copydesk.core.link.PcDiscovery(1200)
+            .discover(listOf(java.net.InetAddress.getByName("127.0.0.1")), allowLoopback = true)
+        assertTrue("discovery: $found", found.any { it.pcId == tok.pcId })
+    }
 }

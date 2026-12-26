@@ -4,7 +4,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import pk.mehrzad.copydesk.core.pairing.PairingCode
 import java.io.File
 import java.io.IOException
@@ -26,6 +29,16 @@ sealed interface SendOutcome {
     data class Expired(val message: String) : SendOutcome
 }
 
+/** Answer to POST /pair. */
+sealed interface PairResult {
+    /** Connected: [code] holds this phone's lasting token and the PC's id and name. */
+    data class Paired(val code: PairingCode) : PairResult
+    data class Refused(val message: String) : PairResult
+    /** An older desktop without /pair: the QR key itself is used. */
+    data object NotSupported : PairResult
+    data class Unreachable(val reason: String) : PairResult
+}
+
 /**
  * Client for the desktop phone server (desktop/app/devices/phone_server.py).
  * Blocking calls: run them off the main thread.
@@ -45,6 +58,38 @@ class PcClient(private val http: OkHttpClient) {
             }
         } catch (e: IOException) {
             LinkStatus.Unreachable(UNREACHABLE)
+        }
+    }
+
+    /**
+     * Exchanges the QR key ([key]) or the 6-digit [digits] shown on the PC for this phone's own token.
+     * [host] must be a shop-network address.
+     */
+    fun pair(host: String, port: Int, key: String?, digits: String?, deviceName: String): PairResult {
+        if (!PairingCode.isLanAddress(host) && host != "127.0.0.1") return PairResult.Refused("This address is outside the shop network.")
+        val payload = JsonObject().apply {
+            if (!key.isNullOrBlank()) addProperty("key", key)
+            if (!digits.isNullOrBlank()) addProperty("code", digits.filter { it.isDigit() })
+            addProperty("device_name", deviceName.take(40))
+        }
+        val req = Request.Builder().url("http://$host:$port/pair")
+            .post(payload.toString().toRequestBody(JSON)).build()
+        return try {
+            http.newCall(req).execute().use { r ->
+                val text = r.body?.string().orEmpty()
+                val obj = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
+                when {
+                    r.code == 404 -> PairResult.NotSupported
+                    r.isSuccessful && obj != null && obj.str("token").isNotBlank() -> {
+                        val token = obj.str("token")
+                        PairResult.Paired(PairingCode(host, obj.int("port") ?: port, token, obj.str("pc_id"), obj.str("name"), obj.str("shop")))
+                    }
+                    r.code == 429 -> PairResult.Refused(obj?.str("error")?.ifBlank { null } ?: "Too many wrong tries. Wait a minute.")
+                    else -> PairResult.Refused(obj?.str("error")?.ifBlank { null } ?: "The PC answered with error ${r.code}.")
+                }
+            }
+        } catch (e: IOException) {
+            PairResult.Unreachable(UNREACHABLE)
         }
     }
 
@@ -77,9 +122,16 @@ class PcClient(private val http: OkHttpClient) {
     }
 
     companion object {
-        const val EXPIRED = "The pairing code changed on the PC. Scan the new QR code."
+        const val EXPIRED = "The PC no longer knows this phone. Connect again: scan the QR or type the code shown in Connect phone."
         const val UNREACHABLE = "Can't reach the PC. Check the phone is on the shop Wi-Fi or hotspot and CopyDesk is open on the PC."
         private val JPEG = "image/jpeg".toMediaType()
+        private val JSON = "application/json".toMediaType()
+
+        private fun JsonObject.str(k: String): String =
+            get(k)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+
+        private fun JsonObject.int(k: String): Int? =
+            get(k)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
 
         fun uploadName(side: String) = "copydesk-${side.take(10)}-${System.currentTimeMillis()}.jpg"
 

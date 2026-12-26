@@ -45,7 +45,7 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Unit) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Unit, onSignIn: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val pairing by container.prefs.pairing.collectAsStateWithLifecycle()
     val link by container.link.state.collectAsStateWithLifecycle()
@@ -56,9 +56,10 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Un
     var note by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { container.link.check() }
+    val account by container.ownerAccount.account.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize().background(Cd.Bg)) {
-        BrandBar(title = "Settings", subtitle = "This phone", onBack = onBack)
+        BrandBar(title = "Settings and account", subtitle = "This phone", onBack = onBack)
         Column(
             Modifier
                 .weight(1f)
@@ -67,20 +68,37 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Un
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            CdCard(title = "Shop PC") {
+            val acc = account
+            CdCard(title = "Account") {
+                if (acc != null) {
+                    InfoRow("Signed in", acc.email)
+                    acc.selectedShop?.let { InfoRow("Shop", it.name) }
+                    CdButton("Sign out", {
+                        val token = acc.token
+                        container.ownerAccount.signOut()
+                        scope.launch(kotlinx.coroutines.Dispatchers.IO) { container.cloud.signOut(token) }
+                        note = "Signed out."
+                    }, Modifier.fillMaxWidth())
+                } else {
+                    Text("Not signed in. Sign in with Google to see your shop on this phone.", style = MaterialTheme.typography.bodySmall)
+                    CdButton("Login with Google", onSignIn, Modifier.fillMaxWidth(), Kind.Primary)
+                }
+            }
+            CdCard(title = "Connect to Desktop") {
                 LinkStatusLine(link)
                 val p = pairing
                 if (p != null) {
-                    InfoRow("Address", p.display)
+                    InfoRow("PC", p.display)
+                    if (p.shop.isNotBlank()) InfoRow("Shop", p.shop)
                     val at = container.prefs.pairedAt
-                    if (at > 0) InfoRow("Paired", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(at)))
+                    if (at > 0) InfoRow("Connected", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(at)))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CdButton("Test connection", { scope.launch { container.link.check() } }, Modifier.weight(1f))
-                        CdButton("Pair again", onPair, Modifier.weight(1f))
+                        CdButton("Connect again", onPair, Modifier.weight(1f))
                     }
-                    CdButton("Unpair this phone", { confirmUnpair = true }, Modifier.fillMaxWidth(), Kind.Danger)
+                    CdButton("Disconnect this phone", { confirmUnpair = true }, Modifier.fillMaxWidth(), Kind.Danger)
                 } else {
-                    CdButton("Pair with the shop PC", onPair, Modifier.fillMaxWidth(), Kind.Primary)
+                    CdButton("Connect to Desktop", onPair, Modifier.fillMaxWidth(), Kind.Primary)
                 }
             }
             CdCard(title = "Capture") {
@@ -138,16 +156,16 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Un
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
-            title = { Text("Unpair this phone?") },
-            text = { Text("Photos not yet sent will be deleted. You can pair again any time by scanning the QR code on the PC.") },
+            title = { Text("Disconnect this phone?") },
+            text = { Text("Photos not yet sent will be deleted. You can connect again any time from Connect phone on the PC. Remove the phone there too if it won't be used again.") },
             confirmButton = {
                 TextButton(onClick = {
                     container.queue.discardUnsent()
                     container.files.purgeAll()
                     container.link.unpair()
                     confirmUnpair = false
-                    note = "Phone unpaired."
-                }) { Text("Unpair", color = Cd.Bad) }
+                    note = "Phone disconnected."
+                }) { Text("Disconnect", color = Cd.Bad) }
             },
             dismissButton = { TextButton(onClick = { confirmUnpair = false }) { Text("Cancel") } },
             containerColor = Color.White,

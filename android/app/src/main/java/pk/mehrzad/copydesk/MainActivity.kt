@@ -30,7 +30,12 @@ class MainActivity : ComponentActivity() {
         )
 
         val container = (application as CopyDeskApp).container
-        val start = if (container.prefs.onboarded) "home" else "onboarding"
+        val signedIn = container.ownerAccount.account.value != null
+        val start = when {
+            !container.prefs.onboarded -> "onboarding"
+            !signedIn && !container.prefs.loginDone -> "login"
+            else -> "home"
+        }
         ready = true
 
         setContent {

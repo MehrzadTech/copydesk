@@ -30,21 +30,33 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import pk.mehrzad.copydesk.AppContainer
 import pk.mehrzad.copydesk.BuildConfig
+import pk.mehrzad.copydesk.core.capture.JobKind
 import pk.mehrzad.copydesk.core.queue.SendState
+import pk.mehrzad.copydesk.link.LinkState
+import pk.mehrzad.copydesk.ui.components.CdButton
 import pk.mehrzad.copydesk.ui.components.CdCard
+import pk.mehrzad.copydesk.ui.components.Kind
 import pk.mehrzad.copydesk.ui.components.StatusChip
 import pk.mehrzad.copydesk.ui.components.Tile
 import pk.mehrzad.copydesk.ui.theme.Cd
 
+/**
+ * Home after sign-in: Connect to Desktop first (the PC link and its state), then every module of
+ * the app. A capture module opens Connect to Desktop first when no PC is connected.
+ */
 @Composable
 fun HomeScreen(
     container: AppContainer,
-    onCapture: () -> Unit,
+    onConnect: () -> Unit,
+    onJob: (JobKind) -> Unit,
+    onQueue: () -> Unit,
     onOwner: () -> Unit,
     onSettings: () -> Unit,
+    onSignIn: () -> Unit,
 ) {
     val link by container.link.state.collectAsStateWithLifecycle()
     val pairing by container.prefs.pairing.collectAsStateWithLifecycle()
+    val account by container.ownerAccount.account.collectAsStateWithLifecycle()
     val items by container.queue.items.collectAsStateWithLifecycle()
     val unsent = items.count { it.state != SendState.SENT }
 
@@ -66,10 +78,19 @@ fun HomeScreen(
         ) {
             Column(Modifier.weight(1f)) {
                 Text("CopyDesk", color = Color.White, style = MaterialTheme.typography.headlineSmall)
-                Text("Mehrzad Technologies", color = Cd.SideSub, style = MaterialTheme.typography.bodySmall)
+                val acc = account
+                Text(
+                    when {
+                        acc == null -> "Not signed in"
+                        acc.selectedShop != null -> "${acc.selectedShop!!.name} · ${acc.email}"
+                        else -> acc.email
+                    },
+                    color = Cd.SideSub,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
             IconButton(onClick = onSettings) {
-                Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Cd.SideText)
+                Icon(Icons.Filled.Settings, contentDescription = "Settings and account", tint = Cd.SideText)
             }
         }
         Column(
@@ -79,23 +100,60 @@ fun HomeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            CdCard(title = "Shop PC") {
+            CdCard(title = "Connect to Desktop") {
                 LinkStatusLine(link)
+                val p = pairing
+                if (p != null && p.shop.isNotBlank()) {
+                    Text(p.shop, style = MaterialTheme.typography.bodySmall)
+                }
+                when (link) {
+                    is LinkState.Online -> CdButton("Manage connection", onConnect, Modifier.fillMaxWidth())
+                    LinkState.Checking -> Unit
+                    else -> CdButton(
+                        if (p == null) "Connect to Desktop" else "Connect again",
+                        onConnect,
+                        Modifier.fillMaxWidth(),
+                        Kind.Primary,
+                    )
+                }
             }
-            Text("Pick a mode", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+            if (account == null) {
+                CdCard {
+                    Text("Sign in with Google to see your shop's day and licence on this phone.", style = MaterialTheme.typography.bodyMedium)
+                    CdButton("Login with Google", onSignIn, Modifier.fillMaxWidth())
+                }
+            }
+            Text("Capture for the PC", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+            JobKind.entries.forEach { kind ->
+                Tile(
+                    emoji = kind.emoji,
+                    title = kind.title,
+                    sub = kind.subtitle,
+                    onClick = { if (pairing == null) onConnect() else onJob(kind) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Tile(
-                emoji = "\uD83D\uDCF7",
-                title = "Capture mode",
-                sub = if (pairing == null) "Pair with the PC, then shoot cards and pages" else "Cards, pages and photos for the PC",
-                onClick = onCapture,
+                emoji = "\uD83D\uDCE4",
+                title = "Send queue",
+                sub = if (unsent > 0) "$unsent photo${if (unsent == 1) "" else "s"} waiting for the PC" else "Every photo has reached the PC",
+                onClick = onQueue,
                 modifier = Modifier.fillMaxWidth(),
-                badge = if (unsent > 0) { { StatusChip("$unsent unsent", Cd.Warn) } } else null,
+                badge = if (unsent > 0) { { StatusChip("$unsent", Cd.Warn) } } else null,
             )
+            Text("Shop", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
             Tile(
                 emoji = "\uD83D\uDCCA",
-                title = "Owner mode",
+                title = "Owner dashboard",
                 sub = "Today's jobs, cash, udhaar and licence",
                 onClick = onOwner,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Tile(
+                emoji = "\u2699\uFE0F",
+                title = "Settings and account",
+                sub = "Phone name, auto-capture, connection, sign out",
+                onClick = onSettings,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))

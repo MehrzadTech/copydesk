@@ -26,18 +26,27 @@ class Prefs(context: Context) {
 
     val pairedAt: Long get() = sp.getLong(K_PAIRED_AT, 0L)
 
+    /** True once the person signed in with Google or chose to use the app without signing in. */
+    var loginDone: Boolean
+        get() = sp.getBoolean(K_LOGIN_DONE, false)
+        set(v) = sp.edit().putBoolean(K_LOGIN_DONE, v).apply()
+
     fun savePairing(code: PairingCode) {
         sp.edit()
             .putString(K_HOST, code.host)
             .putInt(K_PORT, code.port)
             .putString(K_KEY, code.key)
+            .putString(K_PC_ID, code.pcId)
+            .putString(K_PC_NAME, code.pcName)
+            .putString(K_SHOP, code.shop)
             .putLong(K_PAIRED_AT, System.currentTimeMillis())
             .apply()
         _pairing.value = code
     }
 
     fun clearPairing() {
-        sp.edit().remove(K_HOST).remove(K_PORT).remove(K_KEY).remove(K_PAIRED_AT).apply()
+        sp.edit().remove(K_HOST).remove(K_PORT).remove(K_KEY).remove(K_PC_ID).remove(K_PC_NAME).remove(K_SHOP)
+            .remove(K_PAIRED_AT).apply()
         _pairing.value = null
     }
 
@@ -55,7 +64,8 @@ class Prefs(context: Context) {
     private fun readPairing(): PairingCode? {
         val host = sp.getString(K_HOST, null) ?: return null
         val key = sp.getString(K_KEY, null) ?: return null
-        return PairingCode(host, sp.getInt(K_PORT, PairingCode.DEFAULT_PORT), key)
+        return PairingCode(host, sp.getInt(K_PORT, PairingCode.DEFAULT_PORT), key, sp.getString(K_PC_ID, "").orEmpty(),
+            sp.getString(K_PC_NAME, "").orEmpty(), sp.getString(K_SHOP, "").orEmpty())
     }
 
     companion object {
@@ -64,6 +74,10 @@ class Prefs(context: Context) {
         private const val K_PORT = "pc_port"
         private const val K_KEY = "pc_key"
         private const val K_PAIRED_AT = "paired_at"
+        private const val K_PC_ID = "pc_id"
+        private const val K_PC_NAME = "pc_name"
+        private const val K_SHOP = "pc_shop"
+        private const val K_LOGIN_DONE = "login_done"
         private const val K_AUTO = "auto_capture"
         private const val K_NAME = "phone_name"
 
