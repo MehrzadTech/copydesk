@@ -1,5 +1,9 @@
 package pk.mehrzad.copydesk.ui.screens
 
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.FilterChip
+import android.net.Uri
+import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -42,6 +46,7 @@ import pk.mehrzad.copydesk.AppContainer
 import pk.mehrzad.copydesk.core.owner.AdminOrder
 import pk.mehrzad.copydesk.core.owner.AdminOverview
 import pk.mehrzad.copydesk.core.owner.AdminShop
+import pk.mehrzad.copydesk.core.owner.IssuedKey
 import pk.mehrzad.copydesk.core.owner.CloudException
 import pk.mehrzad.copydesk.ui.components.Banner
 import pk.mehrzad.copydesk.ui.components.BrandBar
@@ -71,7 +76,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
     var loading by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Pair<AdminOrder, Boolean>?>(null) }
     var monthsFor by remember { mutableStateOf<Pair<AdminShop, Boolean>?>(null) } // shop, issue (false = renew)
-    var key by remember { mutableStateOf<Pair<String, String>?>(null) } // shop name, key
+    var key by remember { mutableStateOf<IssuedKey?>(null) }
 
     fun load() {
         val t = token ?: return
@@ -136,7 +141,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                 if (orders.isEmpty() && !loading) Text("No payments are waiting for a check.", style = MaterialTheme.typography.bodyMedium)
                 orders.forEach { o ->
                     CdCard(title = o.shopName, sub = o.shopId) {
-                        Text("${o.packageName} · ${o.periodLabel} · Rs ${"%,d".format(o.amount)}", style = MaterialTheme.typography.titleSmall)
+                        Text("${o.packageName} · ${o.periodLabel} · ${o.pcs} PC${if (o.pcs > 1) "s" else ""} · Rs ${"%,d".format(o.amount)}", style = MaterialTheme.typography.titleSmall)
                         Text("${METHOD[o.method] ?: o.method} · ref ${o.reference}", style = MaterialTheme.typography.bodyMedium)
                         Text("${o.ownerEmail} · ${o.createdAt.replace('T', ' ').take(16)} UTC", style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -160,7 +165,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                             }
                         }
                         if (s.licenceId != null) {
-                            Text(if (s.activated) "PC activated" + (s.lastCheckin?.let { " · seen ${it.take(10)}" } ?: "") else "PC not activated yet",
+                            Text("${s.pcsUsed} of ${s.pcs} PC${if (s.pcs > 1) "s" else ""} activated" + (s.lastCheckin?.let { " · seen ${it.take(10)}" } ?: ""),
                                 style = MaterialTheme.typography.bodySmall)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -168,11 +173,12 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                                 CdButton("Issue licence", { monthsFor = s to true }, Modifier.weight(1f), Kind.Primary)
                             } else {
                                 CdButton("Renew", { monthsFor = s to false }, Modifier.weight(1f))
+                                CdButton("Extra key", { monthsFor = s to true }, Modifier.weight(1f))
                             }
                         }
                     }
                 }
-                Text("Add shops, PC changes and prices: copydesk.mehrzad.pk/admin", style = MaterialTheme.typography.bodySmall)
+                Text("Client records, key log, freeing a PC, prices and rules: copydesk.mehrzad.pk/admin", style = MaterialTheme.typography.bodySmall)
             }
             Text(" ", modifier = Modifier.navigationBarsPadding())
         }
@@ -184,7 +190,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
             title = { Text(if (approve) "Approve this payment?" else "Reject this payment?") },
             text = {
                 Text(
-                    if (approve) "${o.shopName}: ${o.packageName}, ${o.periodLabel}, Rs ${"%,d".format(o.amount)}. Check that reference ${o.reference} reached your ${METHOD[o.method] ?: o.method} account first."
+                    if (approve) "${o.shopName}: ${o.packageName}, ${o.periodLabel}, ${o.pcs} PC(s), Rs ${"%,d".format(o.amount)}. Check that reference ${o.reference} reached your ${METHOD[o.method] ?: o.method} account first."
                     else "The owner sees \"No payment found with this reference\" on My account.",
                 )
             },
@@ -200,10 +206,32 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
     }
 
     monthsFor?.let { (s, issue) ->
+        var pcs by remember(s.id) { mutableIntStateOf(s.pcs.coerceAtLeast(1)) }
+        var reason by remember(s.id) { mutableStateOf(if (s.licenceId != null && s.status != "revoked") "extra" else "new") }
         AlertDialog(
             onDismissRequest = { monthsFor = null },
-            title = { Text(if (issue) "New licence for ${s.name}" else "Renew ${s.name}") },
-            text = { Text(if (issue) "How long should the licence run? You get an activation key for the shop." else "How much time to add? The PC picks it up at its next check-in.") },
+            title = { Text(if (issue) "Key for ${s.name}" else "Renew ${s.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (issue) "Pick the PCs and the time. The key is made at once, logged, and shows on the shop's My account and phone app."
+                        else "How much time to add? The PC picks it up at its next check-in.",
+                    )
+                    if (issue) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("PCs", modifier = Modifier.weight(1f))
+                            TextButton(onClick = { if (pcs > 1) pcs-- }) { Text("−") }
+                            Text("$pcs", fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { if (pcs < 20) pcs++ }) { Text("+") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("new" to "New", "extra" to "Extra", "free" to "Free", "replacement" to "Replace").forEach { (id, label) ->
+                                FilterChip(selected = reason == id, onClick = { reason = id }, label = { Text(label, fontSize = 12.sp) })
+                            }
+                        }
+                    }
+                }
+            },
             confirmButton = {
                 Row {
                     listOf(1, 3, 12).forEach { m ->
@@ -213,8 +241,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
                                 val t = token
                                 if (t != null) scope.launch {
                                     try {
-                                        val k = withContext(Dispatchers.IO) { container.cloud.issueLicence(t, s.id, m) }
-                                        key = s.name to k
+                                        key = withContext(Dispatchers.IO) { container.cloud.issueLicence(t, s.id, m, pcs, reason) }
                                         load()
                                     } catch (e: CloudException) {
                                         error = e.message
@@ -234,22 +261,34 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOwner: () -> Unit
         )
     }
 
-    key?.let { (name, k) ->
+    key?.let { k ->
         AlertDialog(
             onDismissRequest = { key = null },
-            title = { Text("Activation key for $name") },
+            title = { Text("Key for ${k.shopName.ifBlank { "the shop" }}") },
             text = {
-                Column {
-                    Text(k, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("Send it to the shop once; it can't be shown again.", style = MaterialTheme.typography.bodySmall)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(k.key, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("${k.pcs} PC${if (k.pcs > 1) "s" else ""}" + (if (k.validUntil.isNotBlank()) " · until ${k.validUntil}" else ""), style = MaterialTheme.typography.bodySmall)
+                    Text("It also shows on the shop's My account and in their phone app.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("CopyDesk key", k))
-                    key = null
-                    info = "Key copied."
-                }) { Text("Copy and close") }
+                Row {
+                    k.whatsAppUrl()?.let { url ->
+                        TextButton(onClick = {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } catch (e: android.content.ActivityNotFoundException) {
+                                info = "WhatsApp isn't installed. Use Copy."
+                            }
+                        }) { Text("WhatsApp") }
+                    }
+                    TextButton(onClick = {
+                        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("CopyDesk key", k.key))
+                        key = null
+                        info = "Key copied."
+                    }) { Text("Copy and close") }
+                }
             },
             containerColor = Color.White,
         )

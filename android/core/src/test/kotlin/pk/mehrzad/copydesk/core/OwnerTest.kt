@@ -29,7 +29,7 @@ class OwnerTest {
         assertFalse(Regex("\\d{5}-?\\d{7}-?\\d").containsMatchIn(text))
         assertTrue(s.jobs.isNotEmpty())
         assertEquals(s.jobs.count { it.status.name != "CANCELLED" }, s.totals.jobs)
-        assertTrue(s.alerts.any { it.title.contains("Licence") })
+        assertTrue(s.alerts.any { it.title.contains("Licence") || it.title.startsWith("Expiring") })
     }
 
     @Test fun money() {

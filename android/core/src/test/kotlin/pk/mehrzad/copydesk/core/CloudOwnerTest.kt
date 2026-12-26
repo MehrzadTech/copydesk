@@ -89,7 +89,7 @@ class CloudOwnerTest {
         assertEquals(350L, s.jobs[1].due)
         assertEquals("Al-Noor Academy", s.udhaar.single().displayName)
         assertEquals(LicenceState.VALID, s.licence.state(today))
-        assertTrue(s.alerts.any { it.title == "Licence renews soon" })
+        assertEquals(5, s.licence.warnDays)
         assertEquals(DeviceKind.DESKTOP, s.licence.devices[0].kind)
         assertEquals(12, s.licence.devices[0].lastSeen!!.hour) // 07:30 UTC is 12:30 in Karachi
         assertEquals(12, s.syncedAt!!.hour)
@@ -151,7 +151,7 @@ class CloudAdminTest {
                 org.junit.Assert.assertEquals(403, e.status)
             }
             s.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"licence_id":"lic_1","activation_key":"AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"}"""))
-            org.junit.Assert.assertEquals("AAAAA-BBBBB-CCCCC-DDDDD-EEEEE", api.issueLicence("cds_x", "JAC-0001", 12))
+            org.junit.Assert.assertEquals("AAAAA-BBBBB-CCCCC-DDDDD-EEEEE", api.issueLicence("cds_x", "JAC-0001", 12).key)
             org.junit.Assert.assertEquals("/v1/admin/licences", s.takeRequest().let { (1..4).fold(it) { _, _ -> s.takeRequest() } }.path)
         }
     }

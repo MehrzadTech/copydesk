@@ -122,6 +122,24 @@ class PcClient(private val http: OkHttpClient) {
         }
     }
 
+    /** The owner's phone sends an activation key to this PC, which activates online with it. */
+    fun sendActivationKey(code: PairingCode, key: String): Pair<Boolean, String> {
+        val body = JsonObject().apply { addProperty("activation_key", key) }.toString().toRequestBody(JSON)
+        val req = Request.Builder().url("${code.baseUrl}/a/${code.key}").post(body).build()
+        return try {
+            http.newCall(req).execute().use { r ->
+                val text = r.body?.string().orEmpty()
+                when {
+                    r.code == 404 -> false to "Update CopyDesk on the PC to activate it from the phone."
+                    r.code == 403 -> false to EXPIRED
+                    else -> (r.isSuccessful && jsonBool(text, "ok") == true) to (jsonString(text, "message") ?: "The PC answered ${r.code}.")
+                }
+            }
+        } catch (e: IOException) {
+            false to UNREACHABLE
+        }
+    }
+
     companion object {
         const val EXPIRED = "The PC no longer knows this phone. Connect again: scan the QR or type the code shown in Connect phone."
         const val UNREACHABLE = "Can't reach the PC. Check the phone is on the shop Wi-Fi or hotspot and CopyDesk is open on the PC."

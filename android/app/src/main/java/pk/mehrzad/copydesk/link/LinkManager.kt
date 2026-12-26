@@ -190,6 +190,17 @@ class LinkManager(context: Context, private val prefs: Prefs) {
         _state.value = LinkState.NotPaired
     }
 
+    /** The owner's phone sends an activation key to the connected shop PC, which activates online. */
+    suspend fun sendActivationKey(key: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val code = prefs.pairing.value ?: return@withContext false to "This phone isn't connected to a shop PC yet."
+        var last = false to PcClient.UNREACHABLE
+        for (r in routes()) {
+            last = r.client.sendActivationKey(code, key)
+            if (last.second != PcClient.UNREACHABLE) return@withContext last
+        }
+        last
+    }
+
     /** Called by the send queue for each photo. */
     suspend fun upload(item: QueueItem): SendOutcome = withContext(Dispatchers.IO) {
         val code = prefs.pairing.value ?: return@withContext SendOutcome.Failed("This phone isn't paired with a PC. Scan the QR on the PC.")

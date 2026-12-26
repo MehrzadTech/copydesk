@@ -42,7 +42,7 @@ class SampleOwnerRepository : OwnerRepository {
         )
         val licence = LicenceInfo(
             plan = Plan.COUNTER,
-            validUntil = today.plusDays(12),
+            validUntil = today.plusDays(4),
             graceDays = 15,
             devices = listOf(
                 DeviceInfo("Counter PC", DeviceKind.DESKTOP, LocalDateTime.of(today, LocalTime.of(12, 35))),

@@ -102,7 +102,7 @@ private fun OwnerSignInScreen(container: AppContainer, onBack: () -> Unit, onDem
     Column(Modifier.fillMaxSize().background(Cd.Bg)) {
         BrandBar(title = "Owner mode", subtitle = "Sign in to see your shop", onBack = onBack)
         if (!configured) Banner("Google sign-in isn't set up in this build yet. You can try owner mode with sample data.")
-        error?.let { Banner(it, bad = true) }
+        error?.let { Banner(it.removePrefix("✓ "), bad = !it.startsWith("✓ ")) }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -146,6 +146,11 @@ private fun OwnerSignInScreen(container: AppContainer, onBack: () -> Unit, onDem
                     enabled = configured && !busy,
                 )
             }
+            EmailSignInCard(
+                container,
+                onSignedIn = { container.ownerAccount.save(it) },
+                onMessage = { text, bad -> error = text?.let { if (bad) it else "✓ $it" } },
+            )
             CdButton("Try it with sample data", onClick = onDemo, modifier = Modifier.fillMaxWidth())
         }
     }
@@ -237,6 +242,29 @@ private fun OwnerDashboard(
         }
     }
     val tabs = listOf("Today", "Jobs", "Udhaar", "Licence")
+    val context = LocalContext.current
+    var note by remember { mutableStateOf<String?>(null) }
+    var renew by remember { mutableStateOf(false) }
+    val actions = LicenceActions(
+        onCopy = { key ->
+            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("CopyDesk key", key))
+            note = "Key copied."
+        },
+        onSendToPc = { key ->
+            note = "Sending the key to the shop PC…"
+            scope.launch {
+                val (ok, text) = container.link.sendActivationKey(key)
+                note = if (ok) "✓ $text" else text
+                if (ok) reload++
+            }
+        },
+        onRenew = if (acc != null && !repo.isSample) ({ renew = true }) else null,
+        pcPaired = container.prefs.pairing.value != null,
+    )
+    if (renew && acc != null && shopId != null) {
+        RenewDialog(container, acc.token, shopId, snap?.licence?.pcs ?: 1, onClose = { msg -> renew = false; if (msg != null) note = "✓ $msg" })
+    }
 
     Column(Modifier.fillMaxSize().background(Cd.Bg)) {
         BrandBar(
@@ -276,6 +304,7 @@ private fun OwnerDashboard(
             else if (!s.hasData) Banner("The shop PC hasn't sent anything for today yet. It sends every 15 minutes when online.")
         }
         error?.let { Banner(it, bad = true) }
+        note?.let { Banner(it.removePrefix("✓ "), bad = !it.startsWith("✓ ") && !it.endsWith("…") && it != "Key copied.") }
         TabRow(
             selectedTabIndex = tab,
             containerColor = Color.White,
@@ -312,7 +341,7 @@ private fun OwnerDashboard(
                 0 -> todayTab(s)
                 1 -> jobsTab(s)
                 2 -> udhaarTab(s)
-                else -> licenceTab(s, today)
+                else -> licenceTab(s, today, actions)
             }
             item {
                 Text(
@@ -437,9 +466,47 @@ private fun androidx.compose.foundation.lazy.LazyListScope.udhaarTab(s: OwnerSna
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.licenceTab(s: OwnerSnapshot, today: LocalDate) {
+/** What the Licence tab can do: copy a key, send it to the connected shop PC, renew or add PCs. */
+class LicenceActions(
+    val onCopy: (String) -> Unit,
+    val onSendToPc: (String) -> Unit,
+    val onRenew: (() -> Unit)?,
+    val pcPaired: Boolean,
+)
+
+private fun androidx.compose.foundation.lazy.LazyListScope.licenceTab(s: OwnerSnapshot, today: LocalDate, actions: LicenceActions) {
     val l = s.licence
     val state = l.state(today)
+    s.keys.forEach { k ->
+        item {
+            CdCard(
+                title = "${k.plan.label} · ${k.pcs} PC${if (k.pcs > 1) "s" else ""}",
+                sub = "Until ${k.validUntil.format(DAY)} · ${k.pcsUsed} of ${k.pcs} PCs activated",
+            ) {
+                k.expiryLine(l.warnDays)?.let { Text(it, color = Cd.Warn, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold) }
+                k.activationKey?.let { key ->
+                    Text("Activation key", style = MaterialTheme.typography.bodySmall)
+                    Text(key, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Cd.Text)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CdButton("Copy", onClick = { actions.onCopy(key) })
+                        if (k.pcsUsed < k.pcs) {
+                            CdButton("Send to shop PC", onClick = { actions.onSendToPc(key) }, kind = Kind.Primary, enabled = actions.pcPaired)
+                        }
+                    }
+                    if (k.pcsUsed < k.pcs && !actions.pcPaired) {
+                        Text("Connect this phone to the shop PC (Home › Connect to Desktop) to activate it from here, or type the key on the PC.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (k.pcsUsed >= k.pcs) {
+                    Text("All PC places are in use. Add PCs with Renew, or ask Mehrzad Technologies to free a replaced PC.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+    actions.onRenew?.let { renew ->
+        item { CdButton("Renew or add PCs", onClick = renew, modifier = Modifier.fillMaxWidth(), kind = Kind.Primary) }
+    }
     item {
         CdCard(
             title = "${l.plan.label} plan",
@@ -457,13 +524,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.licenceTab(s: OwnerSn
                 "${kotlin.math.abs(left)}",
                 if (left > 15) Cd.Text else Cd.Warn,
             )
+            InfoRow("PCs on this licence", "${l.pcs}")
             InfoRow("Grace period", "${l.graceDays} days")
             l.lastCheckIn?.let { InfoRow("PC last checked the licence", if (it.toLocalDate() == today) "today ${it.format(CLOCK)}" else it.format(DAY)) }
-            Text("Renew on the CopyDesk website. Renewal needs internet; the shop PC keeps working through the grace period.", style = MaterialTheme.typography.bodySmall)
+            Text("Renew here or on copydesk.mehrzad.pk. The shop PC picks up a renewal within a few hours of being online and keeps working through the grace period.", style = MaterialTheme.typography.bodySmall)
         }
     }
     item {
-        CdCard(title = "Devices on this licence", sub = "1 PC, up to 2 capture phones, 1 owner phone") {
+        CdCard(title = "Devices on this licence", sub = "${l.pcs} PC${if (l.pcs > 1) "s" else ""}, up to 2 capture phones each, owner phones") {
             l.devices.forEach { d ->
                 InfoRow(
                     "${d.name} · ${d.kind.label}",

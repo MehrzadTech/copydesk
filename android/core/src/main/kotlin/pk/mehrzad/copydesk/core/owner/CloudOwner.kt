@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
  * last snapshot. Customer data arrives only if the owner switched ledger sync on at the PC.
  */
 class CloudException(message: String, val status: Int = 0, val code: String = "") : Exception(message) {
-    val signedOut: Boolean get() = status == 401
+    val signedOut: Boolean get() = status == 401 && code !in setOf("wrong_password", "bad_token", "expired", "email_not_verified")
     val notSetUp: Boolean get() = code == "google_not_configured"
 }
 
@@ -42,6 +42,40 @@ data class CloudSession(
     val shops: List<CloudShop>,
     /** True when the server lists this Google email as a CopyDesk admin (Mehrzad Technologies). */
     val isAdmin: Boolean = false,
+    val emailVerified: Boolean = true,
+)
+
+/** A package from the cloud price list, with the price of each extra PC. */
+data class CloudPackage(
+    val id: String, val name: String,
+    val month: Long, val quarter: Long, val year: Long,
+    val extraMonth: Long, val extraQuarter: Long, val extraYear: Long,
+) {
+    fun base(period: String): Long = when (period) { "month" -> month; "quarter" -> quarter; else -> year }
+    fun extra(period: String): Long = when (period) { "month" -> extraMonth; "quarter" -> extraQuarter; else -> extraYear }
+    /** Total for [pcs] PCs, or 0 when the period isn't offered. */
+    fun price(period: String, pcs: Int): Long {
+        val b = base(period)
+        if (b <= 0) return 0
+        if (pcs <= 1) return b
+        val e = extra(period)
+        return if (e > 0) b + (pcs - 1) * e else 0
+    }
+}
+
+data class CloudPlans(val packages: List<CloudPackage>, val methods: List<String>, val paymentDetails: String, val maxPcs: Int,
+                      val warnDays: Int, val graceDays: Int)
+
+/** A key just made by the admin, with what's needed to send it to the shop on WhatsApp. */
+data class IssuedKey(val key: String, val shopName: String, val shopPhone: String, val validUntil: String, val pcs: Int) {
+    fun whatsAppText(): String = "Assalam o Alaikum. Your CopyDesk activation key for $shopName ($pcs PC${if (pcs > 1) "s" else ""}, until $validUntil):\n$key\n" +
+        "On the shop PC: Settings > Licence and updates > Activation key > Activate online. It also shows on copydesk.mehrzad.pk (My account) and in the CopyDesk phone app."
+    fun whatsAppUrl(): String? = shopPhone.takeIf { it.isNotBlank() }?.let { "https://wa.me/$it?text=" + java.net.URLEncoder.encode(whatsAppText(), "UTF-8").replace("+", "%20") }
+}
+
+data class AdminClient(
+    val id: String, val name: String, val city: String, val phone: String, val ownerEmail: String, val ownerName: String,
+    val validUntil: String?, val pcs: Int, val pcsUsed: Int, val paidTotal: Long, val pending: Int, val lastCheckin: String?,
 )
 
 /** Admin view (Mehrzad Technologies only; the server checks the Google email on every call). */
@@ -61,6 +95,7 @@ data class AdminOrder(
     val status: String,
     val note: String,
     val createdAt: String,
+    val pcs: Int = 1,
 ) {
     val periodLabel: String get() = when (period) { "month" -> "1 month"; "quarter" -> "3 months"; "year" -> "1 year"; else -> period }
 }
@@ -76,6 +111,8 @@ data class AdminShop(
     val status: String?,
     val activated: Boolean,
     val lastCheckin: String?,
+    val pcs: Int = 1,
+    val pcsUsed: Int = 0,
 )
 
 class CloudApi(
@@ -94,21 +131,68 @@ class CloudApi(
             addProperty("id_token", idToken)
             addProperty("device_name", deviceName.take(60))
         }
-        val o = call("POST", "/v1/auth/google", body, null)
-        return CloudSession(
-            token = o.str("token"),
-            email = o.obj("account").str("email"),
-            name = o.obj("account").str("name"),
-            shops = shops(o.arr("shops")),
-            isAdmin = o.obj("account").bool("is_admin"),
+        return session(call("POST", "/v1/auth/google", body, null))
+    }
+
+    /** Email and password sign-in. */
+    fun signInWithPassword(email: String, password: String, deviceName: String): CloudSession =
+        session(call("POST", "/v1/auth/login", JsonObject().apply {
+            addProperty("email", email.trim())
+            addProperty("password", password)
+            addProperty("device_name", deviceName.take(60))
+        }, null))
+
+    /** Makes an account with email and password; the server emails a link to confirm the address. */
+    fun register(email: String, password: String, name: String, deviceName: String): CloudSession =
+        session(call("POST", "/v1/auth/register", JsonObject().apply {
+            addProperty("email", email.trim())
+            addProperty("password", password)
+            addProperty("name", name.trim())
+            addProperty("device_name", deviceName.take(60))
+        }, null))
+
+    /** Asks for a password reset link by email. Returns the line to show. */
+    fun forgotPassword(email: String): String =
+        call("POST", "/v1/auth/forgot", JsonObject().apply { addProperty("email", email.trim()) }, null).str("message")
+
+    private fun session(o: JsonObject): CloudSession = CloudSession(
+        token = o.str("token"),
+        email = o.obj("account").str("email"),
+        name = o.obj("account").str("name"),
+        shops = shops(o.arr("shops")),
+        isAdmin = o.obj("account").bool("is_admin"),
+        emailVerified = o.obj("account").el("email_verified")?.let { o.obj("account").bool("email_verified") } ?: true,
+    )
+
+    /** Prices, payment methods and licence timing. */
+    fun plans(): CloudPlans {
+        val o = call("GET", "/v1/plans", null, null)
+        val r = o.obj("rules")
+        return CloudPlans(
+            packages = o.arr("packages")?.map { e ->
+                val k = e.asJsonObject
+                CloudPackage(k.str("id"), k.str("name"), k.long("month"), k.long("quarter"), k.long("year"),
+                    k.long("extra_month"), k.long("extra_quarter"), k.long("extra_year"))
+            } ?: emptyList(),
+            methods = o.arr("payment_methods")?.map { it.asString } ?: emptyList(),
+            paymentDetails = o.str("payment_details"),
+            maxPcs = o.int("max_pcs").takeIf { it > 0 } ?: 20,
+            warnDays = r.el("warn_days")?.asInt ?: 5,
+            graceDays = r.el("grace_days")?.asInt ?: 3,
         )
     }
+
+    /** Reports a payment for checking. Returns the server's thank-you line. */
+    fun placeOrder(token: String, shopId: String, packageId: String, period: String, pcs: Int, method: String, reference: String): String =
+        call("POST", "/v1/owner/shops/$shopId/orders", JsonObject().apply {
+            addProperty("package", packageId); addProperty("period", period); addProperty("pcs", pcs)
+            addProperty("method", method); addProperty("reference", reference.trim())
+        }, token).str("message")
 
     /** Current account and shops (also tells whether the session still works). */
     fun me(token: String): CloudSession {
         val o = call("GET", "/v1/owner/me", null, token)
-        return CloudSession(token, o.obj("account").str("email"), o.obj("account").str("name"), shops(o.arr("shops")),
-            o.obj("account").bool("is_admin"))
+        return session(o.apply { addProperty("token", token) })
     }
 
     // ---- admin (Mehrzad Technologies)
@@ -121,26 +205,38 @@ class CloudApi(
         call("GET", "/v1/admin/orders?status=$status", null, token).arr("orders")?.map { e ->
             val x = e.asJsonObject
             AdminOrder(x.str("id"), x.str("shop_id"), x.str("shop_name"), x.str("city"), x.str("email"), x.str("package"),
-                x.str("period"), x.long("amount"), x.str("method"), x.str("reference"), x.str("status"), x.str("note"), x.str("created_at"))
+                x.str("period"), x.long("amount"), x.str("method"), x.str("reference"), x.str("status"), x.str("note"), x.str("created_at"),
+                x.int("pcs").coerceAtLeast(1))
         } ?: emptyList()
 
     /** Approves (extends the licence) or rejects a payment. Returns the server's line for the admin. */
     fun decideOrder(token: String, orderId: String, approve: Boolean, note: String = ""): String {
         val o = call("POST", "/v1/admin/orders/$orderId/${if (approve) "approve" else "reject"}", JsonObject().apply { addProperty("note", note) }, token)
-        return if (approve) "Approved until ${o.str("valid_until")}. ${o.str("note")}" else "Rejected. The owner sees it on My account."
+        return if (approve) "Approved: ${o.int("pcs").coerceAtLeast(1)} PC(s) until ${o.str("valid_until")}. ${o.str("note")}" else "Rejected. The owner sees it on My account."
     }
 
     fun adminShops(token: String): List<AdminShop> =
         call("GET", "/v1/admin/shops", null, token).arr("shops")?.map { e ->
             val x = e.asJsonObject
             AdminShop(x.str("id"), x.str("name"), x.str("city"), x.str("owner_email"), x.strOrNull("licence_id"), x.str("plan"),
-                x.strOrNull("valid_until"), x.strOrNull("status"), x.bool("activated"), x.strOrNull("last_checkin_at"))
+                x.strOrNull("valid_until"), x.strOrNull("status"), x.bool("activated"), x.strOrNull("last_checkin_at"),
+                x.int("pcs").coerceAtLeast(1), x.int("pcs_used"))
         } ?: emptyList()
 
-    /** New licence for a shop; returns the 25-character activation key (shown once). */
-    fun issueLicence(token: String, shopId: String, months: Int): String =
-        call("POST", "/v1/admin/licences", JsonObject().apply { addProperty("shop_id", shopId); addProperty("months", months) }, token)
-            .str("activation_key")
+    /** New licence (key) for a shop: pick PCs and the period; the key is made, logged and shown to the shop. */
+    fun issueLicence(token: String, shopId: String, months: Int, pcs: Int = 1, reason: String = "new"): IssuedKey {
+        val o = call("POST", "/v1/admin/licences", JsonObject().apply {
+            addProperty("shop_id", shopId); addProperty("months", months); addProperty("pcs", pcs); addProperty("reason", reason)
+        }, token)
+        return IssuedKey(o.str("activation_key"), o.str("shop_name"), o.str("shop_phone"), o.str("valid_until"), o.int("pcs").coerceAtLeast(1))
+    }
+
+    fun adminClients(token: String, q: String = ""): List<AdminClient> =
+        call("GET", "/v1/admin/clients?q=" + java.net.URLEncoder.encode(q, "UTF-8"), null, token).arr("clients")?.map { e ->
+            val x = e.asJsonObject
+            AdminClient(x.str("id"), x.str("name"), x.str("city"), x.str("phone"), x.str("owner_email"), x.str("owner_name"),
+                x.strOrNull("valid_until"), x.int("pcs"), x.int("pcs_used"), x.long("paid_total"), x.int("pending"), x.strOrNull("last_checkin_at"))
+        } ?: emptyList()
 
     /** Adds months to a licence; returns the new end date. */
     fun renewLicence(token: String, licenceId: String, months: Int): String =
@@ -245,8 +341,16 @@ object SnapshotParser {
             )
         } ?: emptyList()
         val l = o.objOrNull("licence")
+        val keys = o.arr("keys")?.map { e ->
+            val k = e.asJsonObject
+            ShopKey(k.str("licence_id"), Plan.fromId(k.strOrNull("plan")),
+                k.strOrNull("valid_until")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: today,
+                k.str("state"), k.int("days_left"), k.int("grace_days"), k.int("pcs").coerceAtLeast(1), k.int("pcs_used"), k.strOrNull("activation_key"))
+        } ?: emptyList()
         val licence = LicenceInfo(
             plan = if (l != null) Plan.fromId(l.strOrNull("plan")) else plan,
+            pcs = l?.int("pcs")?.coerceAtLeast(1) ?: 1,
+            warnDays = l?.el("warn_days")?.asInt ?: 5,
             validUntil = l?.strOrNull("valid_until")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: today,
             graceDays = l?.int("grace_days") ?: 0,
             devices = devices,
@@ -266,6 +370,7 @@ object SnapshotParser {
             syncedAt = instant(o.strOrNull("synced_at"), zone),
             hasData = o.bool("has_data"),
             offline = offline,
+            keys = keys,
         )
     }
 
@@ -303,7 +408,7 @@ class CloudOwnerRepository(
 
 // ---------------------------------------------------------------- small JSON helpers
 
-private fun JsonObject.el(k: String): JsonElement? = get(k)?.takeUnless { it.isJsonNull }
+internal fun JsonObject.el(k: String): JsonElement? = get(k)?.takeUnless { it.isJsonNull }
 internal fun JsonObject.str(k: String): String = el(k)?.asString ?: ""
 internal fun JsonObject.strOrNull(k: String): String? = el(k)?.asString
 internal fun JsonObject.int(k: String): Int = el(k)?.asInt ?: 0

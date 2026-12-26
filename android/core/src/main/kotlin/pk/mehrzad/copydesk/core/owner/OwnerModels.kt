@@ -75,6 +75,10 @@ data class LicenceInfo(
     /** Mehrzad Technologies stopped the licence (or it moved to another PC). */
     val stopped: Boolean = false,
     val lastCheckIn: LocalDateTime? = null,
+    /** How many PCs the licence covers. */
+    val pcs: Int = 1,
+    /** Warn this many days before the end (set by Mehrzad Technologies). */
+    val warnDays: Int = 5,
 ) {
     /** Same rule as the desktop licence: valid, then a grace period, then expired. */
     fun state(today: LocalDate): LicenceState = when {
@@ -91,6 +95,28 @@ enum class AlertLevel { INFO, WARN, BAD }
 
 data class Alert(val title: String, val body: String, val level: AlertLevel)
 
+/** One of the shop's active licences with its activation key (shown only to the shop's own account). */
+data class ShopKey(
+    val licenceId: String,
+    val plan: Plan,
+    val validUntil: LocalDate,
+    val state: String,
+    val daysLeft: Int,
+    val graceDays: Int,
+    val pcs: Int,
+    val pcsUsed: Int,
+    val activationKey: String?,
+) {
+    /** "Expiring in 3 days", "Expired: 2 grace days left" and so on; null when nothing to say. */
+    fun expiryLine(warnDays: Int): String? = when {
+        state == "grace" -> "Expired on $validUntil. Works ${(graceDays + daysLeft).coerceAtLeast(0)} more day(s): renew now."
+        state == "expired" -> "Expired on $validUntil. New jobs are locked: renew to unlock."
+        state == "revoked" -> "Stopped by Mehrzad Technologies."
+        daysLeft <= warnDays -> "Expiring in $daysLeft day(s), on $validUntil."
+        else -> null
+    }
+}
+
 data class OwnerSnapshot(
     val shop: ShopInfo,
     val totals: DayTotals,
@@ -104,6 +130,8 @@ data class OwnerSnapshot(
     val hasData: Boolean = true,
     /** True when the phone is offline and this is the last copy it saved. */
     val offline: Boolean = false,
+    /** The shop's active licences and keys (empty in sample data). */
+    val keys: List<ShopKey> = emptyList(),
 )
 
 /**
@@ -121,8 +149,8 @@ object OwnerAlerts {
         val out = mutableListOf<Alert>()
         val left = licence.daysLeft(today)
         when (licence.state(today)) {
-            LicenceState.VALID -> if (left <= 15) {
-                out += Alert("Licence renews soon", "Your ${licence.plan.label} licence ends in $left days. Renew on the website to keep new jobs open.", AlertLevel.WARN)
+            LicenceState.VALID -> if (left <= licence.warnDays) {
+                out += Alert("Expiring in $left day(s)", "Your ${licence.plan.label} licence ends on ${licence.validUntil}. Renew in the Licence tab or on the website to keep new jobs open.", AlertLevel.WARN)
             }
             LicenceState.GRACE -> out += Alert(
                 "Licence in grace period",

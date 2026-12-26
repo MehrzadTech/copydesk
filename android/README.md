@@ -67,6 +67,13 @@ For the Play Store, make a release build signed with your own upload key
 8. If Windows Firewall asks, allow CopyDesk (TCP 8765 for photos, UDP 8766 for the Wi-Fi search).
    Older desktop versions (v0.1/v0.2) still work by QR only.
 
+8. **Release 0.5**: sign in with Google **or** email and password (Create account, Forgot password
+   sends a reset link to the email). Owner view › Licence shows each activation key with Copy,
+   "PCs x of y activated", "Expiring in N days" from 5 days before the end, **Send to shop PC**
+   (activates the connected PC from the phone) and **Renew or add PCs** (price per PC, send the
+   payment reference). Admin issues keys for N PCs (New / Extra / Free / Replace) and sends them on
+   WhatsApp.
+
 ## Test against the desktop phone server
 
 `core/src/test/.../DesktopServerIT.kt` talks to a running CopyDesk PC. Start the desktop app, open

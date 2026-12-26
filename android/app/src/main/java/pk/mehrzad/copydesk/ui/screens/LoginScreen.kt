@@ -78,13 +78,13 @@ fun LoginScreen(container: AppContainer, onDone: () -> Unit, onSample: () -> Uni
             Text("Sign in to your shop", color = Cd.SideSub, style = MaterialTheme.typography.bodyMedium)
         }
         if (!configured) Banner("Google sign-in isn't set up in this build yet. You can still use the app.")
-        error?.let { Banner(it, bad = true) }
+        error?.let { Banner(it.removePrefix("✓ "), bad = !it.startsWith("✓ ")) }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             CdCard {
-                Text("Login with Google", style = MaterialTheme.typography.titleMedium)
+                Text("Login with Google or email", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Use the Google account of the shop owner. It shows your shop's day on this phone and works with " +
                         "My account on copydesk.mehrzad.pk.",
@@ -124,6 +124,15 @@ fun LoginScreen(container: AppContainer, onDone: () -> Unit, onSample: () -> Uni
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            EmailSignInCard(
+                container,
+                onSignedIn = { session ->
+                    container.ownerAccount.save(session)
+                    container.prefs.loginDone = true
+                    onDone()
+                },
+                onMessage = { text, bad -> error = text?.let { if (bad) it else "✓ $it" } },
+            )
             CdButton("Try with sample data", onClick = onSample, modifier = Modifier.fillMaxWidth())
             TextButton(
                 onClick = {
