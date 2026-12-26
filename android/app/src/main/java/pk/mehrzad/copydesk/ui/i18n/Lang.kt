@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.google.gson.JsonParser
+import org.json.JSONObject
 
 /**
  * Screen language: English (default), Roman Urdu, Urdu, Sindhi.
@@ -34,9 +34,10 @@ object Lang {
         val c = CHOICES.firstOrNull { it.code == newCode }?.code ?: "en"
         val ctx = app
         map = if (c == "en" || ctx == null) emptyMap() else runCatching {
-            ctx.assets.open("i18n/$c.json").bufferedReader(Charsets.UTF_8).use { r ->
-                JsonParser.parseReader(r).asJsonObject.entrySet().associate { it.key to it.value.asString }
-            }
+            val o = JSONObject(ctx.assets.open("i18n/$c.json").bufferedReader(Charsets.UTF_8).use { r -> r.readText() })
+            val out = HashMap<String, String>(o.length() * 2)
+            for (k in o.keys()) out[k] = o.getString(k)
+            out
         }.getOrDefault(emptyMap())
         if (save && ctx != null) ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, c).apply()
         code = c
