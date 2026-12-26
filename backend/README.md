@@ -58,6 +58,23 @@ In Google Cloud console (console.cloud.google.com), with any project:
 
 Until both are done, owner mode says "Google sign-in isn't set up yet" and offers the sample-data demo.
 
+### 3. Website "My account" (package activation)
+
+copydesk.mehrzad.pk/account lets an owner sign in with Google, register a shop, start the 14-day
+free trial, get an activation key and send a package payment (Basic: Rs 3,000 a month,
+Rs 8,500 for 3 months, Rs 30,000 a year). Payment stays manual for now:
+
+1. Google Cloud → Credentials → the **Web** client → **Authorized JavaScript origins** → add
+   `https://copydesk.mehrzad.pk` (without it, the Google button on the website shows an error).
+2. Cloudflare → copydesk-api → Settings → Variables → add `PAYMENT_DETAILS` (Text): the JazzCash,
+   Easypaisa or bank account the owner should pay to. Until then the page says to ask on WhatsApp.
+3. When an owner pays: `python admin-tools/cloud_admin.py orders`, check the reference in your
+   JazzCash/Easypaisa/bank app, then `approve ORDER_ID` (or `reject ORDER_ID --note "..."`).
+   Approving extends the shop's licence; the PC picks it up at its next check-in, and a shop that
+   isn't activated yet gets its key on the website.
+
+Prices live in the `PACKAGES` variable (JSON), so you can change them in the dashboard without code.
+
 ## Deploying changes
 
 This repo's sessions deploy through the Cloudflare API (upload `src/worker.js` with the bindings
@@ -75,6 +92,8 @@ desktop app with a new public key.
 | `GOOGLE_CLIENT_IDS` | text | the Web OAuth client ID (step 2) |
 | `TRUSTED_KEYS` | text | JSON of other trusted licence keys, e.g. the offline `licence_tool.py` key: `{"mt-2027": "<base64>"}` |
 | `ADMIN_TOKEN` | secret | step 1 |
+| `PACKAGES` | text | `[{"id":"basic","name":"Basic","plan":"counter","month":3000,"quarter":8500,"year":30000}]` |
+| `PAYMENT_DETAILS` | text | where owners send payment (step 3) |
 
 Schema changes: add `ALTER TABLE` lines to a new file under `migrations/` and run them in the
 Cloudflare dashboard (D1 → copydesk-db → Console) or with `wrangler d1 execute copydesk-db --remote`.

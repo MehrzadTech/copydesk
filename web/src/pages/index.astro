@@ -116,18 +116,16 @@ import { plans, rs } from '../data/plans';
     <div class="wrap">
       <div class="center">
         <span class="eyebrow">Simple pricing</span>
-        <h2>One yearly licence per PC</h2>
-        <p class="lead">Or a monthly code for shops that prefer to pay month by month.</p>
+        <h2>One package per shop PC</h2>
+        <p class="lead">Basic, by the month, for 3 months or for a year. Start with a 14-day free trial.</p>
       </div>
       <div class="grid g3" style="margin-top:28px">
         {plans.map((p) => (
-          <div class={`card plan${p.recommended ? ' rec' : ''}`}>
-            {p.recommended && <span class="tag">Most shops</span>}
-            <h3>{p.name}</h3>
-            <p class="price">{rs(p.yearly)} <small>/ year</small></p>
-            <p class="alt-price">or {rs(p.monthly)} for 30 days</p>
-            <p class="muted">{p.summary}</p>
-          </div>
+          <>
+            <div class="card plan"><h3>{p.name} · monthly</h3><p class="price">{rs(p.monthly)} <small>/ month</small></p></div>
+            <div class="card plan"><h3>{p.name} · 3 months</h3><p class="price">{rs(p.quarterly)} <small>/ 3 months</small></p></div>
+            <div class="card plan rec"><span class="tag">Best value</span><h3>{p.name} · yearly</h3><p class="price">{rs(p.yearly)} <small>/ year</small></p></div>
+          </>
         ))}
       </div>
       <p class="center" style="margin-top:20px"><a href="/pricing/">Full pricing, fees and payment options →</a></p>

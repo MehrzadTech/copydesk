@@ -37,6 +37,8 @@ function writeVars(trusted) {
   const vars = {
     ADMIN_TOKEN: ADMIN, LICENCE_SIGNING_KEY: edPriv, SIGNING_PUBLIC_KEY: edPub, SIGNING_KEY_ID: "mt-cloud-2027",
     GOOGLE_CLIENT_IDS: CLIENT_ID, GOOGLE_JWKS: JSON.stringify({ keys: [jwk] }), TRUSTED_KEYS: JSON.stringify(trusted),
+    PACKAGES: JSON.stringify([{ id: "basic", name: "Basic", plan: "counter", month: 3000, quarter: 8500, year: 30000 },
+      { id: "pro", name: "Pro", plan: "pro", month: 5000, quarter: 0, year: 0 }]),
   };
   writeFileSync(join(state, ".dev.vars"), Object.entries(vars).map(([k, v]) => k + "='" + v + "'").join("\n") + "\n");
 }
@@ -274,6 +276,75 @@ test("offline-signed licence with a trusted key registers at first check-in; unk
   assert.ok(r.data.device_key);
   r = await call("GET", "/v1/admin/shops", { token: ADMIN });
   assert.ok(r.data.shops.some((s) => s.id === "LAR-0001"));
+});
+
+test("website: sign up a shop, free trial, activation key, package order and approval", async () => {
+  let r = await call("GET", "/v1/plans");
+  assert.equal(r.status, 200);
+  assert.equal(r.data.packages.find((p) => p.id === "basic").month, 3000);
+  assert.equal(r.data.packages.find((p) => p.id === "basic").quarter, 8500);
+  r = await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "w-1", email: "newshop@example.com", name: "New Owner" }), device_name: "Website" } });
+  const tok = r.data.token;
+  r = await call("GET", "/v1/owner/portal", { token: tok });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.shops.length, 0);
+  assert.equal(r.data.trial_available, true);
+  assert.equal((await call("POST", "/v1/owner/shops", { token: tok, body: { name: "", city: "Sukkur" } })).status, 400);
+  r = await call("POST", "/v1/owner/shops", { token: tok, body: { name: "Sukkur Copy House", city: "Sukkur", area_type: "town" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const shopId = r.data.shop.id;
+  assert.equal(shopId, "SUK-0001");
+  assert.equal(r.data.shop.licence, null);
+  // Key before any licence: refused.
+  assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/activation-key", { token: tok, body: {} })).status, 404);
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/trial", { token: tok, body: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const trialKey = r.data.activation_key;
+  assert.equal(r.data.plan, "trial");
+  assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/trial", { token: tok, body: {} })).status, 409);
+  // A new key replaces the old one while no PC is activated.
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/activation-key", { token: tok, body: {} });
+  assert.equal(r.status, 200);
+  const key2 = r.data.activation_key;
+  assert.equal((await call("POST", "/v1/desktop/activate", { body: { activation_key: trialKey, machine_code: "SUKR-SUKR-SUKR-SUKR" } })).status, 404);
+  r = await call("POST", "/v1/desktop/activate", { body: { activation_key: key2, machine_code: "SUKR-SUKR-SUKR-SUKR" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.licence.body.plan, "trial");
+  const trialLic = r.data.licence;
+  // Once a PC is activated, the website can't make another key.
+  assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/activation-key", { token: tok, body: {} })).status, 409);
+  // Order a package.
+  assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/orders", { token: tok, body: { package: "gold", period: "year", method: "jazzcash", reference: "TX12345" } })).status, 400);
+  assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/orders", { token: tok, body: { package: "pro", period: "year", method: "jazzcash", reference: "TX12345" } })).status, 400);
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/orders", { token: tok, body: { package: "basic", period: "quarter", method: "jazzcash", reference: "TX12345" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.order.amount, 8500);
+  const orderId = r.data.order.id;
+  // Someone else's shop: refused.
+  const other = await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "w-2", email: "stranger@example.com" }) } });
+  assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/orders", { token: other.data.token, body: { package: "basic", period: "month", method: "cash", reference: "XXXX" } })).status, 404);
+  r = await call("GET", "/v1/admin/orders", { token: ADMIN });
+  assert.ok(r.data.orders.some((o) => o.id === orderId && o.email === "newshop@example.com"));
+  r = await call("POST", "/v1/admin/orders/" + orderId + "/approve", { token: ADMIN, body: {} });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.plan, "counter");
+  const want = new Date(); want.setUTCHours(want.getUTCHours() + 5); want.setUTCMonth(want.getUTCMonth() + 3);
+  assert.equal(r.data.valid_until.slice(0, 7), want.toISOString().slice(0, 7));
+  assert.equal((await call("POST", "/v1/admin/orders/" + orderId + "/approve", { token: ADMIN, body: {} })).status, 409);
+  // The PC's next check-in turns the trial into the paid package.
+  r = await call("POST", "/v1/desktop/checkin", { body: { licence: trialLic, machine_code: "SUKR-SUKR-SUKR-SUKR" } });
+  assert.equal(r.data.status, "renewed");
+  assert.equal(r.data.licence.body.plan, "counter");
+  r = await call("GET", "/v1/owner/portal", { token: tok });
+  const shop = r.data.shops[0];
+  assert.equal(shop.licence.plan, "counter");
+  assert.equal(shop.licence.activated, true);
+  assert.equal(shop.orders[0].status, "approved");
+  assert.equal(r.data.trial_available, false);
+  // A rejected order changes nothing.
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/orders", { token: tok, body: { package: "pro", period: "month", method: "easypaisa", reference: "EP-777" } });
+  r = await call("POST", "/v1/admin/orders/" + r.data.order.id + "/reject", { token: ADMIN, body: { note: "No payment found" } });
+  assert.equal(r.data.status, "rejected");
 });
 
 test("activation is rate limited per address", async () => {

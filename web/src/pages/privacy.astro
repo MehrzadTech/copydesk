@@ -45,18 +45,18 @@ import { site } from '../data/site';
       <p>When the shop PC is online, it sends us only:</p>
       <ul>
         <li>the licence ID, a one-way hashed hardware ID and the app version, to activate and check the licence and to deliver signed updates; and</li>
-        <li>for the Counter and Pro plans with owner mode, the day’s totals (number of jobs, cash, digital payments and total udhaar), so the owner can see them on their phone.</li>
+        <li>for owner mode, the day’s totals (number of jobs, cash, digital payments and total udhaar) and a token list with services and amounts only, so the owner can see them on their phone. Customer names and balances are sent only if the owner turns on ledger sync.</li>
       </ul>
-      <p>Customer names and phone numbers are not sent unless the owner switches on ledger sync to see each customer’s udhaar balance on their phone. ID images are never sent in any case.</p>
+      <p>Customer phone numbers are never sent. Customer names are sent, with their balances only, if the owner switches on ledger sync to see each customer’s udhaar on their phone; switching it off deletes them from our servers. ID images are never sent in any case.</p>
 
       <h2>Shop owner account</h2>
-      <p>A shop account holds the owner’s name, phone number or email address, the shop’s name and city, and the licence details. We use it to issue and renew licences, send renewal and update notices, and give support. Payments are made by cash, JazzCash, Easypaisa, Raast or bank transfer; we do not store card or bank account numbers.</p>
+      <p>The owner signs in with Google, on this website’s My account page and in the Android app. We receive the Google account’s name and email address only. A shop account holds that name and email, the shop’s name and city, the licence details and any package payments the owner reports (package, amount, payment method and transaction ID). We use it to issue and renew licences, send renewal and update notices, and give support. Payments are made by cash, JazzCash, Easypaisa, Raast or bank transfer; we do not store card or bank account numbers.</p>
 
       <h2>Remote support</h2>
       <p>Our staff connect to a shop PC with AnyDesk only when the owner approves the session on screen. During support we do not open customer job folders or export customer data, and each session is recorded in the shop’s audit log.</p>
 
       <h2>This website</h2>
-      <p>This website is a set of static pages. It sets no cookies and runs no analytics or advertising scripts. The pilot form does not send anything to a server: it opens WhatsApp or your email app with your details filled in, and nothing is sent unless you press send there. Our hosting provider may keep standard technical logs, such as IP addresses and request times, to keep the site secure and working.</p>
+      <p>This website is a set of static pages. It sets no cookies and runs no analytics or advertising scripts. The My account page loads Google’s sign-in script and keeps your CopyDesk sign-in in this browser’s local storage until you sign out. The pilot form does not send anything to a server: it opens WhatsApp or your email app with your details filled in, and nothing is sent unless you press send there. Our hosting provider may keep standard technical logs, such as IP addresses and request times, to keep the site secure and working.</p>
 
       <h2>Sharing</h2>
       <p>We do not sell or rent any data. We share data only with service providers that host our servers or deliver messages for us, and where the law requires it.</p>

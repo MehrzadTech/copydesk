@@ -13,6 +13,9 @@ Commands
   renew LICENCE_ID [--months 12] [--plan pro]   the PC picks it up at its next check-in
   revoke LICENCE_ID                      stop a licence (new jobs lock at the next check-in)
   transfer LICENCE_ID                    PC change: old PC locks, prints a new activation key
+  orders [--status pending|approved|rejected]   package payments sent from the website (My account)
+  approve ORDER_ID [--note "..."]         payment checked: turns the package on (extends the licence)
+  reject ORDER_ID [--note "..."]          payment not found; the note shows to the owner on the website
 """
 from __future__ import annotations
 
@@ -60,6 +63,11 @@ def main(argv=None) -> None:
     s.add_argument("--until")
     for name in ("revoke", "transfer"):
         sub.add_parser(name).add_argument("licence_id")
+    s = sub.add_parser("orders")
+    s.add_argument("--status", default="pending", choices=["pending", "approved", "rejected"])
+    for name in ("approve", "reject"):
+        s = sub.add_parser(name)
+        s.add_argument("order_id"); s.add_argument("--note", default="")
     a = p.parse_args(argv)
 
     if a.cmd == "shops":
@@ -87,6 +95,19 @@ def main(argv=None) -> None:
     elif a.cmd == "transfer":
         out = call("POST", f"/v1/admin/licences/{a.licence_id}/transfer", {})
         print(f"New activation key for the new PC: {out['activation_key']}  (transfer #{out['transfers']})")
+    elif a.cmd == "orders":
+        rows = call("GET", f"/v1/admin/orders?status={a.status}")["orders"]
+        if not rows:
+            print(f"No {a.status} orders.")
+        for r in rows:
+            print(f"{r['id']:<22} {r['created_at'][:16]:<16} {r['shop_id']:<10} {r['shop_name'][:22]:<22} "
+                  f"{r['package']} {r['period']:<7} Rs {r['amount']:>6}  {r['method']:<9} ref {r['reference']}  {r['email']}")
+    elif a.cmd in ("approve", "reject"):
+        out = call("POST", f"/v1/admin/orders/{a.order_id}/{a.cmd}", {"note": a.note})
+        if a.cmd == "approve":
+            print(f"Approved: {out['plan']} until {out['valid_until']} (licence {out['licence_id']}). {out['note']}")
+        else:
+            print("Rejected. The owner sees it on the website.")
 
 
 if __name__ == "__main__":

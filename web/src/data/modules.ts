@@ -82,7 +82,7 @@ export const android = {
     'Today’s tokens, cash, digital payments and new udhaar',
     'Udhaar balances for schools, offices and regulars',
     'Licence expiry and update alerts',
-    'Counter and Pro plans',
+    'Sign in with Google, included in Basic',
   ],
 };
 

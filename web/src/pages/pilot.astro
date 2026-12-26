@@ -13,7 +13,7 @@ const ready = Boolean(site.whatsapp || site.email);
         <p class="lead">We are starting with {site.pilotShops} photostate shops in {site.pilotCities.join(' and ')}, before version 1.0 in {site.launch}.</p>
         <ol class="steps" style="margin-top:24px">
           <li><strong>Demo.</strong> A 2-minute demo on your own scanner or phone: a CNIC copy, then a passport photo.</li>
-          <li><strong>Trial.</strong> 14 days of the full Counter plan, installed over AnyDesk the same day.</li>
+          <li><strong>Trial.</strong> 14 days of the full Basic package, installed over AnyDesk the same day.</li>
           <li><strong>Feedback.</strong> A WhatsApp check-in on day 10, with your own job count from the app.</li>
           <li><strong>Founding price.</strong> No installation fee and your yearly price fixed for 2 years.</li>
         </ol>
@@ -47,7 +47,7 @@ const ready = Boolean(site.whatsapp || site.email);
             </select>
           </div>
           <div class="field">
-            <label for="plan">Plan you’d like to try</label>
+            <label for="plan">Package</label>
             <select id="plan" name="plan">
               {plans.map((p) => <option value={p.id} selected={p.recommended}>{p.name}</option>)}
             </select>

@@ -130,6 +130,14 @@ demo.
 | `POST /v1/admin/licences/{id}/renew` | admin | new `valid_until`/plan; the PC picks it up at its next check-in |
 | `POST /v1/admin/licences/{id}/revoke` | admin | status `revoked` |
 | `POST /v1/admin/licences/{id}/transfer` | admin | clears the machine binding and issues a new activation key |
+| `GET /v1/plans` | none | packages and prices (from `PACKAGES`), trial days, payment methods and details |
+| `GET /v1/owner/portal` | owner | account, `trial_available`, shops with licence state and last 10 orders |
+| `POST /v1/owner/shops` | owner | `{name, city, area_type}` → new shop on this account (5 at most) |
+| `POST /v1/owner/shops/{id}/trial` | owner | 14-day trial licence (once per account) → `{activation_key}` |
+| `POST /v1/owner/shops/{id}/activation-key` | owner | new key, only while no PC is activated |
+| `POST /v1/owner/shops/{id}/orders` | owner | `{package, period: month|quarter|year, method, reference}` → pending order |
+| `GET /v1/admin/orders?status=` | admin | orders to check |
+| `POST /v1/admin/orders/{id}/approve` or `/reject` | admin | approve extends (or creates) the licence; a trial becomes paid from today |
 
 Errors: `{error: {code, message}}` with HTTP 400/401/403/404/409/429/500. Activation and sign-in
 are limited per IP (10 a minute) with a small D1 counter.
@@ -147,6 +155,12 @@ days). No internet: nothing happens and nothing is lost; it retries later.
 **Owner.** Owner mode → Google sign-in (once) → picks the shop if more than one → Today, Jobs,
 Udhaar, Licence tabs from `/snapshot`, with pull-to-refresh. The last snapshot is kept on the phone,
 so owner mode opens offline with "Last synced at …".
+
+**Website.** copydesk.mehrzad.pk/account → Google sign-in → register shop → free trial or
+"Buy Basic" (period, how paid, transaction reference) → Mehrzad Technologies approves the order →
+the licence is extended; the owner copies the activation key into the desktop's Settings > Licence.
+The `orders` table keeps package, period, amount, method, reference and status; no card or
+account numbers.
 
 **Renewal.** Admin renews → the PC's next check-in gets the new signed licence automatically. The
 owner sees the new date in the Licence tab.

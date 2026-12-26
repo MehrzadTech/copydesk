@@ -2,7 +2,7 @@
 // One module with no imports, so it can be uploaded as it is.
 // The cloud never stores scans, photos, ID numbers, form values or customer phone numbers.
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
 const SESSION_DAYS = 90;
@@ -17,6 +17,32 @@ const PLANS = {
   trial: ["id_copy", "pvc_copy", "passport", "portal", "scan_pdf", "print_inbox", "ledger", "forms", "urdu"],
 };
 const CORS_ORIGINS = ["https://copydesk.mehrzad.pk", "https://copydesk-3ph.pages.dev"];
+// Packages and prices (rupees) come from the PACKAGES variable on the Worker, so Mehrzad
+// Technologies can change them in the Cloudflare dashboard without new code. Each package names
+// the licence plan it turns on. A price of 0 means that period isn't offered.
+const DEFAULT_PACKAGES = [{ id: "basic", name: "Basic", plan: "counter", month: 3000, quarter: 8500, year: 30000 }];
+const PERIOD_MONTHS = { month: 1, quarter: 3, year: 12 };
+
+function packages(env) {
+  let list = DEFAULT_PACKAGES;
+  if (env.PACKAGES) {
+    try {
+      const v = JSON.parse(env.PACKAGES);
+      if (Array.isArray(v) && v.length) list = v;
+    } catch (e) {
+      // a broken variable falls back to the default list
+    }
+  }
+  return list.filter((k) => k && typeof k.id === "string" && PLANS[k.plan]).map((k) => ({
+    id: k.id, name: String(k.name || k.id), plan: k.plan,
+    month: Math.max(0, Math.round(Number(k.month) || 0)),
+    quarter: Math.max(0, Math.round(Number(k.quarter) || 0)),
+    year: Math.max(0, Math.round(Number(k.year) || 0)),
+  }));
+}
+const TRIAL_DAYS = 14;
+const PAY_METHODS = ["jazzcash", "easypaisa", "bank", "raast", "cash"];
+const MAX_SHOPS_PER_ACCOUNT = 5;
 
 // ------------------------------------------------------------------ small helpers
 
@@ -823,6 +849,168 @@ async function adminTransfer(env, request, id) {
     note: "The old PC is locked at its next check-in. Activate the new PC with this key." });
 }
 
+// ------------------------------------------------------------------ routes: website account (owner)
+
+function publicPlans(env) {
+  return json({
+    currency: "PKR",
+    trial_days: TRIAL_DAYS,
+    packages: packages(env).map((k) => ({ ...k, modules: PLANS[k.plan] })),
+    payment_methods: PAY_METHODS,
+    payment_details: env.PAYMENT_DETAILS || "Ask Mehrzad Technologies on WhatsApp for the JazzCash, Easypaisa or bank account details.",
+  });
+}
+
+async function portalShop(env, shop) {
+  const db = env.DB;
+  const [lic, orders] = await db.batch([
+    db.prepare("SELECT id, plan, valid_until, grace_days, status, machine_hash IS NOT NULL AS activated, activation_key_hash IS NOT NULL AS has_key, last_checkin_at FROM licences WHERE shop_id = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1").bind(shop.id),
+    db.prepare("SELECT id, package, plan, period, amount, method, reference, status, note, created_at, decided_at FROM orders WHERE shop_id = ? ORDER BY created_at DESC LIMIT 10").bind(shop.id),
+  ]);
+  const l = lic.results[0];
+  return {
+    id: shop.id, name: shop.name, city: shop.city, area_type: shop.area_type, plan: shop.plan,
+    licence: l ? { id: l.id, plan: l.plan, valid_until: l.valid_until, status: l.status, state: licenceState(l.valid_until, l.grace_days, l.status),
+      activated: !!l.activated, last_checkin_at: l.last_checkin_at } : null,
+    orders: orders.results,
+  };
+}
+
+async function ownerPortal(env, request) {
+  const s = await ownerAuth(env, request);
+  const shops = (await env.DB.prepare("SELECT * FROM shops WHERE account_id = ? ORDER BY created_at").bind(s.account_id).all()).results;
+  const out = [];
+  for (const shop of shops) out.push(await portalShop(env, shop));
+  const acc = await env.DB.prepare("SELECT trial_used_at FROM accounts WHERE id = ?").bind(s.account_id).first();
+  return json({ account: { email: s.email, name: s.name }, trial_available: !(acc && acc.trial_used_at), shops: out });
+}
+
+async function ownerCreateShop(env, request) {
+  const s = await ownerAuth(env, request);
+  await rateLimit(env, "shop:" + s.account_id, 5, 3600);
+  const b = await body(request);
+  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM shops WHERE account_id = ?").bind(s.account_id).first();
+  if (n && n.n >= MAX_SHOPS_PER_ACCOUNT) fail(409, "too_many_shops", "This account already has " + MAX_SHOPS_PER_ACCOUNT + " shops. Contact Mehrzad Technologies for more.");
+  const name = str(b.name, "Shop name", 80, true);
+  const city = str(b.city, "City", 40, true);
+  const area = str(b.area_type, "area_type", 20) || "urban";
+  if (["urban", "town", "village"].indexOf(area) < 0) fail(400, "bad_request", "area_type must be urban, town or village");
+  const prefix = (city.replace(/[^A-Za-z]/g, "").slice(0, 3) || "SHP").toUpperCase();
+  const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM shops WHERE id LIKE ?").bind(prefix + "-%").first();
+  let num = (c ? c.n : 0) + 1;
+  let id = prefix + "-" + String(num).padStart(4, "0");
+  while (await env.DB.prepare("SELECT 1 FROM shops WHERE id = ?").bind(id).first()) {
+    num += 1;
+    id = prefix + "-" + String(num).padStart(4, "0");
+  }
+  const t = nowIso();
+  await env.DB.prepare("INSERT INTO shops(id, name, city, area_type, plan, owner_email, account_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'counter', ?, ?, ?, ?)")
+    .bind(id, name, city, area, s.email, s.account_id, t, t).run();
+  await audit(env, s.email, "shop_created_on_website", id);
+  return json({ shop: await portalShop(env, await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(id).first()) });
+}
+
+async function ownerStartTrial(env, request, shopId) {
+  const s = await ownerAuth(env, request);
+  const shop = await ownedShop(env, s, shopId);
+  const used = await env.DB.prepare("SELECT trial_used_at FROM accounts WHERE id = ?").bind(s.account_id).first();
+  if (used && used.trial_used_at) fail(409, "trial_used", "The free trial was already used on this account. Choose a package to continue.");
+  const active = await env.DB.prepare("SELECT id FROM licences WHERE shop_id = ? AND status = 'active'").bind(shop.id).first();
+  if (active) fail(409, "has_licence", "This shop already has a licence.");
+  const t = nowIso();
+  const id = randomId("lic_");
+  const key = newActivationKey();
+  await env.DB.prepare(
+    "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, activation_key_hash, status, key_id, created_at, updated_at) VALUES (?, ?, 'trial', ?, ?, ?, 0, ?, 'active', ?, ?, ?)"
+  ).bind(id, shop.id, JSON.stringify(PLANS.trial), todayIso(), addDays(todayIso(), TRIAL_DAYS), await activationHash(normActivationKey(key)), keyId(env), t, t).run();
+  await env.DB.prepare("UPDATE accounts SET trial_used_at = ? WHERE id = ?").bind(t, s.account_id).run();
+  await audit(env, s.email, "trial_started", id + " " + shop.id);
+  return json({ licence_id: id, plan: "trial", valid_until: addDays(todayIso(), TRIAL_DAYS), activation_key: key });
+}
+
+async function ownerNewKey(env, request, shopId) {
+  const s = await ownerAuth(env, request);
+  const shop = await ownedShop(env, s, shopId);
+  await rateLimit(env, "key:" + s.account_id, 10, 3600);
+  const lic = await env.DB.prepare("SELECT * FROM licences WHERE shop_id = ? AND status = 'active' ORDER BY valid_until DESC LIMIT 1").bind(shop.id).first();
+  if (!lic) fail(404, "no_licence", "This shop has no licence yet. Start the free trial or choose a package.");
+  if (lic.machine_hash) fail(409, "already_active", "CopyDesk is already activated on a PC with this licence. For a PC change, contact Mehrzad Technologies.");
+  const key = newActivationKey();
+  await env.DB.prepare("UPDATE licences SET activation_key_hash = ?, updated_at = ? WHERE id = ?").bind(await activationHash(normActivationKey(key)), nowIso(), lic.id).run();
+  await audit(env, s.email, "activation_key_made", lic.id);
+  return json({ licence_id: lic.id, plan: lic.plan, valid_until: lic.valid_until, activation_key: key });
+}
+
+async function ownerPlaceOrder(env, request, shopId) {
+  const s = await ownerAuth(env, request);
+  const shop = await ownedShop(env, s, shopId);
+  await rateLimit(env, "order:" + s.account_id, 10, 3600);
+  const b = await body(request);
+  const pkg = packages(env).find((k) => k.id === String(b.package || b.plan || ""));
+  if (!pkg) fail(400, "bad_request", "Choose one of the packages shown.");
+  const period = String(b.period || "");
+  if (!PERIOD_MONTHS[period] || !pkg[period]) fail(400, "bad_request", "Choose a period this package offers.");
+  const amount = pkg[period];
+  const method = String(b.method || "").toLowerCase();
+  if (PAY_METHODS.indexOf(method) < 0) fail(400, "bad_request", "Choose how you paid: " + PAY_METHODS.join(", "));
+  const reference = str(b.reference, "Payment reference", 60, true);
+  if (reference.length < 4) fail(400, "bad_request", "Type the transaction ID or reference from your payment.");
+  const pending = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE shop_id = ? AND status = 'pending'").bind(shop.id).first();
+  if (pending && pending.n >= 3) fail(409, "too_many_pending", "This shop already has payments waiting for a check.");
+  const id = randomId("ord_");
+  await env.DB.prepare("INSERT INTO orders(id, shop_id, account_id, package, plan, period, amount, method, reference, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+    .bind(id, shop.id, s.account_id, pkg.name, pkg.plan, period, amount, method, reference, nowIso()).run();
+  await audit(env, s.email, "order_placed", id + " " + shop.id + " " + pkg.id + "/" + period);
+  return json({ order: { id, package: pkg.name, plan: pkg.plan, period, amount, method, reference, status: "pending" },
+    message: "Thanks. Mehrzad Technologies checks the payment and turns on the package, usually the same day." });
+}
+
+async function adminListOrders(env, request, url) {
+  adminAuth(env, request);
+  const status = url.searchParams.get("status") || "pending";
+  const r = await env.DB.prepare(
+    "SELECT o.*, s.name AS shop_name, s.city, a.email FROM orders o JOIN shops s ON s.id = o.shop_id JOIN accounts a ON a.id = o.account_id WHERE o.status = ? ORDER BY o.created_at"
+  ).bind(status).all();
+  return json({ orders: r.results });
+}
+
+async function adminDecideOrder(env, request, id, approve) {
+  adminAuth(env, request);
+  const b = await body(request);
+  const o = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(id).first();
+  if (!o) fail(404, "no_order", "No order with that id.");
+  if (o.status !== "pending") fail(409, "decided", "This order was already " + o.status + ".");
+  const t = nowIso();
+  if (!approve) {
+    await env.DB.prepare("UPDATE orders SET status = 'rejected', note = ?, decided_at = ? WHERE id = ?").bind(str(b.note, "note", 200), t, id).run();
+    await audit(env, "admin", "order_rejected", id);
+    return json({ order_id: id, status: "rejected" });
+  }
+  const months = PERIOD_MONTHS[o.period] || 12;
+  const lic = await env.DB.prepare("SELECT * FROM licences WHERE shop_id = ? AND status = 'active' ORDER BY valid_until DESC LIMIT 1").bind(o.shop_id).first();
+  let licenceId, until;
+  if (lic) {
+    const base = lic.plan !== "trial" && lic.valid_until > todayIso() ? lic.valid_until : todayIso();
+    until = addMonths(base, months);
+    licenceId = lic.id;
+    await env.DB.prepare("UPDATE licences SET plan = ?, modules = ?, valid_until = ?, grace_days = 15, updated_at = ? WHERE id = ?")
+      .bind(o.plan, JSON.stringify(PLANS[o.plan]), until, t, lic.id).run();
+  } else {
+    until = addMonths(todayIso(), months);
+    licenceId = randomId("lic_");
+    await env.DB.prepare(
+      "INSERT INTO licences(id, shop_id, plan, modules, issued_on, valid_until, grace_days, status, key_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 15, 'active', ?, ?, ?)"
+    ).bind(licenceId, o.shop_id, o.plan, JSON.stringify(PLANS[o.plan]), todayIso(), until, keyId(env), t, t).run();
+  }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE orders SET status = 'approved', note = ?, licence_id = ?, decided_at = ? WHERE id = ?").bind(str(b.note, "note", 200), licenceId, t, id),
+    env.DB.prepare("UPDATE shops SET plan = ?, updated_at = ? WHERE id = ?").bind(o.plan, t, o.shop_id),
+  ]);
+  await audit(env, "admin", "order_approved", id + " " + licenceId + " until " + until);
+  return json({ order_id: id, status: "approved", licence_id: licenceId, plan: o.plan, valid_until: until,
+    note: lic && lic.machine_hash ? "The shop PC picks this up at its next check-in." : "The owner gets the activation key on the website (My account)." });
+}
+
 // ------------------------------------------------------------------ router
 
 function corsHeaders(request) {
@@ -843,6 +1031,16 @@ async function route(request, env, url) {
       licence_signing: !!env.LICENCE_SIGNING_KEY, google_sign_in: google, admin: (env.ADMIN_TOKEN || "").length >= 24 }, db ? 200 : 503);
   }
   if (p === "/v1/licence-keys" && m === "GET") return json({ signing_key_id: keyId(env), keys: trustedKeys(env) });
+  if (p === "/v1/plans" && m === "GET") return publicPlans(env);
+  if (p === "/v1/owner/portal" && m === "GET") return ownerPortal(env, request);
+  if (p === "/v1/owner/shops" && m === "POST") return ownerCreateShop(env, request);
+  if ((x = /^\/v1\/owner\/shops\/([A-Za-z0-9-]+)\/(trial|activation-key|orders)$/.exec(p)) && m === "POST") {
+    if (x[2] === "trial") return ownerStartTrial(env, request, x[1]);
+    if (x[2] === "activation-key") return ownerNewKey(env, request, x[1]);
+    return ownerPlaceOrder(env, request, x[1]);
+  }
+  if (p === "/v1/admin/orders" && m === "GET") return adminListOrders(env, request, url);
+  if ((x = /^\/v1\/admin\/orders\/([A-Za-z0-9_-]+)\/(approve|reject)$/.exec(p)) && m === "POST") return adminDecideOrder(env, request, x[1], x[2] === "approve");
   if (p === "/v1/auth/google" && m === "POST") return authGoogle(env, request);
   if (p === "/v1/auth/logout" && m === "POST") return authLogout(env, request);
   if (p === "/v1/owner/me" && m === "GET") return ownerMe(env, request);

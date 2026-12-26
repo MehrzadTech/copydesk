@@ -3,36 +3,54 @@ import Base from '../layouts/Base.astro';
 import Cta from '../components/Cta.astro';
 import { plans, fees, payments, rs } from '../data/plans';
 ---
-<Base title="Pricing" description="CopyDesk plans per shop PC: ID Desk Rs 6,000, Counter Rs 9,000 and Pro Rs 15,000 a year, or a monthly code. 14-day free trial.">
+<Base title="Pricing" description="CopyDesk Basic per shop PC: Rs 3,000 a month, Rs 8,500 for 3 months or Rs 30,000 a year. 14-day free trial.">
   <section class="section alt">
     <div class="wrap center">
       <span class="eyebrow">Pricing</span>
-      <h1>A yearly licence per shop PC</h1>
+      <h1>One package, three ways to pay</h1>
       <p class="lead">
-        Every plan includes the Android app in capture mode for up to 2 phones and the website account portal.
-        Shops that can’t pay a year at once can buy a 30-day code instead.
+        Basic covers one shop PC with every counter module, the Android app for up to 2 staff phones and the
+        owner’s phone, and your account on this website. Pay by the month, for 3 months or for a year.
       </p>
     </div>
   </section>
 
   <section class="section">
     <div class="wrap">
-      <div class="grid g3">
-        {plans.map((p) => (
-          <div class={`card plan${p.recommended ? ' rec' : ''}`}>
-            {p.recommended && <span class="tag">Recommended</span>}
-            <h2 style="font-size:1.4rem;margin:0">{p.name}</h2>
-            <p class="price">{rs(p.yearly)} <small>/ year</small></p>
-            <p class="alt-price">or {rs(p.monthly)} for a 30-day code</p>
-            <p class="muted">{p.summary}</p>
-            <ul class="ticks">{p.includes.map((i) => <li>{i}</li>)}</ul>
-            <a class={`btn ${p.recommended ? 'btn-primary' : 'btn-ghost'}`} href={`/pilot/?plan=${p.id}`}>Try {p.name} free</a>
+      {plans.map((p) => (
+        <div class="grid g3">
+          <div class="card plan">
+            <h2 style="font-size:1.4rem;margin:0">{p.name} · monthly</h2>
+            <p class="price">{rs(p.monthly)} <small>/ month</small></p>
+            <p class="alt-price">Pay as you go</p>
           </div>
-        ))}
-      </div>
+          <div class="card plan">
+            <h2 style="font-size:1.4rem;margin:0">{p.name} · 3 months</h2>
+            <p class="price">{rs(p.quarterly)} <small>/ 3 months</small></p>
+            <p class="alt-price">Save {rs(p.monthly * 3 - p.quarterly)}</p>
+          </div>
+          <div class="card plan rec">
+            <span class="tag">Best value</span>
+            <h2 style="font-size:1.4rem;margin:0">{p.name} · yearly</h2>
+            <p class="price">{rs(p.yearly)} <small>/ year</small></p>
+            <p class="alt-price">2 months free: save {rs(p.monthly * 12 - p.yearly)}</p>
+          </div>
+        </div>
+      ))}
+      {plans.map((p) => (
+        <div class="card" style="margin-top:24px">
+          <h3>Every Basic licence includes</h3>
+          <p class="muted">{p.summary}</p>
+          <ul class="ticks">{p.includes.map((i) => <li>{i}</li>)}</ul>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="/account/">Start the free trial or buy on My account</a>
+            <a class="btn btn-ghost" href="/pilot/">Join the pilot</a>
+          </div>
+        </div>
+      ))}
       <p class="note" style="margin-top:28px">
-        These are introductory prices for the pilot. They may change before version 1.0 in May 2027; founding
-        shops keep their yearly price fixed for 2 years.
+        These are introductory prices. They may change before version 1.0 in May 2027; founding shops keep their
+        yearly price fixed for 2 years.
       </p>
     </div>
   </section>
@@ -58,11 +76,11 @@ import { plans, fees, payments, rs } from '../data/plans';
       <div>
         <h2>Paying in Pakistan</h2>
         <ul class="ticks">{payments.map((p) => <li>{p}</li>)}</ul>
-        <p class="muted">The activation or renewal key is sent on WhatsApp once the payment is received. No card or bank details are stored anywhere.</p>
+        <p class="muted">Pay, then type the transaction ID on <a href="/account/">My account</a>. Once Mehrzad Technologies sees the payment, the package turns on: a new shop gets its activation key on the same page, and a running shop PC picks up the renewal by itself. No card or bank details are stored anywhere.</p>
       </div>
       <div class="card">
         <h3>Why it pays for itself</h3>
-        <p class="muted">At a common counter rate of Rs 150 for a passport photo set, the Counter plan’s Rs 900 a month equals 6 photo sets. Time saved on CNIC copies alone can free 30 minutes to several hours a day at a busy shop (field estimates).</p>
+        <p class="muted">At a common counter rate of Rs 150 for a passport photo set, Basic’s Rs 3,000 a month equals 20 photo sets, under one set a day. Time saved on CNIC copies alone can free 30 minutes to several hours a day at a busy shop (field estimates).</p>
       </div>
     </div>
   </section>

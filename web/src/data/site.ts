@@ -26,7 +26,11 @@ export const site = {
   pilotShops: 20,
   pilotCities: ['Karachi', 'Jacobabad'],
   launch: 'May 2027',
-  lastUpdated: '25 December 2026',
+  lastUpdated: '26 December 2026',
+
+  // CopyDesk cloud (backend/) and the Google sign-in Web client id it accepts.
+  api: 'https://copydesk-api.mehrzad.pk',
+  googleClientId: '49772957812-8b6c7onqot2r6bctgkcs7obht06idv4u.apps.googleusercontent.com',
 } as const;
 
 export const nav = [
@@ -35,6 +39,7 @@ export const nav = [
   { href: '/download/', label: 'Download' },
   { href: '/privacy/', label: 'Privacy' },
   { href: '/contact/', label: 'Contact' },
+  { href: '/account/', label: 'My account' },
 ] as const;
 
 export const waLink = (text: string) =>

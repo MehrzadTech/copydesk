@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   name TEXT NOT NULL DEFAULT '',
   google_sub TEXT UNIQUE,
   created_at TEXT NOT NULL,
-  last_login_at TEXT
+  last_login_at TEXT,
+  trial_used_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -125,3 +126,23 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   count INTEGER NOT NULL,
   window_start INTEGER NOT NULL
 );
+
+-- Package orders placed on the website. Payment is checked by hand by Mehrzad Technologies.
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY,
+  shop_id TEXT NOT NULL REFERENCES shops(id),
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  package TEXT NOT NULL,
+  plan TEXT NOT NULL,
+  period TEXT NOT NULL CHECK (period IN ('month','quarter','year')),
+  amount INTEGER NOT NULL,
+  method TEXT NOT NULL,
+  reference TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','cancelled')),
+  note TEXT NOT NULL DEFAULT '',
+  licence_id TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS orders_shop ON orders(shop_id);
+CREATE INDEX IF NOT EXISTS orders_status ON orders(status);
