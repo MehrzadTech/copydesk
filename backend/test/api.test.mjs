@@ -689,3 +689,23 @@ test("a 1-PC shop's PC is named after the shop", async () => {
   const c = await call("POST", "/v1/desktop/checkin", { token: r.data.device_key, body: { licence: r.data.licence, machine_code: "CCCC-CCCC-CCCC-CCC1" } });
   assert.equal(c.data.pc_name, "Solo Photostate");
 });
+
+test("support: app update notice, crash report and feedback with a screenshot reach the admin", async () => {
+  let r = await call("GET", "/v1/app/latest");
+  assert.equal(r.data.desktop, null);
+  assert.equal((await call("POST", "/v1/admin/app-release", { token: ADMIN, body: { version: "0.6.1", url: "http://x.example/s.exe", sha256: "a".repeat(64) } })).status, 400);
+  r = await call("POST", "/v1/admin/app-release", { token: ADMIN, body: { version: "0.6.1", url: "https://github.com/MehrzadTech/copydesk/releases/download/v0.6.1/CopyDesk-Setup.exe", sha256: "ab".repeat(32), notes: "Fixes" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal((await call("GET", "/v1/app/latest")).data.desktop.version, "0.6.1");
+  assert.equal((await call("POST", "/v1/reports/crash", { body: { message: "ZeroDivisionError", detail: "Traceback…", app_version: "0.6.0", os: "Windows 10" } })).status, 200);
+  r = await call("POST", "/v1/reports/feedback", { body: { message: "Please add a Sindhi receipt", contact: "0300 1112223", screenshot: Buffer.from("fakejpeg").toString("base64") } });
+  assert.equal(r.status, 200);
+  assert.equal((await call("POST", "/v1/reports/feedback", { body: { message: "" } })).status, 400);
+  r = await call("GET", "/v1/admin/reports?kind=feedback", { token: ADMIN });
+  const fb = r.data.reports[0];
+  assert.equal(fb.message, "Please add a Sindhi receipt");
+  assert.equal(fb.has_screenshot, 1);
+  assert.equal(Buffer.from((await call("GET", "/v1/admin/reports/" + fb.id + "/screenshot", { token: ADMIN })).data.jpeg_base64, "base64").toString(), "fakejpeg");
+  assert.equal((await call("GET", "/v1/admin/reports?kind=crash", { token: ADMIN })).data.reports[0].message, "ZeroDivisionError");
+  assert.equal((await call("GET", "/v1/admin/reports?kind=crash")).status, 401);
+});

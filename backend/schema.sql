@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS token_lines (
   pages INTEGER NOT NULL DEFAULT 0,
   pay TEXT NOT NULL DEFAULT '',
   customer TEXT NOT NULL DEFAULT '',
+  staff TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (shop_id, pc, day, token_no)
 );
 
@@ -260,3 +261,21 @@ CREATE TABLE IF NOT EXISTS shop_settings (
   pc_name TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (shop_id, key)
 );
+
+-- Support: crash reports and feedback sent from the apps, for /admin.
+CREATE TABLE IF NOT EXISTS app_reports (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('crash','feedback')),
+  at TEXT NOT NULL,
+  shop_id TEXT NOT NULL DEFAULT '',
+  pc_name TEXT NOT NULL DEFAULT '',
+  app TEXT NOT NULL DEFAULT 'desktop',
+  app_version TEXT NOT NULL DEFAULT '',
+  os TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  contact TEXT NOT NULL DEFAULT '',
+  screenshot TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','seen','done'))
+);
+CREATE INDEX IF NOT EXISTS app_reports_kind ON app_reports(kind, id);

@@ -879,7 +879,7 @@ async function ownerSnapshot(env, request, shopId, url) {
       "MAX(updated_at) AS updated_at, SUM(pages) AS pages FROM daily_totals WHERE shop_id = ? AND day = ?").bind(shop.id, day),
     db.prepare("SELECT SUM(d.udhaar_total) AS udhaar_total, MAX(d.updated_at) AS updated_at FROM daily_totals d WHERE d.shop_id = ? " +
       "AND d.day = (SELECT MAX(day) FROM daily_totals x WHERE x.shop_id = d.shop_id AND x.pc = d.pc)").bind(shop.id),
-    db.prepare("SELECT token_no, time, services, total, paid, status, pc, pages, pay, customer FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time, token_no").bind(shop.id, day),
+    db.prepare("SELECT token_no, time, services, total, paid, status, pc, pages, pay, customer, staff FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time, token_no").bind(shop.id, day),
     db.prepare("SELECT display_name, SUM(balance) AS balance, MAX(updated_at) AS updated_at FROM ledger_sync WHERE shop_id = ? GROUP BY display_name HAVING SUM(balance) <> 0 ORDER BY 2 DESC LIMIT 500").bind(shop.id),
     db.prepare("SELECT id, plan, valid_until, grace_days, status, last_checkin_at, seats FROM licences WHERE shop_id = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1").bind(shop.id),
     db.prepare("SELECT id, kind, name, last_seen FROM devices WHERE shop_id = ? AND removed_at IS NULL ORDER BY kind, name").bind(shop.id),
@@ -907,7 +907,7 @@ async function ownerSnapshot(env, request, shopId, url) {
     has_data: !!t,
     totals,
     tokens: tokens.results.map((k) => ({ token_no: k.token_no, time: k.time, services: k.services, total: k.total, paid: k.paid, status: k.status,
-      pc: k.pc, pc_name: pcName(perPc.results, k.pc), pages: k.pages, pay: k.pay, customer: shop.ledger_sync ? k.customer : "" })),
+      pc: k.pc, pc_name: pcName(perPc.results, k.pc), pages: k.pages, pay: k.pay, customer: shop.ledger_sync ? k.customer : "", staff: k.staff })),
     ledger: shop.ledger_sync ? ledger.results.map((r) => ({ name: r.display_name, balance: r.balance, updated_on: r.updated_at.slice(0, 10) })) : [],
     licence: l ? { plan: l.plan, valid_until: l.valid_until, grace_days: l.grace_days, status: l.status, pcs: l.seats || 1,
       days_left: daysLeft(l.valid_until), warn_days: (await rules(env)).warn_days,
@@ -1095,6 +1095,7 @@ function cleanToken(x) {
     pages: int(x.pages || 0, "pages", 0, 100000),
     pay: ["cash", "digital", "udhaar", "mixed", ""].indexOf(String(x.pay || "")) >= 0 ? String(x.pay || "") : "",
     customer: str(x.customer, "customer", 60),
+    staff: str(x.staff, "staff", 40),
   };
 }
 
@@ -1137,8 +1138,8 @@ async function desktopSync(env, request) {
       const names = b.ledger_sync === true;
       for (const raw of d.tokens) {
         const k = cleanToken(raw);
-        stmts.push(db.prepare("INSERT OR REPLACE INTO token_lines(shop_id, pc, day, token_no, time, services, total, paid, status, pages, pay, customer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-          .bind(dev.shop_id, pc, d.day, k.token_no, k.time, k.services, k.total, k.paid, k.status, k.pages, k.pay, names ? k.customer : ""));
+        stmts.push(db.prepare("INSERT OR REPLACE INTO token_lines(shop_id, pc, day, token_no, time, services, total, paid, status, pages, pay, customer, staff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(dev.shop_id, pc, d.day, k.token_no, k.time, k.services, k.total, k.paid, k.status, k.pages, k.pay, names ? k.customer : "", k.staff));
       }
     }
     saved.push(d.day);
@@ -1674,7 +1675,7 @@ async function desktopShopDay(env, request, url) {
     db.prepare("SELECT d.pc, d.jobs, d.delivered, d.billed, d.cash_in, d.cash_out, d.digital_in, d.new_udhaar, d.closed, d.updated_at, d.pages, d.stock, " +
       "(SELECT v.name FROM devices v WHERE v.shop_id = d.shop_id AND v.kind = 'desktop' AND substr(v.machine_hash, 1, 16) = d.pc ORDER BY v.last_seen DESC LIMIT 1) AS name " +
       "FROM daily_totals d WHERE d.shop_id = ? AND d.day = ? ORDER BY d.pc").bind(dev.shop_id, day),
-    db.prepare("SELECT token_no, time, services, total, paid, status, pc, pages, pay, customer FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time DESC, token_no DESC LIMIT 1500").bind(dev.shop_id, day),
+    db.prepare("SELECT token_no, time, services, total, paid, status, pc, pages, pay, customer, staff FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time DESC, token_no DESC LIMIT 1500").bind(dev.shop_id, day),
   ]);
   const me = dev.machine_hash ? dev.machine_hash.slice(0, 16) : dev.id;
   return json({
@@ -1683,7 +1684,7 @@ async function desktopShopDay(env, request, url) {
       cash_in: x.cash_in, digital_in: x.digital_in, new_udhaar: x.new_udhaar, closed: !!x.closed, updated_at: x.updated_at,
       pages: x.pages || 0, stock_low: x.stock ? JSON.parse(x.stock) : [] })),
     tokens: toks.results.map((k) => ({ token_no: k.token_no, time: k.time, services: k.services, total: k.total, paid: k.paid, status: k.status,
-      pc: k.pc, pc_name: pcName(per.results, k.pc), this_pc: k.pc === me, pages: k.pages, pay: k.pay, customer: shop && shop.ledger_sync ? k.customer : "" })),
+      pc: k.pc, pc_name: pcName(per.results, k.pc), this_pc: k.pc === me, pages: k.pages, pay: k.pay, customer: shop && shop.ledger_sync ? k.customer : "", staff: k.staff })),
   });
 }
 
@@ -1744,6 +1745,80 @@ async function desktopSetupPush(env, request) {
   if (results.some((r) => r.applied)) await audit(env, "desktop", "setup_shared", dev.shop_id + " " + results.filter((r) => r.applied).map((r) => r.key).join(","));
   const since = int(b.since || 0, "since", 0, 1e12);
   return json({ results, ...(await setupSince(env, dev.shop_id, since)) });
+}
+
+// ------------------------------------------------------------------ support: updates, crash reports, feedback
+
+const RELEASE_KEY = "app_release_desktop";
+
+// The latest desktop version the admin published, for the app's update check.
+async function appLatest(env) {
+  const v = await setting(env, RELEASE_KEY);
+  const r = v ? JSON.parse(v) : null;
+  return json({ desktop: r }, 200, { "cache-control": "public, max-age=300" });
+}
+
+async function adminSaveRelease(env, request) {
+  const actor = await adminAuth(env, request);
+  const b = await body(request);
+  const version = str(b.version, "Version", 20, true);
+  if (!/^\d+\.\d+(\.\d+)?$/.test(version)) fail(400, "bad_request", "Version should look like 0.6.0.");
+  const url = cleanUrl(b.url);
+  if (!url || !/^https:\/\//i.test(url)) fail(400, "bad_request", "The download link must start with https://");
+  const sha = String(b.sha256 || "").toLowerCase().trim();
+  if (!/^[0-9a-f]{64}$/.test(sha)) fail(400, "bad_request", "Paste the installer's SHA-256 (64 letters and numbers), so PCs can check the download.");
+  const r = { version, url, sha256: sha, notes: str(b.notes, "Notes", 600), mandatory: !!b.mandatory, published_at: nowIso() };
+  await env.DB.prepare("INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+    .bind(RELEASE_KEY, JSON.stringify(r), nowIso()).run();
+  await audit(env, actor, "release_published", "desktop " + version);
+  return json({ desktop: r });
+}
+
+// Crash reports and feedback. A PC with a cloud key is linked to its shop; others are kept anonymous.
+async function appReport(env, request, kind) {
+  await rateLimit(env, "rep:" + clientIp(request), kind === "crash" ? 20 : 10, 3600);
+  const len = Number(request.headers.get("content-length") || 0);
+  if (len > 900000) fail(413, "too_large", "The report is too large. Send it without the screenshot.");
+  const b = await body(request);
+  let shopId = "", pcName = "";
+  const tok = bearer(request);
+  if (tok && tok.startsWith("cdk_")) {
+    const d = await env.DB.prepare("SELECT shop_id, name FROM devices WHERE token_hash = ? AND removed_at IS NULL").bind(await sha256hex(tok)).first();
+    if (d) { shopId = d.shop_id; pcName = d.name || ""; }
+  }
+  let shot = "";
+  if (kind === "feedback" && b.screenshot) {
+    shot = String(b.screenshot);
+    if (shot.length > 800000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(shot)) fail(400, "bad_request", "The screenshot should be a JPEG under 600 KB.");
+  }
+  const message = str(b.message, "Message", kind === "crash" ? 300 : 2000, kind === "feedback");
+  await env.DB.prepare("INSERT INTO app_reports(kind, at, shop_id, pc_name, app, app_version, os, message, detail, contact, screenshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(kind, nowIso(), shopId, pcName, b.app === "android" ? "android" : "desktop", str(b.app_version, "app_version", 20), str(b.os, "os", 80),
+      message, str(b.detail, "detail", 8000), str(b.contact, "contact", 80), shot).run();
+  return json({ ok: true, message: kind === "feedback" ? "Thank you. Mehrzad Technologies has your note." : "Report sent." });
+}
+
+async function adminReports(env, request, url) {
+  await adminAuth(env, request);
+  const kind = url.searchParams.get("kind") === "crash" ? "crash" : "feedback";
+  const r = await env.DB.prepare("SELECT r.id, r.kind, r.at, r.shop_id, s.name AS shop_name, r.pc_name, r.app, r.app_version, r.os, r.message, r.detail, r.contact, " +
+    "length(r.screenshot) > 0 AS has_screenshot, r.status FROM app_reports r LEFT JOIN shops s ON s.id = r.shop_id WHERE r.kind = ? ORDER BY r.id DESC LIMIT 200").bind(kind).all();
+  return json({ reports: r.results });
+}
+
+async function adminReportShot(env, request, id) {
+  await adminAuth(env, request);
+  const r = await env.DB.prepare("SELECT screenshot FROM app_reports WHERE id = ?").bind(id).first();
+  if (!r || !r.screenshot) fail(404, "no_screenshot", "No screenshot.");
+  return json({ jpeg_base64: r.screenshot });
+}
+
+async function adminReportStatus(env, request, id) {
+  await adminAuth(env, request);
+  const b = await body(request);
+  const st = ["new", "seen", "done"].indexOf(String(b.status)) >= 0 ? String(b.status) : "seen";
+  await env.DB.prepare("UPDATE app_reports SET status = ? WHERE id = ?").bind(st, id).run();
+  return json({ ok: true });
 }
 
 // ------------------------------------------------------------------ Job Portal
@@ -1985,6 +2060,13 @@ async function route(request, env, url, ctx) {
   if (p === "/v1/licence-keys" && m === "GET") return json({ signing_key_id: keyId(env), keys: trustedKeys(env) });
   if (p === "/v1/plans" && m === "GET") return publicPlans(env);
   if (p === "/v1/jobs" && m === "GET") return publicJobs(env);
+  if (p === "/v1/app/latest" && m === "GET") return appLatest(env);
+  if (p === "/v1/admin/app-release" && m === "POST") return adminSaveRelease(env, request);
+  if (p === "/v1/reports/crash" && m === "POST") return appReport(env, request, "crash");
+  if (p === "/v1/reports/feedback" && m === "POST") return appReport(env, request, "feedback");
+  if (p === "/v1/admin/reports" && m === "GET") return adminReports(env, request, url);
+  if ((x = /^\/v1\/admin\/reports\/(\d+)\/screenshot$/.exec(p)) && m === "GET") return adminReportShot(env, request, x[1]);
+  if ((x = /^\/v1\/admin\/reports\/(\d+)\/status$/.exec(p)) && m === "POST") return adminReportStatus(env, request, x[1]);
   if ((x = /^\/v1\/jobs\/files\/([A-Za-z0-9_-]+)(\/[^/]*)?$/.exec(p)) && m === "GET") return jobFile(env, request, ctx, x[1]);
   if ((x = /^\/v1\/jobs\/([A-Za-z0-9_-]+)$/.exec(p)) && m === "GET") return publicJob(env, x[1]);
   if (p === "/v1/admin/jobs" && m === "GET") return adminJobs(env, request);
@@ -2051,6 +2133,7 @@ async function cleanup(env) {
   const old = addDays(todayIso(), -120);
   await deleteJobFiles(env, "job_id IN (SELECT id FROM jobs WHERE COALESCE(last_date, published_on, substr(created_at, 1, 10)) < ?)", old);
   await env.DB.prepare("DELETE FROM jobs WHERE COALESCE(last_date, published_on, substr(created_at, 1, 10)) < ?").bind(old).run();
+  await env.DB.prepare("DELETE FROM app_reports WHERE at < ?").bind(new Date(Date.now() - 180 * 86400000).toISOString()).run();
   await deleteJobFiles(env, "created_at < ? AND (SELECT COUNT(*) FROM job_file_pieces p WHERE p.file_id = job_files.id) < pieces",
     new Date(Date.now() - 2 * 86400000).toISOString());
 }

@@ -40,6 +40,7 @@ import { site } from '../data/site';
           <button type="button" data-tab="keys">Issue a key</button>
           <button type="button" data-tab="keylog">Key log</button>
           <button type="button" data-tab="jobs">Jobs portal</button>
+          <button type="button" data-tab="support">Feedback and updates</button>
           <button type="button" data-tab="plans">Prices and rules</button>
           <button type="button" data-tab="log">Activity</button>
         </div>
@@ -130,6 +131,31 @@ import { site } from '../data/site';
           <div class="card" style="margin-top:16px">
             <h3 style="margin-top:0">All posts</h3>
             <div id="jb-list"></div>
+          </div>
+        </div>
+
+        <div data-pane="support" hidden style="margin-top:16px">
+          <div class="card">
+            <h3 style="margin-top:0">Feedback from shops</h3>
+            <div id="fb-list"></div>
+          </div>
+          <div class="card" style="margin-top:16px">
+            <h3 style="margin-top:0">Crash reports</h3>
+            <p class="muted small">Sent by the desktop app by itself when something goes wrong. No customer data is included.</p>
+            <div id="cr-list"></div>
+          </div>
+          <div class="card" style="margin-top:16px">
+            <h3 style="margin-top:0">Desktop app update</h3>
+            <p class="muted small">Shop PCs check this every few hours and offer the update. Put the installer somewhere with an https link (for example a GitHub release), then paste its SHA-256 so each PC checks the download before installing.</p>
+            <p class="small" id="rel-now"></p>
+            <form id="rel-form" class="ad-grid">
+              <div class="field"><label for="rel-ver">Version</label><input id="rel-ver" maxlength="20" placeholder="0.6.1" required /></div>
+              <div class="field" style="grid-column: span 2"><label for="rel-url">Installer link (https)</label><input id="rel-url" type="url" maxlength="400" required /></div>
+              <div class="field" style="grid-column: span 2"><label for="rel-sha">SHA-256 of the installer</label><input id="rel-sha" maxlength="64" required /></div>
+              <div class="field" style="grid-column: span 2"><label for="rel-notes">What's new (shown to the shop)</label><textarea id="rel-notes" rows="2" maxlength="600"></textarea></div>
+              <div class="field"><label><input type="checkbox" id="rel-must" /> Required update</label></div>
+              <div class="field"><button class="btn btn-primary" type="submit">Publish update</button></div>
+            </form>
           </div>
         </div>
 
@@ -260,7 +286,7 @@ import { site } from '../data/site';
   function tab(name) {
     document.querySelectorAll('.ad-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     document.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== name; });
-    ({ orders: loadOrders, clients: () => loadClients(), keys: loadShopsForKeys, keylog: loadKeyLog, jobs: loadJobs, plans: loadPlans, log: loadOverview })[name]();
+    ({ orders: loadOrders, clients: () => loadClients(), keys: loadShopsForKeys, keylog: loadKeyLog, jobs: loadJobs, support: loadSupport, plans: loadPlans, log: loadOverview })[name]();
   }
   document.querySelectorAll('.ad-tabs button').forEach((b) => b.addEventListener('click', () => tab(b.dataset.tab)));
 
@@ -624,5 +650,40 @@ import { site } from '../data/site';
       await loadJobs(id);
     } catch (e) { msg(e.message); $('jb-progress').textContent = ''; }
     $('jb-upload').disabled = false;
+  });
+
+  // ---------------------------------------------------------------- feedback, crashes, updates
+  async function loadSupport() {
+    const [fb, cr, rel] = await Promise.all([api('GET', '/v1/admin/reports?kind=feedback'), api('GET', '/v1/admin/reports?kind=crash'), fetch(API + '/v1/app/latest').then((r) => r.json())]);
+    const status = (r) => el('td', null, el('select', { 'data-id': r.id }, ...['new', 'seen', 'done'].map((s) => { const o = el('option', { value: s }, s === 'new' ? 'New' : s === 'seen' ? 'Seen' : 'Done'); if (s === r.status) o.selected = true; return o; })));
+    const wire = (box) => box.querySelectorAll('select[data-id]').forEach((sel) => sel.addEventListener('change', async () => {
+      try { await api('POST', '/v1/admin/reports/' + sel.dataset.id + '/status', { status: sel.value }); } catch (e) { msg(e.message); }
+    }));
+    $('fb-list').textContent = '';
+    if (!fb.reports.length) $('fb-list').append(el('p', { class: 'muted' }, 'No feedback yet.'));
+    else $('fb-list').append(table(['When', 'Shop / PC', 'Message', 'Contact', 'Screenshot', 'Status'], fb.reports.map((r) => el('tr', null,
+      el('td', null, when(r.at)), el('td', null, (r.shop_name || r.shop_id || 'Unknown shop') + (r.pc_name ? ' · ' + r.pc_name : ''), el('div', { class: 'small muted' }, r.app + ' ' + r.app_version)),
+      el('td', { style: 'white-space:pre-line;max-width:360px' }, r.message), el('td', null, r.contact),
+      el('td', null, r.has_screenshot ? btn('View', async () => {
+        try { const d = await api('GET', '/v1/admin/reports/' + r.id + '/screenshot'); const w = window.open(); if (w) w.document.body.append(Object.assign(w.document.createElement('img'), { src: 'data:image/jpeg;base64,' + d.jpeg_base64, style: 'max-width:100%' })); } catch (e) { msg(e.message); }
+      }) : ''), status(r)))));
+    wire($('fb-list'));
+    $('cr-list').textContent = '';
+    if (!cr.reports.length) $('cr-list').append(el('p', { class: 'muted' }, 'No crashes reported.'));
+    else $('cr-list').append(table(['When', 'Shop / PC', 'Version', 'Error', 'Details', 'Status'], cr.reports.map((r) => el('tr', null,
+      el('td', null, when(r.at)), el('td', null, (r.shop_name || r.shop_id || 'Unknown') + (r.pc_name ? ' · ' + r.pc_name : '')),
+      el('td', null, r.app_version + ' ' + (r.os || '')), el('td', null, r.message),
+      el('td', null, el('details', null, el('summary', null, 'Show'), el('pre', { style: 'white-space:pre-wrap;font-size:11px;max-width:480px' }, r.detail))), status(r)))));
+    wire($('cr-list'));
+    const d = rel.desktop;
+    $('rel-now').textContent = d ? 'Now offered: ' + d.version + ' (published ' + when(d.published_at) + ')' + (d.mandatory ? ', required' : '') : 'No update published yet.';
+  }
+  $('rel-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      const r = await api('POST', '/v1/admin/app-release', { version: $('rel-ver').value.trim(), url: $('rel-url').value.trim(), sha256: $('rel-sha').value.trim(), notes: $('rel-notes').value.trim(), mandatory: $('rel-must').checked });
+      msg('Published ' + r.desktop.version + '. Shop PCs offer it within a few hours.', true);
+      await loadSupport();
+    } catch (e) { msg(e.message); }
   });
 </script>

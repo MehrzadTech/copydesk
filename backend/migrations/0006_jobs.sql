@@ -68,3 +68,24 @@ ALTER TABLE licence_pcs ADD COLUMN pc_name TEXT NOT NULL DEFAULT '';
 -- Day report for the owner's phone: pages printed and stock running low, per PC.
 ALTER TABLE daily_totals ADD COLUMN pages INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE daily_totals ADD COLUMN stock TEXT NOT NULL DEFAULT '';
+
+-- Who did each job (the shop's own staff name from the PC's PIN sign-in).
+ALTER TABLE token_lines ADD COLUMN staff TEXT NOT NULL DEFAULT '';
+
+-- Support: crash reports and feedback sent from the apps, for /admin.
+CREATE TABLE IF NOT EXISTS app_reports (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('crash','feedback')),
+  at TEXT NOT NULL,
+  shop_id TEXT NOT NULL DEFAULT '',
+  pc_name TEXT NOT NULL DEFAULT '',
+  app TEXT NOT NULL DEFAULT 'desktop',
+  app_version TEXT NOT NULL DEFAULT '',
+  os TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  contact TEXT NOT NULL DEFAULT '',
+  screenshot TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','seen','done'))
+);
+CREATE INDEX IF NOT EXISTS app_reports_kind ON app_reports(kind, id);
