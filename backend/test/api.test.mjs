@@ -571,3 +571,102 @@ test("activation is rate limited per address", async () => {
     body: { activation_key: "AAAAA-AAAAA-AAAAA-AAAAA-AAAAA", machine_code: MACHINE } });
   assert.equal(last.status, 429);
 });
+
+test("job portal: admin posts jobs and forms in pieces; shops see live posts; drafts and old posts stay hidden", async () => {
+  const today = (await call("GET", "/v1/health")).data.today;
+  const addDays = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  let r = await call("POST", "/v1/admin/jobs", { body: { title: "x" } });
+  assert.equal(r.status, 401);
+  r = await call("POST", "/v1/admin/jobs", { token: ADMIN, body: { title: "Junior Clerk (BPS-11)", department: "Sindh Revenue Board", test_body: "SPSC",
+    province: "Sindh", district: "Karachi", posts: 25, qualification: "Intermediate", age_limit: "18-30", fee: "Rs 500",
+    official_url: "https://example.gov.pk/advert", last_date: addDays(today, 3), status: "published" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const jobId = r.data.job.id;
+  assert.equal(r.data.job.published_on, today);
+  assert.equal((await call("POST", "/v1/admin/jobs", { token: ADMIN, body: { title: "Bad", province: "Nowhere" } })).status, 400);
+  assert.equal((await call("POST", "/v1/admin/jobs", { token: ADMIN, body: { title: "No date", status: "published" } })).status, 400);
+  assert.equal((await call("POST", "/v1/admin/jobs", { token: ADMIN, body: { title: "Bad link", official_url: "javascript:alert(1)" } })).status, 400);
+  const draft = (await call("POST", "/v1/admin/jobs", { token: ADMIN, body: { title: "Draft post", last_date: addDays(today, 10) } })).data.job.id;
+  const old = (await call("POST", "/v1/admin/jobs", { token: ADMIN, body: { title: "Old post", last_date: addDays(today, -1), status: "published" } })).data.job.id;
+  const notice = (await call("POST", "/v1/admin/jobs", { token: ADMIN, body: { kind: "notice", title: "Matric results announced", status: "published" } })).data.job.id;
+  // A form of a bit over one piece, uploaded in two pieces.
+  const bytes = randomBytes(400000);
+  const b64 = bytes.toString("base64");
+  r = await call("POST", "/v1/admin/jobs/" + jobId + "/files", { token: ADMIN, body: { name: "form", mime: "application/pdf", size: bytes.length, pieces: 2 } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const fid = r.data.file_id;
+  const piece = (n, text) => fetch(base + "/v1/admin/job-files/" + fid + "/pieces/" + n, { method: "POST",
+    headers: { authorization: "Bearer " + ADMIN, "content-type": "text/plain" }, body: text });
+  assert.equal((await piece(0, b64.slice(0, 1000))).status, 400, "a short first piece is refused");
+  assert.equal((await piece(0, b64.slice(0, 500000))).status, 200);
+  // Not listed until every piece is in.
+  r = await call("GET", "/v1/jobs");
+  assert.equal(r.data.jobs.find((j) => j.id === jobId).files.length, 0);
+  const done = await (await piece(1, b64.slice(500000))).json();
+  assert.equal(done.complete, true);
+  r = await call("GET", "/v1/jobs");
+  const ids = r.data.jobs.map((j) => j.id);
+  assert.ok(ids.includes(jobId) && ids.includes(notice));
+  assert.ok(!ids.includes(draft) && !ids.includes(old));
+  const job = r.data.jobs.find((j) => j.id === jobId);
+  assert.equal(job.days_left, 3);
+  assert.equal(job.is_new, true);
+  assert.equal(job.files[0].name, "form.pdf");
+  assert.ok(r.data.provinces.includes("Sindh"));
+  const got = await fetch(base + job.files[0].url);
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get("content-type"), "application/pdf");
+  assert.ok(Buffer.from(await got.arrayBuffer()).equals(bytes), "the form comes back byte for byte");
+  // Admin sees everything; a removed post and its forms go.
+  r = await call("GET", "/v1/admin/jobs", { token: ADMIN });
+  assert.ok(r.data.jobs.some((j) => j.id === draft));
+  assert.equal((await call("GET", "/v1/jobs/" + jobId)).data.job.title, "Junior Clerk (BPS-11)");
+  assert.equal((await call("POST", "/v1/admin/jobs/" + jobId + "/delete", { token: ADMIN, body: {} })).status, 200);
+  assert.equal((await fetch(base + "/v1/jobs/files/" + fid)).status, 404);
+  assert.equal((await call("GET", "/v1/jobs/" + jobId)).status, 404);
+});
+
+test("one shop setup for all PCs, jobs from every PC on every PC", async () => {
+  let n = 0;
+  const act = (key, machine, name) => call("POST", "/v1/desktop/activate", { headers: { "cf-connecting-ip": "10.8.0." + (++n) },
+    body: { activation_key: key, machine_code: machine, app_version: "0.6.0", device_name: name } });
+  let r = await call("POST", "/v1/admin/shops", { token: ADMIN, body: { name: "Two Counter Copy", city: "Sukkur" } });
+  const shopId = r.data.shop.id;
+  r = await call("POST", "/v1/admin/licences", { token: ADMIN, body: { shop_id: shopId, months: 3, pcs: 2 } });
+  const key = r.data.activation_key;
+  const a = (await act(key, "BBBB-BBBB-BBBB-BBB1", "Front counter")).data.device_key;
+  const b = (await act(key, "BBBB-BBBB-BBBB-BBB2", "Back counter")).data.device_key;
+  // PC A shares its rate list first; PC B, new, takes it.
+  r = await call("POST", "/v1/desktop/setup", { token: a, body: { changes: [{ key: "rate_list", value: [{ code: "bw", price: 10 }], base_rev: 0 }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.results[0].applied, true);
+  const rev1 = r.data.results[0].rev;
+  r = await call("GET", "/v1/desktop/setup?since=0", { token: b });
+  assert.equal(r.data.items[0].value[0].price, 10);
+  assert.equal(r.data.items[0].by, "Front counter");
+  // Both change it offline from rev1: the first to reach the server wins, the second is told.
+  r = await call("POST", "/v1/desktop/setup", { token: b, body: { changes: [{ key: "rate_list", value: [{ code: "bw", price: 12 }], base_rev: rev1 }] } });
+  assert.equal(r.data.results[0].applied, true);
+  r = await call("POST", "/v1/desktop/setup", { token: a, body: { since: rev1, changes: [{ key: "rate_list", value: [{ code: "bw", price: 15 }], base_rev: rev1 }] } });
+  assert.equal(r.data.results[0].applied, false);
+  assert.equal(r.data.items[0].value[0].price, 12);
+  assert.equal((await call("POST", "/v1/desktop/setup", { token: a, body: { changes: [{ key: "staff_pins", value: 1, base_rev: 0 }] } })).status, 400);
+  assert.equal((await call("GET", "/v1/desktop/setup?since=" + r.data.rev, { token: a })).data.items.length, 0);
+  // Jobs: each PC sends its own; every PC sees all of them with the PC's name.
+  const today = (await call("GET", "/v1/health")).data.today;
+  const tok = (no, cash, extra) => ({ token_no: no, time: "10:0" + no, services: "Copy ×2", total: cash, paid: cash, status: "delivered", pages: 2, pay: "cash", customer: "Ali", ...extra });
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: a, body: { days: [{ day: today, totals: { jobs: 1, cash_in: 20 }, tokens: [tok(1, 20)] }] } })).status, 200);
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: b, body: { days: [{ day: today, totals: { jobs: 2, cash_in: 50 }, tokens: [tok(1, 30), tok(2, 20)] }] } })).status, 200);
+  // Only the changed job comes next time; the others stay.
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: b, body: { days: [{ day: today, totals: { jobs: 2, cash_in: 60 }, tokens_mode: "upsert", tokens: [tok(2, 30)] }] } })).status, 200);
+  r = await call("GET", "/v1/desktop/shop-day", { token: a });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.tokens.length, 3);
+  assert.equal(r.data.pcs.length, 2);
+  assert.ok(r.data.pcs.find((p) => p.name === "Back counter").cash_in === 60);
+  const mine = r.data.tokens.filter((t) => t.this_pc);
+  assert.equal(mine.length, 1);
+  assert.equal(r.data.tokens.find((t) => t.pc_name === "Back counter" && t.token_no === 2).total, 30);
+  assert.equal(r.data.tokens[0].customer, "", "no customer names unless the owner switched ledger sync on");
+  assert.equal(r.data.tokens[0].pages, 2);
+});

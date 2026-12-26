@@ -2,7 +2,7 @@
 // One module with no imports, so it can be uploaded as it is.
 // The cloud never stores scans, photos, ID numbers, form values or customer phone numbers.
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
 const SESSION_DAYS = 90;
@@ -657,6 +657,12 @@ async function pcsUsed(env, licenceId) {
   return r ? r.n : 0;
 }
 
+function pcName(perPcRows, pc) {
+  const i = perPcRows.findIndex((x) => x.pc === pc);
+  if (i < 0) return "";
+  return perPcRows[i].name || ("PC " + (i + 1));
+}
+
 function pcWord(n) {
   return n === 1 ? "1 PC" : n + " PCs";
 }
@@ -831,18 +837,21 @@ async function ownerSnapshot(env, request, shopId, url) {
   const day = url.searchParams.get("day") || todayIso();
   if (!isDay(day)) fail(400, "bad_request", "day must be YYYY-MM-DD");
   const db = env.DB;
-  const [tot, latest, tokens, ledger, lic, devices, owners] = await db.batch([
+  const [tot, latest, tokens, ledger, lic, devices, owners, perPc] = await db.batch([
     db.prepare("SELECT COUNT(*) AS pcs, SUM(jobs) AS jobs, SUM(delivered) AS delivered, SUM(billed) AS billed, SUM(opening) AS opening, " +
       "SUM(cash_in) AS cash_in, SUM(cash_out) AS cash_out, SUM(digital_in) AS digital_in, SUM(new_udhaar) AS new_udhaar, " +
       "SUM(udhaar_received) AS udhaar_received, SUM(udhaar_total) AS udhaar_total, MIN(closed) AS closed, SUM(counted) AS counted, " +
       "MAX(updated_at) AS updated_at FROM daily_totals WHERE shop_id = ? AND day = ?").bind(shop.id, day),
     db.prepare("SELECT SUM(d.udhaar_total) AS udhaar_total, MAX(d.updated_at) AS updated_at FROM daily_totals d WHERE d.shop_id = ? " +
       "AND d.day = (SELECT MAX(day) FROM daily_totals x WHERE x.shop_id = d.shop_id AND x.pc = d.pc)").bind(shop.id),
-    db.prepare("SELECT token_no, time, services, total, paid, status, pc FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time, token_no").bind(shop.id, day),
+    db.prepare("SELECT token_no, time, services, total, paid, status, pc, pages, pay, customer FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time, token_no").bind(shop.id, day),
     db.prepare("SELECT display_name, SUM(balance) AS balance, MAX(updated_at) AS updated_at FROM ledger_sync WHERE shop_id = ? GROUP BY display_name HAVING SUM(balance) <> 0 ORDER BY 2 DESC LIMIT 500").bind(shop.id),
     db.prepare("SELECT id, plan, valid_until, grace_days, status, last_checkin_at, seats FROM licences WHERE shop_id = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1").bind(shop.id),
     db.prepare("SELECT id, kind, name, last_seen FROM devices WHERE shop_id = ? AND removed_at IS NULL ORDER BY kind, name").bind(shop.id),
     db.prepare("SELECT id, device_name, last_used_at FROM sessions WHERE account_id = ? AND expires_at > ? ORDER BY last_used_at DESC LIMIT 5").bind(s.account_id, nowIso()),
+    db.prepare("SELECT d.pc, d.jobs, d.delivered, d.billed, d.cash_in, d.cash_out, d.digital_in, d.new_udhaar, d.closed, d.updated_at, " +
+      "(SELECT v.name FROM devices v WHERE v.shop_id = d.shop_id AND v.kind = 'desktop' AND substr(v.machine_hash, 1, 16) = d.pc ORDER BY v.last_seen DESC LIMIT 1) AS name " +
+      "FROM daily_totals d WHERE d.shop_id = ? AND d.day = ? ORDER BY d.pc").bind(shop.id, day),
   ]);
   const t = tot.results[0] && tot.results[0].pcs ? tot.results[0] : null;
   const last = latest.results[0] && latest.results[0].updated_at ? latest.results[0] : null;
@@ -862,12 +871,15 @@ async function ownerSnapshot(env, request, shopId, url) {
     day,
     has_data: !!t,
     totals,
-    tokens: tokens.results.map((k) => ({ token_no: k.token_no, time: k.time, services: k.services, total: k.total, paid: k.paid, status: k.status })),
+    tokens: tokens.results.map((k) => ({ token_no: k.token_no, time: k.time, services: k.services, total: k.total, paid: k.paid, status: k.status,
+      pc: k.pc, pc_name: pcName(perPc.results, k.pc), pages: k.pages, pay: k.pay, customer: shop.ledger_sync ? k.customer : "" })),
     ledger: shop.ledger_sync ? ledger.results.map((r) => ({ name: r.display_name, balance: r.balance, updated_on: r.updated_at.slice(0, 10) })) : [],
     licence: l ? { plan: l.plan, valid_until: l.valid_until, grace_days: l.grace_days, status: l.status, pcs: l.seats || 1,
       days_left: daysLeft(l.valid_until), warn_days: (await rules(env)).warn_days,
       state: licenceState(l.valid_until, l.grace_days, l.status), last_checkin_at: l.last_checkin_at } : null,
     devices: devs,
+    per_pc: perPc.results.map((x, i) => ({ pc: x.pc, name: x.name || ("PC " + (i + 1)), jobs: x.jobs, delivered: x.delivered, billed: x.billed,
+      cash_in: x.cash_in, cash_out: x.cash_out, digital_in: x.digital_in, new_udhaar: x.new_udhaar, closed: !!x.closed, updated_at: x.updated_at })),
     keys: await shopKeys(env, shop.id),
     synced_at: t ? t.updated_at : (last ? last.updated_at : null),
   });
@@ -1030,6 +1042,9 @@ function cleanToken(x) {
     total: int(x.total || 0, "total", -1e9, 1e9),
     paid: int(x.paid || 0, "paid", -1e9, 1e9),
     status,
+    pages: int(x.pages || 0, "pages", 0, 100000),
+    pay: ["cash", "digital", "udhaar", "mixed", ""].indexOf(String(x.pay || "")) >= 0 ? String(x.pay || "") : "",
+    customer: str(x.customer, "customer", 60),
   };
 }
 
@@ -1065,11 +1080,15 @@ async function desktopSync(env, request) {
     stmts.push(db.prepare("DELETE FROM daily_totals WHERE shop_id = ? AND pc = '' AND day = ?").bind(dev.shop_id, d.day));
     if (Array.isArray(d.tokens)) {
       if (d.tokens.length > MAX_TOKENS_PER_DAY) fail(400, "bad_request", "Too many tokens for one day");
-      stmts.push(db.prepare("DELETE FROM token_lines WHERE shop_id = ? AND (pc = ? OR pc = '') AND day = ?").bind(dev.shop_id, pc, d.day));
+      // "upsert" sends only the jobs that changed since the last send, to keep database writes low.
+      if (d.tokens_mode !== "upsert") {
+        stmts.push(db.prepare("DELETE FROM token_lines WHERE shop_id = ? AND (pc = ? OR pc = '') AND day = ?").bind(dev.shop_id, pc, d.day));
+      }
+      const names = b.ledger_sync === true;
       for (const raw of d.tokens) {
         const k = cleanToken(raw);
-        stmts.push(db.prepare("INSERT OR REPLACE INTO token_lines(shop_id, pc, day, token_no, time, services, total, paid, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-          .bind(dev.shop_id, pc, d.day, k.token_no, k.time, k.services, k.total, k.paid, k.status));
+        stmts.push(db.prepare("INSERT OR REPLACE INTO token_lines(shop_id, pc, day, token_no, time, services, total, paid, status, pages, pay, customer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(dev.shop_id, pc, d.day, k.token_no, k.time, k.services, k.total, k.paid, k.status, k.pages, k.pay, names ? k.customer : ""));
       }
     }
     saved.push(d.day);
@@ -1593,6 +1612,304 @@ async function adminKeyLog(env, request, url) {
   return json({ log: r.results });
 }
 
+// Every job of the shop today, from all its PCs, for the "Shop today" screen on each PC.
+async function desktopShopDay(env, request, url) {
+  const dev = await setupDevice(env, request);
+  const day = url.searchParams.get("day") || todayIso();
+  if (!isDay(day)) fail(400, "bad_request", "day must be YYYY-MM-DD");
+  const shop = await env.DB.prepare("SELECT ledger_sync FROM shops WHERE id = ?").bind(dev.shop_id).first();
+  const db = env.DB;
+  const [per, toks] = await db.batch([
+    db.prepare("SELECT d.pc, d.jobs, d.delivered, d.billed, d.cash_in, d.cash_out, d.digital_in, d.new_udhaar, d.closed, d.updated_at, " +
+      "(SELECT v.name FROM devices v WHERE v.shop_id = d.shop_id AND v.kind = 'desktop' AND substr(v.machine_hash, 1, 16) = d.pc ORDER BY v.last_seen DESC LIMIT 1) AS name " +
+      "FROM daily_totals d WHERE d.shop_id = ? AND d.day = ? ORDER BY d.pc").bind(dev.shop_id, day),
+    db.prepare("SELECT token_no, time, services, total, paid, status, pc, pages, pay, customer FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time DESC, token_no DESC LIMIT 1500").bind(dev.shop_id, day),
+  ]);
+  const me = dev.machine_hash ? dev.machine_hash.slice(0, 16) : dev.id;
+  return json({
+    day, this_pc: me,
+    pcs: per.results.map((x, i) => ({ pc: x.pc, name: x.name || ("PC " + (i + 1)), this_pc: x.pc === me, jobs: x.jobs, billed: x.billed,
+      cash_in: x.cash_in, digital_in: x.digital_in, new_udhaar: x.new_udhaar, closed: !!x.closed, updated_at: x.updated_at })),
+    tokens: toks.results.map((k) => ({ token_no: k.token_no, time: k.time, services: k.services, total: k.total, paid: k.paid, status: k.status,
+      pc: k.pc, pc_name: pcName(per.results, k.pc), this_pc: k.pc === me, pages: k.pages, pay: k.pay, customer: shop && shop.ledger_sync ? k.customer : "" })),
+  });
+}
+
+// ------------------------------------------------------------------ shop setup shared by a shop's PCs
+// rate_list, doc_presets, cert_header and shop_profile are kept once per shop. A PC sends a change with
+// the rev it last saw; if another PC changed the same item since, the newer copy wins and the PC is told.
+const SETUP_KEYS = ["rate_list", "doc_presets", "cert_header", "shop_profile"];
+const SETUP_MAX_CHARS = 700000;
+
+async function setupSince(env, shopId, since) {
+  const r = await env.DB.prepare("SELECT key, value, rev, updated_at, pc_name FROM shop_settings WHERE shop_id = ? AND rev > ? ORDER BY rev")
+    .bind(shopId, since).all();
+  const top = await env.DB.prepare("SELECT COALESCE(MAX(rev), 0) AS rev FROM shop_settings WHERE shop_id = ?").bind(shopId).first();
+  return { rev: top.rev, items: r.results.map((x) => ({ key: x.key, value: JSON.parse(x.value), rev: x.rev, updated_at: x.updated_at, by: x.pc_name })) };
+}
+
+async function setupDevice(env, request) {
+  const dev = await desktopAuth(env, request);
+  if (dev.licence_id) {
+    const l = await env.DB.prepare("SELECT valid_until, grace_days, status FROM licences WHERE id = ?").bind(dev.licence_id).first();
+    const st = l ? licenceState(l.valid_until, l.grace_days, l.status) : "revoked";
+    if (st === "revoked" || st === "expired") fail(402, "licence_inactive", "This PC's licence is not active, so the shop setup isn't shared. Renew to continue.");
+  }
+  return dev;
+}
+
+async function desktopSetupGet(env, request, url) {
+  const dev = await setupDevice(env, request);
+  const since = int(url.searchParams.get("since") || 0, "since", 0, 1e12);
+  return json(await setupSince(env, dev.shop_id, since));
+}
+
+async function desktopSetupPush(env, request) {
+  const dev = await setupDevice(env, request);
+  await rateLimit(env, "setup:" + dev.id, 30, 60);
+  const b = await body(request);
+  const changes = Array.isArray(b.changes) ? b.changes.slice(0, SETUP_KEYS.length) : [];
+  const t = nowIso();
+  const pc = dev.machine_hash ? dev.machine_hash.slice(0, 16) : dev.id;
+  const results = [];
+  for (const c of changes) {
+    const key = String(c && c.key || "");
+    if (SETUP_KEYS.indexOf(key) < 0) fail(400, "bad_request", "Unknown setup item " + key);
+    const value = JSON.stringify(c.value === undefined ? null : c.value);
+    if (value.length > SETUP_MAX_CHARS) fail(413, "too_large", "The " + key + " is too large to share (logos may be too big).");
+    const base = int(c.base_rev || 0, "base_rev", 0, 1e12);
+    const top = await env.DB.prepare("SELECT COALESCE(MAX(rev), 0) + 1 AS rev FROM shop_settings WHERE shop_id = ?").bind(dev.shop_id).first();
+    let changed = 0;
+    if (base === 0) {
+      changed = (await env.DB.prepare("INSERT INTO shop_settings(shop_id, key, value, rev, updated_at, pc, pc_name) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(shop_id, key) DO NOTHING")
+        .bind(dev.shop_id, key, value, top.rev, t, pc, dev.name || "Shop PC").run()).meta.changes;
+    } else {
+      changed = (await env.DB.prepare("UPDATE shop_settings SET value = ?, rev = ?, updated_at = ?, pc = ?, pc_name = ? WHERE shop_id = ? AND key = ? AND rev = ?")
+        .bind(value, top.rev, t, pc, dev.name || "Shop PC", dev.shop_id, key, base).run()).meta.changes;
+    }
+    results.push({ key, applied: changed > 0, rev: changed > 0 ? top.rev : null });
+  }
+  if (results.some((r) => r.applied)) await audit(env, "desktop", "setup_shared", dev.shop_id + " " + results.filter((r) => r.applied).map((r) => r.key).join(","));
+  const since = int(b.since || 0, "since", 0, 1e12);
+  return json({ results, ...(await setupSince(env, dev.shop_id, since)) });
+}
+
+// ------------------------------------------------------------------ Job Portal
+// Government jobs, results, admissions, scholarships and notices, posted by Mehrzad Technologies on
+// /admin and read by every shop (desktop, phone, website). Nothing here needs a new app release:
+// the apps fetch this list and the forms on demand.
+
+const JOB_KINDS = ["job", "result", "admission", "scholarship", "notice"];
+const PROVINCES = ["All Pakistan", "Federal / Islamabad", "Punjab", "Sindh", "Khyber Pakhtunkhwa", "Balochistan",
+  "Azad Kashmir", "Gilgit-Baltistan"];
+const JOB_FILE_MAX = 6 * 1024 * 1024;
+const PIECE_CHARS = 500000; // base64 characters per stored piece (a multiple of 4)
+const MAX_FILES_PER_JOB = 6;
+const JOB_FILE_TYPES = {
+  "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
+  "application/msword": "doc", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+};
+// A post with no last date stays up this many days after it was published.
+const NO_DATE_DAYS = 30;
+const LIVE_SQL = "j.status = 'published' AND COALESCE(j.last_date, date(j.published_on, '+" + NO_DATE_DAYS + " days')) >= ?";
+
+function cleanUrl(v) {
+  const s = str(v, "Link", 400);
+  if (!s) return "";
+  if (!/^https?:\/\/[^\s<>"]+$/i.test(s)) fail(400, "bad_request", "The link should start with https://");
+  return s;
+}
+
+function b64ToBytes(s) {
+  if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(s);
+  return unb64(s);
+}
+
+function jobJson(j, files) {
+  const end = j.last_date || (j.published_on ? addDays(j.published_on, NO_DATE_DAYS) : null);
+  return {
+    id: j.id, kind: j.kind, title: j.title, department: j.department, test_body: j.test_body, province: j.province,
+    district: j.district, posts: j.posts, qualification: j.qualification, age_limit: j.age_limit, fee: j.fee,
+    how_to_apply: j.how_to_apply, official_url: j.official_url, last_date: j.last_date, published_on: j.published_on,
+    status: j.status, updated_at: j.updated_at, days_left: end ? daysLeft(end) : null,
+    is_new: !!j.published_on && daysLeft(j.published_on) >= -3,
+    files: (files || []).map((f) => ({ id: f.id, name: f.name, mime: f.mime, size: f.size, label: f.label,
+      complete: f.have === undefined ? true : f.have >= f.pieces,
+      url: "/v1/jobs/files/" + f.id + "/" + encodeURIComponent(f.name) })),
+  };
+}
+
+function groupFiles(rows) {
+  const by = {};
+  for (const f of rows) (by[f.job_id] = by[f.job_id] || []).push(f);
+  return by;
+}
+
+const COMPLETE_SQL = "(SELECT COUNT(*) FROM job_file_pieces p WHERE p.file_id = f.id) >= f.pieces";
+
+async function publicJobs(env) {
+  const t = todayIso();
+  const [jobs, files] = await env.DB.batch([
+    env.DB.prepare("SELECT j.* FROM jobs j WHERE " + LIVE_SQL + " ORDER BY COALESCE(j.last_date, '9999-12-31'), j.published_on DESC LIMIT 500").bind(t),
+    env.DB.prepare("SELECT f.id, f.job_id, f.name, f.mime, f.size, f.label FROM job_files f JOIN jobs j ON j.id = f.job_id WHERE " + LIVE_SQL +
+      " AND " + COMPLETE_SQL + " ORDER BY f.created_at").bind(t),
+  ]);
+  const by = groupFiles(files.results);
+  const list = jobs.results.map((j) => jobJson(j, by[j.id]));
+  const version = list.reduce((a, j) => (j.updated_at > a ? j.updated_at : a), "") + "/" + list.length;
+  return json({ version, today: t, kinds: JOB_KINDS, provinces: PROVINCES, jobs: list }, 200, { "cache-control": "public, max-age=60" });
+}
+
+async function publicJob(env, id) {
+  const j = await env.DB.prepare("SELECT * FROM jobs j WHERE j.id = ? AND j.status = 'published'").bind(id).first();
+  if (!j) fail(404, "no_job", "This post was removed.");
+  const files = await env.DB.prepare("SELECT f.id, f.job_id, f.name, f.mime, f.size, f.label FROM job_files f WHERE f.job_id = ? AND " + COMPLETE_SQL + " ORDER BY f.created_at").bind(id).all();
+  const out = jobJson(j, files.results);
+  out.expired = out.days_left !== null && out.days_left < 0;
+  return json({ job: out });
+}
+
+async function jobFile(env, request, ctx, fileId) {
+  // The file must still be on a published post; the bytes may come from Cloudflare's cache.
+  const f = await env.DB.prepare("SELECT f.* FROM job_files f JOIN jobs j ON j.id = f.job_id WHERE f.id = ? AND j.status = 'published'").bind(fileId).first();
+  if (!f) fail(404, "no_file", "This form was removed.");
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const key = new Request(new URL(request.url).origin + "/v1/jobs/files/" + fileId);
+  if (cache) {
+    const hit = await cache.match(key);
+    if (hit) return hit;
+  }
+  const pieces = await env.DB.prepare("SELECT n, data FROM job_file_pieces WHERE file_id = ? ORDER BY n").bind(fileId).all();
+  if (pieces.results.length < f.pieces) fail(404, "no_file", "This form is still uploading. Try again in a minute.");
+  const parts = pieces.results.map((p) => b64ToBytes(p.data));
+  const safeName = f.name.replace(/[^A-Za-z0-9._ -]/g, "_").slice(0, 100) || "form";
+  const res = new Response(new Blob(parts, { type: f.mime }), { headers: {
+    "content-type": f.mime, "content-disposition": "inline; filename=\"" + safeName + "\"",
+    "cache-control": "public, max-age=604800, immutable", "x-content-type-options": "nosniff",
+  } });
+  if (cache && ctx) ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
+async function adminJobs(env, request) {
+  await adminAuth(env, request);
+  const [jobs, files] = await env.DB.batch([
+    env.DB.prepare("SELECT j.* FROM jobs j ORDER BY j.updated_at DESC LIMIT 500"),
+    env.DB.prepare("SELECT f.id, f.job_id, f.name, f.mime, f.size, f.label, f.pieces, (SELECT COUNT(*) FROM job_file_pieces p WHERE p.file_id = f.id) AS have FROM job_files f ORDER BY f.created_at"),
+  ]);
+  const by = groupFiles(files.results);
+  return json({ kinds: JOB_KINDS, provinces: PROVINCES, max_file_mb: JOB_FILE_MAX / 1048576, piece_chars: PIECE_CHARS,
+    file_types: Object.keys(JOB_FILE_TYPES), jobs: jobs.results.map((j) => jobJson(j, by[j.id])) });
+}
+
+async function adminSaveJob(env, request) {
+  const actor = await adminAuth(env, request);
+  const b = await body(request);
+  const t = nowIso();
+  const kind = String(b.kind || "job");
+  if (JOB_KINDS.indexOf(kind) < 0) fail(400, "bad_request", "Choose a type: " + JOB_KINDS.join(", "));
+  const province = String(b.province || "All Pakistan");
+  if (PROVINCES.indexOf(province) < 0) fail(400, "bad_request", "Choose a province from the list.");
+  const status = b.status === "published" ? "published" : "draft";
+  let last = b.last_date ? String(b.last_date) : null;
+  if (last && !isDay(last)) fail(400, "bad_request", "Last date should be a date.");
+  if (!last && (kind === "job" || kind === "admission") && status === "published") fail(400, "bad_request", "Jobs and admissions need a last date.");
+  const posts = b.posts === undefined || b.posts === null || b.posts === "" ? null : int(b.posts, "Posts", 0, 1000000);
+  const v = {
+    kind, province, status, last_date: last, posts,
+    title: str(b.title, "Title", 160, true), department: str(b.department, "Department", 120), test_body: str(b.test_body, "Test by", 40),
+    district: str(b.district, "District", 60), qualification: str(b.qualification, "Qualification", 800), age_limit: str(b.age_limit, "Age limit", 80),
+    fee: str(b.fee, "Fee", 120), how_to_apply: str(b.how_to_apply, "How to apply", 1500), official_url: cleanUrl(b.official_url),
+  };
+  let id = str(b.id, "id", 40);
+  let old = id ? await env.DB.prepare("SELECT * FROM jobs WHERE id = ?").bind(id).first() : null;
+  if (id && !old) fail(404, "no_job", "No post with that id.");
+  const publishedOn = status === "published" ? (old && old.published_on ? old.published_on : todayIso()) : (old ? old.published_on : null);
+  if (!old) {
+    id = randomId("job_", 9);
+    await env.DB.prepare("INSERT INTO jobs(id, kind, title, department, test_body, province, district, posts, qualification, age_limit, fee, how_to_apply, official_url, last_date, published_on, status, created_by, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, v.kind, v.title, v.department, v.test_body, v.province, v.district, v.posts, v.qualification, v.age_limit, v.fee, v.how_to_apply,
+        v.official_url, v.last_date, publishedOn, v.status, actor, t, t).run();
+  } else {
+    await env.DB.prepare("UPDATE jobs SET kind = ?, title = ?, department = ?, test_body = ?, province = ?, district = ?, posts = ?, qualification = ?, age_limit = ?, fee = ?, " +
+      "how_to_apply = ?, official_url = ?, last_date = ?, published_on = ?, status = ?, updated_at = ? WHERE id = ?")
+      .bind(v.kind, v.title, v.department, v.test_body, v.province, v.district, v.posts, v.qualification, v.age_limit, v.fee, v.how_to_apply,
+        v.official_url, v.last_date, publishedOn, v.status, t, id).run();
+  }
+  await audit(env, actor, old ? "job_updated" : "job_added", id + " " + v.status + " " + v.title.slice(0, 60));
+  const j = await env.DB.prepare("SELECT * FROM jobs WHERE id = ?").bind(id).first();
+  return json({ job: jobJson(j, []) });
+}
+
+async function deleteJobFiles(env, where, param) {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM job_file_pieces WHERE file_id IN (SELECT id FROM job_files WHERE " + where + ")").bind(param),
+    env.DB.prepare("DELETE FROM job_files WHERE " + where).bind(param),
+  ]);
+}
+
+async function adminDeleteJob(env, request, id) {
+  const actor = await adminAuth(env, request);
+  const j = await env.DB.prepare("SELECT title FROM jobs WHERE id = ?").bind(id).first();
+  if (!j) fail(404, "no_job", "No post with that id.");
+  await deleteJobFiles(env, "job_id = ?", id);
+  await env.DB.prepare("DELETE FROM jobs WHERE id = ?").bind(id).run();
+  await audit(env, actor, "job_deleted", id + " " + j.title.slice(0, 60));
+  return json({ ok: true });
+}
+
+async function adminAddJobFile(env, request, jobId) {
+  const actor = await adminAuth(env, request);
+  const j = await env.DB.prepare("SELECT id FROM jobs WHERE id = ?").bind(jobId).first();
+  if (!j) fail(404, "no_job", "Save the post first.");
+  const b = await body(request);
+  const mime = String(b.mime || "").toLowerCase();
+  if (!JOB_FILE_TYPES[mime]) fail(400, "bad_type", "Upload a PDF, a picture (JPG, PNG) or a Word file.");
+  const size = int(b.size, "size", 1, JOB_FILE_MAX + 1);
+  if (size > JOB_FILE_MAX) fail(413, "too_large", "Files can be up to " + (JOB_FILE_MAX / 1048576) + " MB. Make the PDF smaller, or put the official link instead.");
+  const need = Math.ceil(Math.ceil(size / 3) * 4 / PIECE_CHARS);
+  const pieces = int(b.pieces, "pieces", 1, 40);
+  if (pieces !== need) fail(400, "bad_request", "pieces should be " + need);
+  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM job_files WHERE job_id = ?").bind(jobId).first();
+  if (n && n.n >= MAX_FILES_PER_JOB) fail(409, "too_many_files", "A post can have " + MAX_FILES_PER_JOB + " files. Remove one first.");
+  let name = str(b.name, "File name", 100, true).replace(/[\\/:*?"<>|]/g, "_");
+  const ext = JOB_FILE_TYPES[mime];
+  if (!name.toLowerCase().endsWith("." + ext) && !(ext === "jpg" && /\.jpeg$/i.test(name))) name += "." + ext;
+  const id = randomId("jf_", 9);
+  await env.DB.prepare("INSERT INTO job_files(id, job_id, name, mime, size, pieces, label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, jobId, name, mime, size, pieces, str(b.label, "label", 60) || "Application form", nowIso()).run();
+  await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(nowIso(), jobId).run();
+  await audit(env, actor, "job_file_added", jobId + " " + name);
+  return json({ file_id: id, pieces, piece_chars: PIECE_CHARS });
+}
+
+async function adminPutPiece(env, request, fileId, n) {
+  await adminAuth(env, request);
+  const len = Number(request.headers.get("content-length") || 0);
+  if (len > PIECE_CHARS + 1000) fail(413, "too_large", "Piece is too large.");
+  const f = await env.DB.prepare("SELECT id, job_id, pieces FROM job_files WHERE id = ?").bind(fileId).first();
+  if (!f) fail(404, "no_file", "No such file.");
+  const i = int(n, "piece", 0, f.pieces - 1);
+  const data = (await request.text()).trim();
+  if (!data || data.length > PIECE_CHARS || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) fail(400, "bad_request", "The piece is not base64 text.");
+  if (i < f.pieces - 1 && data.length !== PIECE_CHARS) fail(400, "bad_request", "Every piece but the last has " + PIECE_CHARS + " characters.");
+  await env.DB.prepare("INSERT OR REPLACE INTO job_file_pieces(file_id, n, data) VALUES (?, ?, ?)").bind(fileId, i, data).run();
+  const have = await env.DB.prepare("SELECT COUNT(*) AS n FROM job_file_pieces WHERE file_id = ?").bind(fileId).first();
+  if (have.n >= f.pieces) await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(nowIso(), f.job_id).run();
+  return json({ ok: true, have: have.n, pieces: f.pieces, complete: have.n >= f.pieces });
+}
+
+async function adminDeleteJobFile(env, request, fileId) {
+  const actor = await adminAuth(env, request);
+  const f = await env.DB.prepare("SELECT job_id, name FROM job_files WHERE id = ?").bind(fileId).first();
+  if (!f) fail(404, "no_file", "No such file.");
+  await deleteJobFiles(env, "id = ?", fileId);
+  await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(nowIso(), f.job_id).run();
+  await audit(env, actor, "job_file_deleted", f.job_id + " " + f.name);
+  return json({ ok: true });
+}
+
 // ------------------------------------------------------------------ router
 
 function corsHeaders(request) {
@@ -1602,7 +1919,7 @@ function corsHeaders(request) {
     "access-control-allow-headers": "authorization, content-type", "access-control-max-age": "86400", vary: "origin" };
 }
 
-async function route(request, env, url) {
+async function route(request, env, url, ctx) {
   const p = url.pathname.replace(/\/+$/, "") || "/";
   const m = request.method;
   let x;
@@ -1611,10 +1928,19 @@ async function route(request, env, url) {
     const google = String(env.GOOGLE_CLIENT_IDS || "").indexOf(".apps.googleusercontent.com") > 0;
     return json({ ok: db, service: "copydesk-api", version: VERSION, time: nowIso(), today: todayIso(), database: db,
       licence_signing: !!env.LICENCE_SIGNING_KEY, google_sign_in: google, admin: (env.ADMIN_TOKEN || "").length >= 24,
-      admin_google: adminEmails(env).length > 0, email_sign_in: true, mail: mailReady(env) }, db ? 200 : 503);
+      admin_google: adminEmails(env).length > 0, email_sign_in: true, mail: mailReady(env), jobs: true }, db ? 200 : 503);
   }
   if (p === "/v1/licence-keys" && m === "GET") return json({ signing_key_id: keyId(env), keys: trustedKeys(env) });
   if (p === "/v1/plans" && m === "GET") return publicPlans(env);
+  if (p === "/v1/jobs" && m === "GET") return publicJobs(env);
+  if ((x = /^\/v1\/jobs\/files\/([A-Za-z0-9_-]+)(\/[^/]*)?$/.exec(p)) && m === "GET") return jobFile(env, request, ctx, x[1]);
+  if ((x = /^\/v1\/jobs\/([A-Za-z0-9_-]+)$/.exec(p)) && m === "GET") return publicJob(env, x[1]);
+  if (p === "/v1/admin/jobs" && m === "GET") return adminJobs(env, request);
+  if (p === "/v1/admin/jobs" && m === "POST") return adminSaveJob(env, request);
+  if ((x = /^\/v1\/admin\/jobs\/([A-Za-z0-9_-]+)\/delete$/.exec(p)) && m === "POST") return adminDeleteJob(env, request, x[1]);
+  if ((x = /^\/v1\/admin\/jobs\/([A-Za-z0-9_-]+)\/files$/.exec(p)) && m === "POST") return adminAddJobFile(env, request, x[1]);
+  if ((x = /^\/v1\/admin\/job-files\/([A-Za-z0-9_-]+)\/pieces\/(\d+)$/.exec(p)) && m === "POST") return adminPutPiece(env, request, x[1], x[2]);
+  if ((x = /^\/v1\/admin\/job-files\/([A-Za-z0-9_-]+)\/delete$/.exec(p)) && m === "POST") return adminDeleteJobFile(env, request, x[1]);
   if (p === "/v1/admin/plans" && m === "POST") return adminSavePlans(env, request);
   if (p === "/v1/admin/overview" && m === "GET") return adminOverview(env, request);
   if (p === "/v1/admin/clients" && m === "GET") return adminClients(env, request, url);
@@ -1647,6 +1973,9 @@ async function route(request, env, url) {
   if (p === "/v1/desktop/activate" && m === "POST") return desktopActivate(env, request);
   if (p === "/v1/desktop/checkin" && m === "POST") return desktopCheckin(env, request);
   if (p === "/v1/desktop/sync" && m === "POST") return desktopSync(env, request);
+  if (p === "/v1/desktop/setup" && m === "GET") return desktopSetupGet(env, request, url);
+  if (p === "/v1/desktop/shop-day" && m === "GET") return desktopShopDay(env, request, url);
+  if (p === "/v1/desktop/setup" && m === "POST") return desktopSetupPush(env, request);
   if (p === "/v1/admin/shops" && m === "POST") return adminUpsertShop(env, request);
   if (p === "/v1/admin/shops" && m === "GET") return adminListShops(env, request);
   if (p === "/v1/admin/licences" && m === "POST") return adminCreateLicence(env, request);
@@ -1666,16 +1995,22 @@ async function cleanup(env) {
     env.DB.prepare("DELETE FROM rate_limits WHERE window_start < ?").bind(Math.floor(Date.now() / 1000) - 86400),
     env.DB.prepare("DELETE FROM auth_tokens WHERE expires_at < ?").bind(new Date(Date.now() - 86400000).toISOString()),
   ]);
+  // Posts that ended four months ago go, with their forms; so do uploads that never finished.
+  const old = addDays(todayIso(), -120);
+  await deleteJobFiles(env, "job_id IN (SELECT id FROM jobs WHERE COALESCE(last_date, published_on, substr(created_at, 1, 10)) < ?)", old);
+  await env.DB.prepare("DELETE FROM jobs WHERE COALESCE(last_date, published_on, substr(created_at, 1, 10)) < ?").bind(old).run();
+  await deleteJobFiles(env, "created_at < ? AND (SELECT COUNT(*) FROM job_file_pieces p WHERE p.file_id = job_files.id) < pieces",
+    new Date(Date.now() - 2 * 86400000).toISOString());
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const cors = corsHeaders(request);
     if (request.method === "OPTIONS") return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
     let res;
     try {
-      res = await route(request, env, url);
+      res = await route(request, env, url, ctx);
     } catch (e) {
       if (e instanceof ApiError) {
         res = json({ error: { code: e.code, message: e.message } }, e.status);
