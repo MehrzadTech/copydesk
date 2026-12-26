@@ -73,7 +73,10 @@ Rs 8,500 for 3 months, Rs 30,000 a year). Payment stays manual for now:
    Approving extends the shop's licence; the PC picks it up at its next check-in, and a shop that
    isn't activated yet gets its key on the website.
 
-Prices live in the `PACKAGES` variable (JSON), so you can change them in the dashboard without code.
+Prices and payment details can be changed on copydesk.mehrzad.pk/admin (Prices and payment); what is
+saved there wins over the `PACKAGES` and `PAYMENT_DETAILS` variables. The admin page and the Android
+app's Admin screen work for the Google accounts in `ADMIN_EMAILS`; `ADMIN_TOKEN` stays for
+admin-tools on a PC.
 
 ## Deploying changes
 
@@ -92,6 +95,7 @@ desktop app with a new public key.
 | `GOOGLE_CLIENT_IDS` | text | the Web OAuth client ID (step 2) |
 | `TRUSTED_KEYS` | text | JSON of other trusted licence keys, e.g. the offline `licence_tool.py` key: `{"mt-2027": "<base64>"}` |
 | `ADMIN_TOKEN` | secret | step 1 |
+| `ADMIN_EMAILS` | text | Google email(s), comma separated, that are admin on copydesk.mehrzad.pk/admin and in the Android app |
 | `PACKAGES` | text | `[{"id":"basic","name":"Basic","plan":"counter","month":3000,"quarter":8500,"year":30000}]` |
 | `PAYMENT_DETAILS` | text | where owners send payment (step 3) |
 

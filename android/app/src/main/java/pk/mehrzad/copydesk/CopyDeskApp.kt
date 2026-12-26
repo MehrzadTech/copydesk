@@ -33,6 +33,12 @@ class AppContainer(app: Application) {
     val ownerAccount = OwnerAccountStore(app)
     val cloudOwner: OwnerRepository = CloudOwnerRepository(cloud, { ownerAccount.token }, { ownerAccount.selectedShopId }, ownerAccount)
     val sampleOwner: OwnerRepository = SampleOwnerRepository()
+
+    /** Files shared into CopyDesk from another app, waiting for the Send files screen. */
+    val shared = kotlinx.coroutines.flow.MutableStateFlow<List<android.net.Uri>>(emptyList())
+
+    /** Files picked on the Send files screen and not yet sent (kept while the person moves between screens). */
+    val picked = kotlinx.coroutines.flow.MutableStateFlow<List<pk.mehrzad.copydesk.capture.PickedFile>>(emptyList())
 }
 
 class CopyDeskApp : Application() {

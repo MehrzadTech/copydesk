@@ -53,12 +53,26 @@ fun HomeScreen(
     onOwner: () -> Unit,
     onSettings: () -> Unit,
     onSignIn: () -> Unit,
+    onSendFiles: () -> Unit,
+    onAdmin: () -> Unit,
 ) {
     val link by container.link.state.collectAsStateWithLifecycle()
     val pairing by container.prefs.pairing.collectAsStateWithLifecycle()
     val account by container.ownerAccount.account.collectAsStateWithLifecycle()
     val items by container.queue.items.collectAsStateWithLifecycle()
     val unsent = items.count { it.state != SendState.SENT }
+
+    // Keeps the shop list and the admin flag current for a phone that signed in earlier.
+    LaunchedEffect(account?.token) {
+        val t = account?.token ?: return@LaunchedEffect
+        try {
+            container.ownerAccount.save(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { container.cloud.me(t) })
+        } catch (e: pk.mehrzad.copydesk.core.owner.CloudException) {
+            if (e.signedOut) container.ownerAccount.signOut()
+        } catch (_: java.io.IOException) {
+        }
+    }
+    val isAdmin = account?.isAdmin == true
 
     LaunchedEffect(pairing) {
         while (true) {
@@ -117,6 +131,15 @@ fun HomeScreen(
                     )
                 }
             }
+            if (isAdmin) {
+                Tile(
+                    emoji = "\uD83D\uDEE1\uFE0F",
+                    title = "Admin",
+                    sub = "Payments to approve, shops, licences and keys",
+                    onClick = onAdmin,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (account == null) {
                 CdCard {
                     Text("Sign in with Google to see your shop's day and licence on this phone.", style = MaterialTheme.typography.bodyMedium)
@@ -129,10 +152,18 @@ fun HomeScreen(
                     emoji = kind.emoji,
                     title = kind.title,
                     sub = kind.subtitle,
-                    onClick = { if (pairing == null) onConnect() else onJob(kind) },
+                    // The admin can open every screen without a PC; photos wait in the send queue.
+                    onClick = { if (pairing == null && !isAdmin) onConnect() else onJob(kind) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            Tile(
+                emoji = "\uD83D\uDCC2",
+                title = "Send files to PC",
+                sub = "PDF, Word, pictures from WhatsApp or your files · Wi-Fi or Bluetooth",
+                onClick = onSendFiles,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Tile(
                 emoji = "\uD83D\uDCE4",
                 title = "Send queue",

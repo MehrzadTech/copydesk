@@ -36,6 +36,7 @@ const state = mkdtempSync(join(tmpdir(), "copydesk-api-"));
 function writeVars(trusted) {
   const vars = {
     ADMIN_TOKEN: ADMIN, LICENCE_SIGNING_KEY: edPriv, SIGNING_PUBLIC_KEY: edPub, SIGNING_KEY_ID: "mt-cloud-2027",
+    ADMIN_EMAILS: "Boss@Example.com, second@example.com",
     GOOGLE_CLIENT_IDS: CLIENT_ID, GOOGLE_JWKS: JSON.stringify({ keys: [jwk] }), TRUSTED_KEYS: JSON.stringify(trusted),
     PACKAGES: JSON.stringify([{ id: "basic", name: "Basic", plan: "counter", month: 3000, quarter: 8500, year: 30000 },
       { id: "pro", name: "Pro", plan: "pro", month: 5000, quarter: 0, year: 0 }]),
@@ -345,6 +346,48 @@ test("website: sign up a shop, free trial, activation key, package order and app
   r = await call("POST", "/v1/owner/shops/" + shopId + "/orders", { token: tok, body: { package: "pro", period: "month", method: "easypaisa", reference: "EP-777" } });
   r = await call("POST", "/v1/admin/orders/" + r.data.order.id + "/reject", { token: ADMIN, body: { note: "No payment found" } });
   assert.equal(r.data.status, "rejected");
+});
+
+test("the admin Google account gets admin routes; others don't", async () => {
+  let r = await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "b-1", email: "boss@example.com", name: "Boss" }), device_name: "Website" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.account.is_admin, true);
+  const boss = r.data.token;
+  r = await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "o-1", email: "plain@example.com" }) } });
+  assert.equal(r.data.account.is_admin, false);
+  const plain = r.data.token;
+  assert.equal((await call("GET", "/v1/admin/overview", { token: plain })).status, 403);
+  assert.equal((await call("GET", "/v1/admin/shops", { token: plain })).status, 403);
+  r = await call("GET", "/v1/admin/overview", { token: boss });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.you, "boss@example.com");
+  assert.ok(r.data.shops >= 1 && Array.isArray(r.data.recent));
+  r = await call("GET", "/v1/owner/me", { token: boss });
+  assert.equal(r.data.account.is_admin, true);
+  assert.ok(r.data.shops.length >= 1, "admin sees every shop in owner mode");
+  r = await call("GET", "/v1/owner/shops/" + r.data.shops[0].id + "/snapshot", { token: boss });
+  assert.equal(r.status, 200);
+  assert.equal((await call("GET", "/v1/owner/me", { token: plain })).data.shops.length, 0);
+  // Admin can issue a licence from a Google sign-in; the audit names the admin.
+  r = await call("POST", "/v1/admin/shops", { token: boss, body: { name: "Admin Shop", city: "Larkana" } });
+  assert.equal(r.status, 200);
+  r = await call("POST", "/v1/admin/licences", { token: boss, body: { shop_id: r.data.shop.id, months: 1 } });
+  assert.match(r.data.activation_key, /^[0-9A-Z]{5}(-[0-9A-Z]{5}){4}$/);
+  assert.ok((await call("GET", "/v1/admin/overview", { token: boss })).data.recent.some((a) => a.actor === "boss@example.com"));
+  // Prices and payment details from the admin page win over the Worker variable.
+  r = await call("POST", "/v1/admin/plans", { token: boss, body: { packages: [{ id: "basic", name: "Basic", plan: "counter", month: 3200, quarter: 9000, year: 31000 }],
+    payment_details: "JazzCash 0300-0000000 (Mehrzad Technologies)" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.packages.length, 1);
+  assert.equal(r.data.packages[0].month, 3200);
+  r = await call("GET", "/v1/plans");
+  assert.equal(r.data.packages[0].year, 31000);
+  assert.match(r.data.payment_details, /JazzCash/);
+  assert.equal((await call("POST", "/v1/admin/plans", { token: boss, body: { packages: [{ id: "x", name: "X", plan: "counter" }] } })).status, 400);
+  assert.equal((await call("POST", "/v1/admin/plans", { token: plain, body: { payment_details: "x" } })).status, 403);
+  // The token still works too, and old routes keep the 401 for a wrong token.
+  assert.equal((await call("GET", "/v1/admin/overview", { token: ADMIN })).data.you, "admin");
+  assert.equal((await call("GET", "/v1/admin/overview", { token: "wrong" })).status, 401);
 });
 
 test("activation is rate limited per address", async () => {

@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "CopyDesk"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 PUBLISHER = "Mehrzad Technologies"
 NOT_AFFILIATED = "CopyDesk is not affiliated with any government body."
 
@@ -91,6 +91,23 @@ def workspace_dir() -> Path:
     p = data_dir() / "workspace"
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def phone_docs_dir() -> Path:
+    """Files the CopyDesk phone app sends (PDF, Word, pictures from WhatsApp). Purged like the workspace."""
+    p = workspace_dir() / "_from_phone"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def bluetooth_dirs() -> list[Path]:
+    """Where Windows' "Receive files over Bluetooth" saves (it asks; these are its usual places)."""
+    home = Path.home()
+    out = [home / "Documents" / "Bluetooth Exchange Folder", home / "Documents", home / "Downloads"]
+    one = os.environ.get("OneDrive")
+    if one:
+        out.append(Path(one) / "Documents")
+    return out
 
 
 def backups_dir() -> Path:

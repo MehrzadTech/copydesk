@@ -127,3 +127,32 @@ class CloudOwnerTest {
         assertNull(s.totals.counted)
     }
 }
+
+class CloudAdminTest {
+    @org.junit.Test fun parsesAdminCalls() {
+        okhttp3.mockwebserver.MockWebServer().use { s ->
+            s.start()
+            val api = pk.mehrzad.copydesk.core.owner.CloudApi(s.url("/").toString())
+            s.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"token":"cds_x","account":{"email":"a@b.c","name":"A","is_admin":true},"shops":[]}"""))
+            org.junit.Assert.assertTrue(api.signInWithGoogle("tok", "Phone").isAdmin)
+            s.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"orders":[{"id":"ord_1","shop_id":"JAC-0001","shop_name":"Talani","city":"Jacobabad","email":"o@x.y","package":"Basic","period":"year","amount":30000,"method":"jazzcash","reference":"JC-1","status":"pending","note":null,"created_at":"2026-12-26T05:00:00Z"}]}"""))
+            val o = api.adminOrders("cds_x").single()
+            org.junit.Assert.assertEquals("1 year", o.periodLabel)
+            org.junit.Assert.assertEquals(30000L, o.amount)
+            s.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"shops":[{"id":"JAC-0001","name":"Talani","city":"Jacobabad","plan":"counter","owner_email":"o@x.y","owner_linked":1,"licence_id":null,"valid_until":null,"status":null,"activated":0,"last_checkin_at":null}]}"""))
+            val sh = api.adminShops("cds_x").single()
+            org.junit.Assert.assertNull(sh.licenceId)
+            org.junit.Assert.assertFalse(sh.activated)
+            s.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(403).setBody("""{"error":{"code":"not_admin","message":"This Google account is not a CopyDesk admin."}}"""))
+            try {
+                api.adminOverview("cds_x")
+                org.junit.Assert.fail()
+            } catch (e: pk.mehrzad.copydesk.core.owner.CloudException) {
+                org.junit.Assert.assertEquals(403, e.status)
+            }
+            s.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"licence_id":"lic_1","activation_key":"AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"}"""))
+            org.junit.Assert.assertEquals("AAAAA-BBBBB-CCCCC-DDDDD-EEEEE", api.issueLicence("cds_x", "JAC-0001", 12))
+            org.junit.Assert.assertEquals("/v1/admin/licences", s.takeRequest().let { (1..4).fold(it) { _, _ -> s.takeRequest() } }.path)
+        }
+    }
+}

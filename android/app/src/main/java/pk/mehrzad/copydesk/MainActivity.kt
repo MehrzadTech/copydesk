@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
         )
 
         val container = (application as CopyDeskApp).container
+        container.shared.value = pk.mehrzad.copydesk.capture.SharedFiles.urisFrom(intent)
         val signedIn = container.ownerAccount.account.value != null
         val start = when {
             !container.prefs.onboarded -> "onboarding"
@@ -43,5 +44,12 @@ class MainActivity : ComponentActivity() {
                 CopyDeskNav(container = container, start = start)
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val uris = pk.mehrzad.copydesk.capture.SharedFiles.urisFrom(intent)
+        if (uris.isNotEmpty()) (application as CopyDeskApp).container.shared.value = uris
     }
 }

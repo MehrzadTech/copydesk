@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -39,9 +40,24 @@ fun QueueScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Unit)
     val unsent = items.count { it.state == SendState.FAILED || it.state == SendState.WAITING }
     val failed = items.count { it.state == SendState.FAILED }
     val time = DateFormat.getTimeInstance(DateFormat.SHORT)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var askBt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val bluetooth = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { askBt = true }
+    if (askBt) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askBt = false },
+            title = { Text("Did the PC get them?") },
+            text = { Text("If the PC's Print inbox shows them, CopyDesk deletes the unsent copies from this phone.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { container.queue.discardUnsent(); askBt = false }) { Text("Yes, delete copies") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { askBt = false }) { Text("Not yet") } },
+            containerColor = androidx.compose.ui.graphics.Color.White,
+        )
+    }
 
     Column(Modifier.fillMaxSize().background(Cd.Bg)) {
-        BrandBar(title = "Send queue", subtitle = "Photos waiting for the PC", onBack = onBack)
+        BrandBar(title = "Send queue", subtitle = "Photos and files waiting for the PC", onBack = onBack)
         LazyColumn(
             Modifier.weight(1f),
             contentPadding = PaddingValues(16.dp),
@@ -56,6 +72,16 @@ fun QueueScreen(container: AppContainer, onBack: () -> Unit, onPair: () -> Unit)
                     )
                     if (link is LinkState.Expired) {
                         CdButton("Connect again", onPair, Modifier.fillMaxWidth(), Kind.Primary)
+                    }
+                    if (unsent > 0) {
+                        CdButton(
+                            "Send unsent by Bluetooth",
+                            {
+                                val files = items.filter { it.state == SendState.FAILED || it.state == SendState.WAITING }.map { it.file }.filter { it.exists() }
+                                if (files.isNotEmpty()) bluetooth.launch(pk.mehrzad.copydesk.capture.SharedFiles.bluetoothIntent(context, files))
+                            },
+                            Modifier.fillMaxWidth(),
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CdButton("Retry all", { container.queue.retryAll() }, Modifier.weight(1f), enabled = failed > 0)

@@ -113,6 +113,13 @@ colour. A suggestion is picked for each new picture; tap another one and it stay
 picture. A strength slider softens it. The print and PDF use the full-resolution picture
 (`app/modules/tone.py`).
 
+**Files from the phone, Bluetooth and Open file (v0.4).** The phone app's "Send files to PC" sends
+PDF, Word, Excel and pictures (for example what customers sent on WhatsApp) over Wi-Fi; they land in
+Print inbox (`workspace/_from_phone`, deleted with the rest of the workspace after the privacy
+window). Print inbox > **Receive by Bluetooth** opens Windows' own Bluetooth receive window
+(`fsquirt -receive`) and lists what arrives; on the phone use "Send by Bluetooth". **Open file**
+(top bar, and Open files… in Print inbox) loads any PDF, picture or Office file on the PC.
+
 **Connect phone (v0.3).** The phone link starts with CopyDesk. "Connect phone" (top bar) shows a QR
 and a 6-digit code. The CopyDesk Android app scans the QR, or uses "Find PC on this Wi-Fi" and the
 code, and gets its own token, so it stays connected after restarts and IP changes until removed in

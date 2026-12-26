@@ -146,3 +146,9 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE INDEX IF NOT EXISTS orders_shop ON orders(shop_id);
 CREATE INDEX IF NOT EXISTS orders_status ON orders(status);
+-- Admin page: prices and payment details saved from copydesk.mehrzad.pk/admin.
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

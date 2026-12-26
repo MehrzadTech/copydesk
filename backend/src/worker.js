@@ -2,7 +2,7 @@
 // One module with no imports, so it can be uploaded as it is.
 // The cloud never stores scans, photos, ID numbers, form values or customer phone numbers.
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
 const SESSION_DAYS = 90;
@@ -413,10 +413,29 @@ async function desktopAuth(env, request) {
   return d;
 }
 
-function adminAuth(env, request) {
+function adminEmails(env) {
+  return String(env.ADMIN_EMAILS || "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => x.indexOf("@") > 0);
+}
+
+function isAdminEmail(env, email) {
+  return adminEmails(env).indexOf(String(email || "").toLowerCase()) >= 0;
+}
+
+// Admin is either the ADMIN_TOKEN secret (admin-tools on a PC) or a Google sign-in whose verified
+// email is in ADMIN_EMAILS (copydesk.mehrzad.pk/admin and the Android app). Returns who acted.
+async function adminAuth(env, request) {
+  const sent = bearer(request);
   const t = env.ADMIN_TOKEN || "";
-  if (t.length < 24) fail(503, "admin_not_configured", "Set the ADMIN_TOKEN secret (24 characters or more) to use admin routes.");
-  if (!safeEqual(bearer(request), t)) fail(401, "not_admin", "Wrong admin token.");
+  if (t.length >= 24 && safeEqual(sent, t)) return "admin";
+  if (sent.startsWith("cds_")) {
+    const s = await ownerAuth(env, request);
+    if (isAdminEmail(env, s.email)) return s.email;
+    fail(403, "not_admin", "This Google account is not a CopyDesk admin.");
+  }
+  if (t.length < 24 && !adminEmails(env).length) {
+    fail(503, "admin_not_configured", "Set the ADMIN_TOKEN secret (24 characters or more) or ADMIN_EMAILS to use admin routes.");
+  }
+  fail(401, "not_admin", "Wrong admin token.");
 }
 
 async function newDesktopDevice(env, shopId, licenceId, name, appVersion) {
@@ -431,12 +450,14 @@ async function newDesktopDevice(env, shopId, licenceId, name, appVersion) {
   return token;
 }
 
-async function shopsForAccount(env, accountId) {
+async function shopsForAccount(env, accountId, email) {
+  // The admin (Mehrzad Technologies) sees every shop in owner mode; an owner sees their own.
+  const all = email && isAdminEmail(env, email);
   const r = await env.DB.prepare(
     "SELECT s.id, s.name, s.city, s.plan, s.ledger_sync, " +
       "(SELECT valid_until FROM licences l WHERE l.shop_id = s.id AND l.status = 'active' ORDER BY valid_until DESC LIMIT 1) AS valid_until " +
-      "FROM shops s WHERE s.account_id = ? ORDER BY s.name"
-  ).bind(accountId).all();
+      "FROM shops s WHERE " + (all ? "1 = 1" : "s.account_id = ?") + " ORDER BY s.name LIMIT 300"
+  ).bind(...(all ? [] : [accountId])).all();
   return r.results.map((s) => ({ id: s.id, name: s.name, city: s.city, plan: s.plan, ledger_sync: !!s.ledger_sync, valid_until: s.valid_until }));
 }
 
@@ -467,8 +488,8 @@ async function authGoogle(env, request) {
   return json({
     token,
     expires_at: expires,
-    account: { email: g.email, name: g.name || acc.name || "" },
-    shops: await shopsForAccount(env, acc.id),
+    account: { email: g.email, name: g.name || acc.name || "", is_admin: isAdminEmail(env, g.email) },
+    shops: await shopsForAccount(env, acc.id, g.email),
   });
 }
 
@@ -480,11 +501,13 @@ async function authLogout(env, request) {
 
 async function ownerMe(env, request) {
   const s = await ownerAuth(env, request);
-  return json({ account: { email: s.email, name: s.name }, shops: await shopsForAccount(env, s.account_id) });
+  return json({ account: { email: s.email, name: s.name, is_admin: isAdminEmail(env, s.email) }, shops: await shopsForAccount(env, s.account_id, s.email) });
 }
 
 async function ownedShop(env, s, shopId) {
-  const shop = await env.DB.prepare("SELECT * FROM shops WHERE id = ? AND account_id = ?").bind(shopId, s.account_id).first();
+  const shop = isAdminEmail(env, s.email)
+    ? await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(shopId).first()
+    : await env.DB.prepare("SELECT * FROM shops WHERE id = ? AND account_id = ?").bind(shopId, s.account_id).first();
   if (!shop) fail(404, "no_shop", "This shop is not on your account.");
   return shop;
 }
@@ -733,7 +756,7 @@ async function desktopSync(env, request) {
 // ------------------------------------------------------------------ routes: admin (Mehrzad Technologies)
 
 async function adminUpsertShop(env, request) {
-  adminAuth(env, request);
+  const actor = await adminAuth(env, request);
   const b = await body(request);
   const t = nowIso();
   const name = str(b.name, "name", 80, true);
@@ -753,12 +776,12 @@ async function adminUpsertShop(env, request) {
       "ON CONFLICT(id) DO UPDATE SET name = excluded.name, city = excluded.city, area_type = excluded.area_type, plan = excluded.plan, " +
       "owner_email = excluded.owner_email, account_id = COALESCE(excluded.account_id, CASE WHEN shops.owner_email = excluded.owner_email THEN shops.account_id ELSE NULL END), updated_at = excluded.updated_at"
   ).bind(id, name, city, str(b.area_type, "area_type", 20), planOf(b.plan), email, acc ? acc.id : null, t, t).run();
-  await audit(env, "admin", "shop_saved", id);
+  await audit(env, actor, "shop_saved", id);
   return json({ shop: await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(id).first() });
 }
 
 async function adminListShops(env, request) {
-  adminAuth(env, request);
+  const actor = await adminAuth(env, request);
   const r = await env.DB.prepare(
     "SELECT s.id, s.name, s.city, s.plan, s.owner_email, s.account_id IS NOT NULL AS owner_linked, l.id AS licence_id, l.valid_until, l.status, " +
       "l.machine_hash IS NOT NULL AS activated, l.last_checkin_at FROM shops s LEFT JOIN licences l ON l.shop_id = s.id ORDER BY s.id, l.valid_until DESC"
@@ -776,7 +799,7 @@ function untilFrom(b, base) {
 }
 
 async function adminCreateLicence(env, request) {
-  adminAuth(env, request);
+  const actor = await adminAuth(env, request);
   const b = await body(request);
   const shop = await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(str(b.shop_id, "shop_id", 40, true).toUpperCase()).first();
   if (!shop) fail(404, "no_shop", "Create the shop first.");
@@ -793,7 +816,7 @@ async function adminCreateLicence(env, request) {
       await activationHash(normActivationKey(key)), keyId(env), t, t),
     env.DB.prepare("UPDATE shops SET plan = ?, updated_at = ? WHERE id = ?").bind(plan, t, shop.id),
   ]);
-  await audit(env, "admin", "licence_created", id + " " + shop.id + " " + plan + " until " + until);
+  await audit(env, actor, "licence_created", id + " " + shop.id + " " + plan + " until " + until);
   return json({ licence_id: id, shop_id: shop.id, plan, valid_until: until, activation_key: key,
     note: "Give this key to the shop once. Only a hash is kept, so it cannot be shown again." });
 }
@@ -805,7 +828,7 @@ async function licenceById(env, id) {
 }
 
 async function adminRenew(env, request, id) {
-  adminAuth(env, request);
+  const actor = await adminAuth(env, request);
   const lic = await licenceById(env, id);
   const b = await body(request);
   const base = lic.valid_until > todayIso() ? lic.valid_until : todayIso();
@@ -818,24 +841,24 @@ async function adminRenew(env, request, id) {
       .bind(until, plan, JSON.stringify(PLANS[plan]), grace, t, id),
     env.DB.prepare("UPDATE shops SET plan = ?, updated_at = ? WHERE id = ?").bind(plan, t, lic.shop_id),
   ]);
-  await audit(env, "admin", "licence_renewed", id + " " + plan + " until " + until);
+  await audit(env, actor, "licence_renewed", id + " " + plan + " until " + until);
   return json({ licence_id: id, plan, valid_until: until, note: "The PC picks this up at its next check-in." });
 }
 
 async function adminRevoke(env, request, id) {
-  adminAuth(env, request);
+  const actor = await adminAuth(env, request);
   await licenceById(env, id);
   const t = nowIso();
   await env.DB.batch([
     env.DB.prepare("UPDATE licences SET status = 'revoked', updated_at = ? WHERE id = ?").bind(t, id),
     env.DB.prepare("UPDATE devices SET removed_at = ?, token_hash = NULL WHERE licence_id = ? AND removed_at IS NULL").bind(t, id),
   ]);
-  await audit(env, "admin", "licence_revoked", id);
+  await audit(env, actor, "licence_revoked", id);
   return json({ licence_id: id, status: "revoked" });
 }
 
 async function adminTransfer(env, request, id) {
-  adminAuth(env, request);
+  const actor = await adminAuth(env, request);
   const lic = await licenceById(env, id);
   const key = newActivationKey();
   const t = nowIso();
@@ -844,21 +867,89 @@ async function adminTransfer(env, request, id) {
       .bind(await activationHash(normActivationKey(key)), t, id),
     env.DB.prepare("UPDATE devices SET removed_at = ?, token_hash = NULL WHERE licence_id = ? AND kind = 'desktop' AND removed_at IS NULL").bind(t, id),
   ]);
-  await audit(env, "admin", "licence_transfer", id + " transfers " + (lic.transfers + 1));
+  await audit(env, actor, "licence_transfer", id + " transfers " + (lic.transfers + 1));
   return json({ licence_id: id, activation_key: key, transfers: lic.transfers + 1,
     note: "The old PC is locked at its next check-in. Activate the new PC with this key." });
 }
 
 // ------------------------------------------------------------------ routes: website account (owner)
 
-function publicPlans(env) {
+const DEFAULT_PAY_DETAILS = "Ask Mehrzad Technologies on WhatsApp for the JazzCash, Easypaisa or bank account details.";
+
+// Prices and payment details saved from the admin page win over the Worker variables.
+async function setting(env, key) {
+  try {
+    const r = await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first();
+    return r ? r.value : null;
+  } catch (e) {
+    return null; // table not made yet
+  }
+}
+
+async function packagesNow(env) {
+  const v = await setting(env, "packages");
+  return packages(v ? { PACKAGES: v } : env);
+}
+
+async function paymentDetailsNow(env) {
+  return (await setting(env, "payment_details")) || env.PAYMENT_DETAILS || DEFAULT_PAY_DETAILS;
+}
+
+async function publicPlans(env) {
   return json({
     currency: "PKR",
     trial_days: TRIAL_DAYS,
-    packages: packages(env).map((k) => ({ ...k, modules: PLANS[k.plan] })),
+    packages: (await packagesNow(env)).map((k) => ({ ...k, modules: PLANS[k.plan] })),
     payment_methods: PAY_METHODS,
-    payment_details: env.PAYMENT_DETAILS || "Ask Mehrzad Technologies on WhatsApp for the JazzCash, Easypaisa or bank account details.",
+    payment_details: await paymentDetailsNow(env),
   });
+}
+
+async function adminSavePlans(env, request) {
+  const actor = await adminAuth(env, request);
+  const b = await body(request);
+  const t = nowIso();
+  const stmts = [];
+  if (b.packages !== undefined) {
+    if (!Array.isArray(b.packages) || !b.packages.length || b.packages.length > 6) fail(400, "bad_request", "Send 1 to 6 packages.");
+    const clean = b.packages.map((k) => {
+      if (!k || typeof k !== "object") fail(400, "bad_request", "Each package must be an object.");
+      const id = String(k.id || "").toLowerCase();
+      if (!/^[a-z0-9_-]{2,20}$/.test(id)) fail(400, "bad_request", "A package id may have 2 to 20 small letters, numbers, - or _.");
+      const out = { id, name: str(k.name, "Package name", 30, true), plan: planOf(k.plan),
+        month: int(k.month || 0, "month price", 0, 10000000), quarter: int(k.quarter || 0, "3-month price", 0, 10000000),
+        year: int(k.year || 0, "year price", 0, 10000000) };
+      if (!out.month && !out.quarter && !out.year) fail(400, "bad_request", out.name + " needs at least one price.");
+      return out;
+    });
+    if (new Set(clean.map((k) => k.id)).size !== clean.length) fail(400, "bad_request", "Two packages have the same id.");
+    stmts.push(env.DB.prepare("INSERT INTO settings(key, value, updated_at) VALUES ('packages', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .bind(JSON.stringify(clean), t));
+  }
+  if (b.payment_details !== undefined) {
+    const d = String(b.payment_details || "").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim().slice(0, 600);
+    stmts.push(d
+      ? env.DB.prepare("INSERT INTO settings(key, value, updated_at) VALUES ('payment_details', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(d, t)
+      : env.DB.prepare("DELETE FROM settings WHERE key = 'payment_details'"));
+  }
+  if (!stmts.length) fail(400, "bad_request", "Nothing to save.");
+  await env.DB.batch(stmts);
+  await audit(env, actor, "plans_saved", b.packages !== undefined ? "packages" : "payment details");
+  return publicPlans(env);
+}
+
+async function adminOverview(env, request) {
+  const actor = await adminAuth(env, request);
+  const db = env.DB;
+  const [shops, active, pending, accounts, recent] = await db.batch([
+    db.prepare("SELECT COUNT(*) AS n FROM shops"),
+    db.prepare("SELECT COUNT(*) AS n FROM licences WHERE status = 'active' AND valid_until >= ?").bind(todayIso()),
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'pending'"),
+    db.prepare("SELECT COUNT(*) AS n FROM accounts"),
+    db.prepare("SELECT at, actor, action, detail FROM audit ORDER BY id DESC LIMIT 15"),
+  ]);
+  return json({ you: actor, shops: shops.results[0].n, active_licences: active.results[0].n, pending_orders: pending.results[0].n,
+    accounts: accounts.results[0].n, recent: recent.results });
 }
 
 async function portalShop(env, shop) {
@@ -882,7 +973,7 @@ async function ownerPortal(env, request) {
   const out = [];
   for (const shop of shops) out.push(await portalShop(env, shop));
   const acc = await env.DB.prepare("SELECT trial_used_at FROM accounts WHERE id = ?").bind(s.account_id).first();
-  return json({ account: { email: s.email, name: s.name }, trial_available: !(acc && acc.trial_used_at), shops: out });
+  return json({ account: { email: s.email, name: s.name, is_admin: isAdminEmail(env, s.email) }, trial_available: !(acc && acc.trial_used_at), shops: out });
 }
 
 async function ownerCreateShop(env, request) {
@@ -946,7 +1037,7 @@ async function ownerPlaceOrder(env, request, shopId) {
   const shop = await ownedShop(env, s, shopId);
   await rateLimit(env, "order:" + s.account_id, 10, 3600);
   const b = await body(request);
-  const pkg = packages(env).find((k) => k.id === String(b.package || b.plan || ""));
+  const pkg = (await packagesNow(env)).find((k) => k.id === String(b.package || b.plan || ""));
   if (!pkg) fail(400, "bad_request", "Choose one of the packages shown.");
   const period = String(b.period || "");
   if (!PERIOD_MONTHS[period] || !pkg[period]) fail(400, "bad_request", "Choose a period this package offers.");
@@ -966,7 +1057,7 @@ async function ownerPlaceOrder(env, request, shopId) {
 }
 
 async function adminListOrders(env, request, url) {
-  adminAuth(env, request);
+  const actor = await adminAuth(env, request);
   const status = url.searchParams.get("status") || "pending";
   const r = await env.DB.prepare(
     "SELECT o.*, s.name AS shop_name, s.city, a.email FROM orders o JOIN shops s ON s.id = o.shop_id JOIN accounts a ON a.id = o.account_id WHERE o.status = ? ORDER BY o.created_at"
@@ -975,7 +1066,7 @@ async function adminListOrders(env, request, url) {
 }
 
 async function adminDecideOrder(env, request, id, approve) {
-  adminAuth(env, request);
+  const actor = await adminAuth(env, request);
   const b = await body(request);
   const o = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(id).first();
   if (!o) fail(404, "no_order", "No order with that id.");
@@ -983,7 +1074,7 @@ async function adminDecideOrder(env, request, id, approve) {
   const t = nowIso();
   if (!approve) {
     await env.DB.prepare("UPDATE orders SET status = 'rejected', note = ?, decided_at = ? WHERE id = ?").bind(str(b.note, "note", 200), t, id).run();
-    await audit(env, "admin", "order_rejected", id);
+    await audit(env, actor, "order_rejected", id);
     return json({ order_id: id, status: "rejected" });
   }
   const months = PERIOD_MONTHS[o.period] || 12;
@@ -1006,7 +1097,7 @@ async function adminDecideOrder(env, request, id, approve) {
     env.DB.prepare("UPDATE orders SET status = 'approved', note = ?, licence_id = ?, decided_at = ? WHERE id = ?").bind(str(b.note, "note", 200), licenceId, t, id),
     env.DB.prepare("UPDATE shops SET plan = ?, updated_at = ? WHERE id = ?").bind(o.plan, t, o.shop_id),
   ]);
-  await audit(env, "admin", "order_approved", id + " " + licenceId + " until " + until);
+  await audit(env, actor, "order_approved", id + " " + licenceId + " until " + until);
   return json({ order_id: id, status: "approved", licence_id: licenceId, plan: o.plan, valid_until: until,
     note: lic && lic.machine_hash ? "The shop PC picks this up at its next check-in." : "The owner gets the activation key on the website (My account)." });
 }
@@ -1028,10 +1119,13 @@ async function route(request, env, url) {
     const db = await env.DB.prepare("SELECT COUNT(*) AS n FROM shops").first().then(() => true, () => false);
     const google = String(env.GOOGLE_CLIENT_IDS || "").indexOf(".apps.googleusercontent.com") > 0;
     return json({ ok: db, service: "copydesk-api", version: VERSION, time: nowIso(), today: todayIso(), database: db,
-      licence_signing: !!env.LICENCE_SIGNING_KEY, google_sign_in: google, admin: (env.ADMIN_TOKEN || "").length >= 24 }, db ? 200 : 503);
+      licence_signing: !!env.LICENCE_SIGNING_KEY, google_sign_in: google, admin: (env.ADMIN_TOKEN || "").length >= 24,
+      admin_google: adminEmails(env).length > 0 }, db ? 200 : 503);
   }
   if (p === "/v1/licence-keys" && m === "GET") return json({ signing_key_id: keyId(env), keys: trustedKeys(env) });
   if (p === "/v1/plans" && m === "GET") return publicPlans(env);
+  if (p === "/v1/admin/plans" && m === "POST") return adminSavePlans(env, request);
+  if (p === "/v1/admin/overview" && m === "GET") return adminOverview(env, request);
   if (p === "/v1/owner/portal" && m === "GET") return ownerPortal(env, request);
   if (p === "/v1/owner/shops" && m === "POST") return ownerCreateShop(env, request);
   if ((x = /^\/v1\/owner\/shops\/([A-Za-z0-9-]+)\/(trial|activation-key|orders)$/.exec(p)) && m === "POST") {

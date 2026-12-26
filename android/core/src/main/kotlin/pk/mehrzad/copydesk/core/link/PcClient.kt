@@ -100,7 +100,7 @@ class PcClient(private val http: OkHttpClient) {
             // side and device must come before the file: the PC names the file as it reads.
             .addFormDataPart("side", side.take(10))
             .addFormDataPart("device", device.take(40))
-            .addFormDataPart("file", uploadName(side), file.asRequestBody(JPEG))
+            .addFormDataPart("file", uploadName(side, file), file.asRequestBody(mimeFor(file)))
             .build()
         val req = Request.Builder().url(code.uploadUrl).post(body).build()
         return try {
@@ -111,7 +111,8 @@ class PcClient(private val http: OkHttpClient) {
                         SendOutcome.Sent(jsonInt(text, "count") ?: 1)
                     r.isSuccessful -> SendOutcome.Failed("The PC didn't accept the photo. Try again.")
                     r.code == 403 -> SendOutcome.Expired(EXPIRED)
-                    r.code == 413 -> SendOutcome.Failed("The photo is too large for the PC (25 MB limit).")
+                    r.code == 413 -> SendOutcome.Failed("This file is too large for the PC (50 MB limit).")
+                    r.code == 404 && side == SIDE_FILE -> SendOutcome.Failed("Update CopyDesk on the PC to receive files.")
                     r.code == 415 -> SendOutcome.Failed(jsonString(text, "error") ?: "The PC needs a JPG photo.")
                     else -> SendOutcome.Failed("The PC answered with error ${r.code}.")
                 }
@@ -134,6 +135,28 @@ class PcClient(private val http: OkHttpClient) {
             get(k)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
 
         fun uploadName(side: String) = "copydesk-${side.take(10)}-${System.currentTimeMillis()}.jpg"
+
+        /** A document from the phone keeps the customer's file name (stored as "<time>__<name>"). */
+        fun uploadName(side: String, file: File): String =
+            if (side == SIDE_FILE) file.name.substringAfter("__").ifBlank { file.name } else uploadName(side)
+
+        const val SIDE_FILE = "file"
+
+        fun mimeFor(file: File) = when (file.extension.lowercase()) {
+            "pdf" -> "application/pdf"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xls" -> "application/vnd.ms-excel"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "txt" -> "text/plain"
+            else -> "image/jpeg"
+        }.toMediaType()
+
+        /** File types the PC's Print inbox takes. */
+        val DOCUMENT_EXTENSIONS = setOf("pdf", "jpg", "jpeg", "png", "webp", "bmp", "doc", "docx", "xls", "xlsx", "pptx", "txt")
 
         /** Shared base client; per-network clients are made from it with [forSocketFactory]. */
         fun baseHttp(): OkHttpClient = OkHttpClient.Builder()

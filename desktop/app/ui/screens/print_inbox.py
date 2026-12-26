@@ -6,8 +6,10 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QSpinBox, QTableWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
+
+from ... import config
 
 from ...devices import folder_watch as FW
 from ...devices import printers
@@ -22,11 +24,13 @@ class PrintInboxScreen(QWidget):
         self.ctx, self.go = ctx, go
         self.files: list[FW.InboxFile] = []
         self.done: set[str] = set()
+        self.opened: dict[str, float] = {}   # files picked with Open files (not copied) → when
+        self.bt_since: float | None = None   # Bluetooth receive window opened at
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
         top = QHBoxLayout()
-        top.addWidget(T.page_header("Print inbox", "New files customers sent to WhatsApp Desktop, plus USB drives. "
-                                    "Files that arrived together are grouped."), 1)
+        top.addWidget(T.page_header("Print inbox", "Files from WhatsApp Desktop, the CopyDesk phone app, Bluetooth, "
+                                    "USB drives, or Open files. Files that arrived together are grouped."), 1)
         self.window = QComboBox()
         for h, t in ((2, "Last 2 hours"), (8, "Today (8 h)"), (24, "Last 24 hours")):
             self.window.addItem(t, h)
@@ -36,6 +40,9 @@ class PrintInboxScreen(QWidget):
         self.usb.setChecked(True)
         top.addWidget(self.window)
         top.addWidget(self.usb)
+        top.addWidget(T.button("📂  Open files…", "primary", self.open_files, "PDF, pictures, Word, Excel from this PC"))
+        top.addWidget(T.button("ᛒ  Receive by Bluetooth", "", self.receive_bluetooth,
+                               "Opens Windows' Bluetooth receive window; received files appear here"))
         top.addWidget(T.button("Refresh", "", self.rescan))
         root.addLayout(top)
         c, l = T.card()
@@ -59,6 +66,7 @@ class PrintInboxScreen(QWidget):
         root.addWidget(c, 1)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.rescan)
+        ctx.phone_doc.connect(lambda *_: (setattr(self, "files", []), self.rescan()) if self.isVisible() else None)
 
     def showEvent(self, e):
         self.rescan()
@@ -71,15 +79,62 @@ class PrintInboxScreen(QWidget):
 
     def _folders(self) -> list[str]:
         f = list(self.ctx.db.get("watch_folders", []) or [])
+        f.append(str(config.phone_docs_dir()))
         if self.usb.isChecked():
             f += FW.removable_drives()
         return f
 
+    def open_files(self):
+        """Open any PDF, picture or Office file on this PC (for example one saved from WhatsApp)."""
+        exts = " ".join("*" + e for e in sorted(FW.PRINTABLE))
+        paths, _ = QFileDialog.getOpenFileNames(self, "Open files to print", str(Path.home()), f"Printable files ({exts})")
+        for p in paths:
+            self.opened.setdefault(p, time.time())
+        if paths:
+            self.files = []
+            self.rescan()
+
+    def receive_bluetooth(self):
+        import subprocess  # noqa: PLC0415
+        import sys  # noqa: PLC0415
+        if sys.platform != "win32":
+            T.warn(self, "Receiving over Bluetooth works on Windows with the PC's Bluetooth turned on.")
+            return
+        self.bt_since = time.time() - 5
+        try:
+            subprocess.Popen(["fsquirt.exe", "-receive"])
+        except OSError:
+            T.warn(self, "Windows' Bluetooth File Transfer didn't open. Turn Bluetooth on (Settings > Bluetooth), "
+                         "then use \"Send or receive files via Bluetooth\" > Receive files.")
+            return
+        T.info(self, "Windows is now waiting for a file. On the phone: CopyDesk > Send files to PC > Send by Bluetooth, "
+                     "and pick this PC. The first time, pair the phone in Windows Settings > Bluetooth.\n\n"
+                     "When Windows asks where to save, keep the suggested folder; the file shows up here.")
+
+    def _bluetooth_files(self, since: float) -> list[FW.InboxFile]:
+        if self.bt_since is None:
+            return []
+        dirs = [str(d) for d in config.bluetooth_dirs()]
+        return FW.scan_folders(dirs, max(since, self.bt_since))
+
+    def _opened_files(self) -> list[FW.InboxFile]:
+        out = []
+        for p, at in self.opened.items():
+            path = Path(p)
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            out.append(FW.InboxFile(path, st.st_size, at, FW.page_count(path)))
+        return out
+
     def rescan(self):
         folders = self._folders()
-        self.folders.setText("Watching: " + ("; ".join(folders) if folders else "no folders. Add them in Settings."))
+        self.folders.setText("Watching: " + "; ".join(folders) + ("; Bluetooth received files" if self.bt_since else ""))
         since = time.time() - self.window.currentData() * 3600
-        files = FW.scan_folders(folders, since)
+        files = self._opened_files() + FW.scan_folders(folders, since) + self._bluetooth_files(since)
+        seen: set[str] = set()
+        files = [f for f in files if not (str(f.path) in seen or seen.add(str(f.path)))]
         keys = [str(f.path) for f in files]
         if keys == [str(f.path) for f in self.files]:
             return

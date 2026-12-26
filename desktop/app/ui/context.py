@@ -21,6 +21,7 @@ class AppContext(QObject):
     jobs_updated = Signal()            # queue or ticket changed
     phone_file = Signal(str, str)      # path, side (front/back/page)
     phone_paired = Signal(str)         # a phone finished connecting (its name)
+    phone_doc = Signal(str, str)       # a file sent from the phone app (path, phone name)
     licence_changed = Signal()
     staff_changed = Signal()
     cloud_done = Signal(object)        # SyncResult from a background cloud pass
@@ -151,7 +152,9 @@ class AppContext(QObject):
         if self._phone is None:
             incoming = config.workspace_dir() / "_incoming"
             self._phone = PhoneServer(incoming, lambda p, side, dev: self.phone_file.emit(str(p), side),
-                                      db=self.db, info=self._pc_info, on_paired=self.phone_paired.emit)
+                                      db=self.db, info=self._pc_info, on_paired=self.phone_paired.emit,
+                                      docs_dir=config.phone_docs_dir(),
+                                      on_document=lambda p, dev: self.phone_doc.emit(str(p), dev))
         if not (self._phone._thread and self._phone._thread.is_alive()):
             self._phone.start()
         return self._phone

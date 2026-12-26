@@ -113,6 +113,8 @@ class ConnectPhoneDialog(QDialog):
         row.addWidget(self.ip, 1)
         row.addWidget(T.button("New QR", "", self._new_qr, "Old QR codes stop working; connected phones stay."))
         lay.addLayout(row)
+        lay.addWidget(T.label("No Wi-Fi? Files can also come by Bluetooth: Print inbox > Receive by Bluetooth, then "
+                              "Send by Bluetooth in the phone app.", "Muted", wrap=True))
         self.status = T.label("Waiting for the phone…", "Muted")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)

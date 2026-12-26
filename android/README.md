@@ -56,7 +56,15 @@ For the Play Store, make a release build signed with your own upload key
    a phone on the PC in Connect phone.
 5. Pick **ID card**: shoot the front, flip the card, shoot the back. With auto-capture on, the
    phone shoots by itself when the card holds still.
-6. If Windows Firewall asks, allow CopyDesk (TCP 8765 for photos, UDP 8766 for the Wi-Fi search).
+6. **Send files to PC** (0.4): in WhatsApp or the file manager press Share > CopyDesk, or choose files in
+   the app. PDF, Word, Excel, PowerPoint, text and pictures go to the PC's Print inbox over Wi-Fi, or
+   by **Send by Bluetooth** to Windows' "Receive files" window (Print inbox > Receive by Bluetooth on
+   the PC; pair the phone with the PC in Windows Settings > Bluetooth once). CopyDesk sends a copy and
+   deletes it from the phone once sent; the original stays in WhatsApp.
+7. **Admin** (0.4): when the Google account in the Worker's `ADMIN_EMAILS` signs in, Home shows Admin
+   (payments to approve, shops, licences, activation keys), owner mode lists every shop, and the
+   capture screens open without a connected PC.
+8. If Windows Firewall asks, allow CopyDesk (TCP 8765 for photos, UDP 8766 for the Wi-Fi search).
    Older desktop versions (v0.1/v0.2) still work by QR only.
 
 ## Test against the desktop phone server

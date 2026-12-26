@@ -1,6 +1,8 @@
 package pk.mehrzad.copydesk.ui.nav
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -11,7 +13,9 @@ import pk.mehrzad.copydesk.AppContainer
 import pk.mehrzad.copydesk.core.capture.JobKind
 import pk.mehrzad.copydesk.ui.screens.CameraScreen
 import pk.mehrzad.copydesk.ui.screens.CaptureHubScreen
+import pk.mehrzad.copydesk.ui.screens.AdminScreen
 import pk.mehrzad.copydesk.ui.screens.HomeScreen
+import pk.mehrzad.copydesk.ui.screens.SendFilesScreen
 import pk.mehrzad.copydesk.ui.screens.LoginScreen
 import pk.mehrzad.copydesk.ui.screens.OnboardingScreen
 import pk.mehrzad.copydesk.ui.screens.OwnerScreen
@@ -23,6 +27,8 @@ object Routes {
     const val ONBOARDING = "onboarding"
     const val LOGIN = "login"
     const val OWNER_DEMO = "owner_demo"
+    const val SEND_FILES = "send_files"
+    const val ADMIN = "admin"
     const val HOME = "home"
     const val PAIR = "pair"
     const val HUB = "hub"
@@ -36,6 +42,14 @@ object Routes {
 @Composable
 fun CopyDeskNav(container: AppContainer, start: String) {
     val nav: NavHostController = rememberNavController()
+    val shared by container.shared.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(shared) {
+        if (shared.isNotEmpty() && nav.currentDestination?.route != Routes.SEND_FILES &&
+            nav.currentDestination?.route !in listOf(Routes.ONBOARDING, Routes.LOGIN)
+        ) {
+            nav.navigate(Routes.SEND_FILES)
+        }
+    }
     NavHost(navController = nav, startDestination = start) {
         composable(Routes.ONBOARDING) {
             OnboardingScreen(onDone = {
@@ -67,7 +81,20 @@ fun CopyDeskNav(container: AppContainer, start: String) {
                 onOwner = { nav.navigate(Routes.OWNER) },
                 onSettings = { nav.navigate(Routes.SETTINGS) },
                 onSignIn = { nav.navigate(Routes.LOGIN) },
+                onSendFiles = { nav.navigate(Routes.SEND_FILES) },
+                onAdmin = { nav.navigate(Routes.ADMIN) },
             )
+        }
+        composable(Routes.SEND_FILES) {
+            SendFilesScreen(
+                container = container,
+                onBack = { nav.popBackStack() },
+                onConnect = { nav.navigate(Routes.PAIR) },
+                onQueue = { nav.navigate(Routes.QUEUE) { popUpTo(Routes.SEND_FILES) { inclusive = true } } },
+            )
+        }
+        composable(Routes.ADMIN) {
+            AdminScreen(container = container, onBack = { nav.popBackStack() }, onOwner = { nav.navigate(Routes.OWNER) })
         }
         composable(Routes.PAIR) {
             PairScreen(

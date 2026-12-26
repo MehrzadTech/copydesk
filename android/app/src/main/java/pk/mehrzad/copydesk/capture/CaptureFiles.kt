@@ -18,6 +18,9 @@ class CaptureFiles(context: Context) {
         return File(dir, "cap-${System.currentTimeMillis()}-$side.jpg")
     }
 
+    /** The private folder shared files are copied into before they go to the PC. */
+    val folder: File get() = dir
+
     fun purgeAll() {
         dir.listFiles()?.forEach { it.delete() }
     }

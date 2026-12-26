@@ -188,6 +188,7 @@ class MainWindow(QMainWindow):
         self.token_lbl = T.label("No active token", "H2")
         tl.addWidget(self.token_lbl)
         tl.addWidget(T.button("New token", "ghost", self._new_token))
+        tl.addWidget(T.button("📂  Open file", "ghost", self._open_file, "Open a PDF, picture or Word file to print"))
         tl.addStretch(1)
         self.phone_lbl = T.label("", "Muted")
         tl.addWidget(self.phone_lbl)
@@ -232,6 +233,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(800, self._start_phone)  # phones reconnect by themselves once the PC is listening
         ctx.phone_paired.connect(lambda _: self._phone_status())
         ctx.phone_file.connect(lambda *_: self._phone_status())
+        ctx.phone_doc.connect(self._phone_doc)
         self._purge()
         self._auto_backup()
         self.lock()
@@ -255,6 +257,17 @@ class MainWindow(QMainWindow):
             self.phone_lbl.setText(f"● {srv.last_device or 'Phone'} online")
         else:
             self.phone_lbl.setText(f"{n} phone{'s' if n != 1 else ''} connected" if n else "No phone yet")
+
+    def _open_file(self):
+        if "print_inbox" not in self.screens or not self._allowed("print_inbox"):
+            T.warn(self, "Print inbox isn't part of this licence.")
+            return
+        self.go("print_inbox")
+        self.screens["print_inbox"].open_files()
+
+    def _phone_doc(self, path: str, device: str):
+        from pathlib import Path  # noqa: PLC0415
+        self.phone_lbl.setText(f"● {Path(path).name[:30]} from {device[:20]}: see Print inbox")
 
     def _connect_phone(self):
         from .capture import ConnectPhoneDialog  # noqa: PLC0415

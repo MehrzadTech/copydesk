@@ -26,6 +26,7 @@ const wa = waLink('Assalam o Alaikum, I need help with my CopyDesk account.');
       <div id="signed-in" hidden>
         <div class="card" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between">
           <div><strong id="acc-name"></strong><br /><span class="muted small" id="acc-email"></span></div>
+          <a class="btn btn-primary" id="admin-link" href="/admin/" hidden>Open admin</a>
           <button class="btn btn-ghost" type="button" id="signout">Sign out</button>
         </div>
 
@@ -259,6 +260,8 @@ const wa = waLink('Assalam o Alaikum, I need help with my CopyDesk account.');
     if (!signedIn) return;
     $('acc-name').textContent = portal.account.name || 'Signed in';
     $('acc-email').textContent = portal.account.email;
+    const adm = $('admin-link');
+    if (adm) adm.hidden = !portal.account.is_admin;
     const box = $('shops');
     box.textContent = '';
     for (const s of portal.shops) box.append(shopCard(s));

@@ -79,4 +79,19 @@ class PairDiscoveryTest {
         assertEquals("pc42", found[0].pcId)
         assertEquals("COUNTER-PC", found[0].name)
     }
+
+    @Test fun documentKeepsItsNameAndType() {
+        MockWebServer().use { s ->
+            s.start()
+            s.enqueue(MockResponse().setBody("""{"ok": true, "count": 1}"""))
+            val dir = kotlin.io.path.createTempDirectory().toFile()
+            val f = java.io.File(dir, "1735200000000__Admission form.pdf").apply { writeBytes("%PDF-1.4".toByteArray()) }
+            val code = pk.mehrzad.copydesk.core.pairing.PairingCode("127.0.0.1", s.port, "tokenABCDEFGH1234")
+            assertEquals(pk.mehrzad.copydesk.core.link.SendOutcome.Sent(1), client.upload(code, f, PcClient.SIDE_FILE, "Owner phone"))
+            val body = s.takeRequest().body.readUtf8()
+            assertTrue(body.contains("filename=\"Admission form.pdf\""))
+            assertTrue(body.contains("Content-Type: application/pdf"))
+            assertTrue(body.contains("name=\"side\"") && body.contains("\r\nfile\r\n"))
+        }
+    }
 }

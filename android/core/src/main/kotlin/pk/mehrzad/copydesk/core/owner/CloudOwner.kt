@@ -40,6 +40,42 @@ data class CloudSession(
     val email: String,
     val name: String,
     val shops: List<CloudShop>,
+    /** True when the server lists this Google email as a CopyDesk admin (Mehrzad Technologies). */
+    val isAdmin: Boolean = false,
+)
+
+/** Admin view (Mehrzad Technologies only; the server checks the Google email on every call). */
+data class AdminOverview(val pendingOrders: Int, val shops: Int, val activeLicences: Int, val accounts: Int)
+
+data class AdminOrder(
+    val id: String,
+    val shopId: String,
+    val shopName: String,
+    val city: String,
+    val ownerEmail: String,
+    val packageName: String,
+    val period: String,
+    val amount: Long,
+    val method: String,
+    val reference: String,
+    val status: String,
+    val note: String,
+    val createdAt: String,
+) {
+    val periodLabel: String get() = when (period) { "month" -> "1 month"; "quarter" -> "3 months"; "year" -> "1 year"; else -> period }
+}
+
+data class AdminShop(
+    val id: String,
+    val name: String,
+    val city: String,
+    val ownerEmail: String,
+    val licenceId: String?,
+    val plan: String,
+    val validUntil: String?,
+    val status: String?,
+    val activated: Boolean,
+    val lastCheckin: String?,
 )
 
 class CloudApi(
@@ -64,14 +100,51 @@ class CloudApi(
             email = o.obj("account").str("email"),
             name = o.obj("account").str("name"),
             shops = shops(o.arr("shops")),
+            isAdmin = o.obj("account").bool("is_admin"),
         )
     }
 
     /** Current account and shops (also tells whether the session still works). */
     fun me(token: String): CloudSession {
         val o = call("GET", "/v1/owner/me", null, token)
-        return CloudSession(token, o.obj("account").str("email"), o.obj("account").str("name"), shops(o.arr("shops")))
+        return CloudSession(token, o.obj("account").str("email"), o.obj("account").str("name"), shops(o.arr("shops")),
+            o.obj("account").bool("is_admin"))
     }
+
+    // ---- admin (Mehrzad Technologies)
+    fun adminOverview(token: String): AdminOverview {
+        val o = call("GET", "/v1/admin/overview", null, token)
+        return AdminOverview(o.int("pending_orders"), o.int("shops"), o.int("active_licences"), o.int("accounts"))
+    }
+
+    fun adminOrders(token: String, status: String = "pending"): List<AdminOrder> =
+        call("GET", "/v1/admin/orders?status=$status", null, token).arr("orders")?.map { e ->
+            val x = e.asJsonObject
+            AdminOrder(x.str("id"), x.str("shop_id"), x.str("shop_name"), x.str("city"), x.str("email"), x.str("package"),
+                x.str("period"), x.long("amount"), x.str("method"), x.str("reference"), x.str("status"), x.str("note"), x.str("created_at"))
+        } ?: emptyList()
+
+    /** Approves (extends the licence) or rejects a payment. Returns the server's line for the admin. */
+    fun decideOrder(token: String, orderId: String, approve: Boolean, note: String = ""): String {
+        val o = call("POST", "/v1/admin/orders/$orderId/${if (approve) "approve" else "reject"}", JsonObject().apply { addProperty("note", note) }, token)
+        return if (approve) "Approved until ${o.str("valid_until")}. ${o.str("note")}" else "Rejected. The owner sees it on My account."
+    }
+
+    fun adminShops(token: String): List<AdminShop> =
+        call("GET", "/v1/admin/shops", null, token).arr("shops")?.map { e ->
+            val x = e.asJsonObject
+            AdminShop(x.str("id"), x.str("name"), x.str("city"), x.str("owner_email"), x.strOrNull("licence_id"), x.str("plan"),
+                x.strOrNull("valid_until"), x.strOrNull("status"), x.bool("activated"), x.strOrNull("last_checkin_at"))
+        } ?: emptyList()
+
+    /** New licence for a shop; returns the 25-character activation key (shown once). */
+    fun issueLicence(token: String, shopId: String, months: Int): String =
+        call("POST", "/v1/admin/licences", JsonObject().apply { addProperty("shop_id", shopId); addProperty("months", months) }, token)
+            .str("activation_key")
+
+    /** Adds months to a licence; returns the new end date. */
+    fun renewLicence(token: String, licenceId: String, months: Int): String =
+        call("POST", "/v1/admin/licences/$licenceId/renew", JsonObject().apply { addProperty("months", months) }, token).str("valid_until")
 
     fun snapshotJson(token: String, shopId: String, day: LocalDate): String =
         raw("GET", "/v1/owner/shops/$shopId/snapshot?day=$day", null, token)

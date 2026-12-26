@@ -17,6 +17,7 @@ data class OwnerAccount(
     val name: String,
     val shops: List<CloudShop>,
     val selectedShopId: String?,
+    val isAdmin: Boolean = false,
 ) {
     val selectedShop: CloudShop? get() = shops.firstOrNull { it.id == selectedShopId } ?: shops.firstOrNull()
 }
@@ -41,6 +42,7 @@ class OwnerAccountStore(context: Context) : SnapshotCache {
             .putString(K_NAME, session.name)
             .putString(K_SHOPS, session.shops.joinToString("\n") { encode(it) })
             .putString(K_SELECTED, keep ?: session.shops.firstOrNull()?.id)
+            .putBoolean(K_ADMIN, session.isAdmin)
             .apply()
         _account.value = read()
     }
@@ -52,7 +54,7 @@ class OwnerAccountStore(context: Context) : SnapshotCache {
 
     fun signOut() {
         val shops = _account.value?.shops.orEmpty()
-        val e = sp.edit().remove(K_TOKEN).remove(K_EMAIL).remove(K_NAME).remove(K_SHOPS).remove(K_SELECTED)
+        val e = sp.edit().remove(K_TOKEN).remove(K_EMAIL).remove(K_NAME).remove(K_SHOPS).remove(K_SELECTED).remove(K_ADMIN)
         shops.forEach { e.remove(K_SNAP + it.id) }
         e.apply()
         _account.value = null
@@ -68,7 +70,7 @@ class OwnerAccountStore(context: Context) : SnapshotCache {
         val token = sp.getString(K_TOKEN, null) ?: return null
         val shops = sp.getString(K_SHOPS, "").orEmpty().lines().filter { it.isNotBlank() }.mapNotNull { decode(it) }
         return OwnerAccount(token, sp.getString(K_EMAIL, "").orEmpty(), sp.getString(K_NAME, "").orEmpty(), shops,
-            sp.getString(K_SELECTED, null))
+            sp.getString(K_SELECTED, null), sp.getBoolean(K_ADMIN, false))
     }
 
     // One shop per line, fields separated by a tab (names never hold tabs or new lines).
@@ -92,5 +94,6 @@ class OwnerAccountStore(context: Context) : SnapshotCache {
         const val K_SHOPS = "shops"
         const val K_SELECTED = "selected_shop"
         const val K_SNAP = "snapshot_"
+        const val K_ADMIN = "is_admin"
     }
 }

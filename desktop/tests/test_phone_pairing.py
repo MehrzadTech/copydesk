@@ -112,3 +112,53 @@ def test_upload_with_token(server, tmp_path):
                                  headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
     assert b'"ok": true' in urllib.request.urlopen(req, timeout=5).read()
     assert got == [("front", "Infinix")]
+
+
+def test_phone_sends_documents_to_print_inbox(server, tmp_path):
+    docs = []
+    server.on_document = lambda p, dev: docs.append((p, dev))
+    tok = post(BASE + "/pair", {"key": server.key, "device_name": "Owner phone"})[1]["token"]
+
+    def send(name, data, side="file"):
+        boundary = "B0und"
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"side\"\r\n\r\n{side}\r\n"
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+                f"Content-Type: application/octet-stream\r\n\r\n").encode() + data + f"\r\n--{boundary}--\r\n".encode()
+        req = urllib.request.Request(f"{BASE}/u/{tok}", data=body,
+                                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    assert send("Admission form.pdf", b"%PDF-1.4 fake") == 200
+    assert send("Admission form.pdf", b"%PDF-1.4 fake2") == 200
+    assert send("../../evil.docx", b"PK") == 200
+    assert send("virus.exe", b"MZ") == 415
+    assert send("photo.pdf", b"%PDF", side="front") == 415  # the camera path still takes pictures only
+    names = sorted(p.name for p, _ in docs)
+    assert names == ["Admission form (2).pdf", "Admission form.pdf", "evil.docx"]
+    assert all(p.parent == server.docs_dir for p, _ in docs) and docs[0][1] == "Owner phone"
+
+
+def test_print_inbox_open_files_and_phone_folder(qapp, home, db, tmp_path, monkeypatch):
+    from app import config
+    from app.ui.context import AppContext
+    from app.ui.screens.print_inbox import PrintInboxScreen
+    import app.ui.screens.print_inbox as PI
+    ctx = AppContext(db=db)
+    scr = PrintInboxScreen(ctx, lambda *a, **k: None)
+    mine = tmp_path / "from whatsapp.pdf"
+    mine.write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setattr(PI.QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([str(mine)], "")))
+    scr.open_files()
+    (config.phone_docs_dir() / "sent from phone.jpg").write_bytes(b"\xff\xd8x")
+    import os, time
+    old = time.time() - 10
+    os.utime(config.phone_docs_dir() / "sent from phone.jpg", (old, old))
+    scr.files = []
+    scr.rescan()
+    shown = [scr.table.item(r, 2).data(0x0100) for r in range(scr.table.rowCount())]
+    assert str(mine) in shown
+    assert str(config.phone_docs_dir() / "sent from phone.jpg") in shown

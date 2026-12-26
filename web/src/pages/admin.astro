@@ -1,0 +1,388 @@
+---
+import Base from '../layouts/Base.astro';
+import { site } from '../data/site';
+---
+<Base title="Admin" description="CopyDesk admin for Mehrzad Technologies." noindex>
+  <section class="section">
+    <div class="wrap" style="max-width:1100px">
+      <h1 style="margin-bottom:4px">CopyDesk admin</h1>
+      <p class="muted">Orders, shops, licences, activation keys and prices. Only the admin Google account can use this page.</p>
+      <p id="ad-msg" class="note" role="alert" hidden></p>
+
+      <div id="ad-out" class="card center" hidden>
+        <h2 style="margin-top:0">Sign in</h2>
+        <p class="muted">Sign in with the Mehrzad Technologies Google account.</p>
+        <div id="gbtn" style="display:flex;justify-content:center;min-height:44px;margin:18px 0"></div>
+      </div>
+
+      <div id="ad-denied" class="card" hidden>
+        <p><strong id="ad-who"></strong> is not a CopyDesk admin.</p>
+        <button class="btn btn-ghost" type="button" data-signout>Sign out</button>
+      </div>
+
+      <div id="ad-in" hidden>
+        <div class="card" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between">
+          <div><strong>Admin</strong><br /><span class="muted small" id="ad-email"></span></div>
+          <div class="btn-row">
+            <button class="btn btn-ghost" type="button" id="ad-refresh">Refresh</button>
+            <button class="btn btn-ghost" type="button" data-signout>Sign out</button>
+          </div>
+        </div>
+        <div id="ad-stats" class="ad-stats"></div>
+        <div class="ad-tabs" role="tablist">
+          <button type="button" data-tab="orders" class="on">Orders</button>
+          <button type="button" data-tab="shops">Shops and licences</button>
+          <button type="button" data-tab="plans">Prices and payment</button>
+          <button type="button" data-tab="log">Activity</button>
+        </div>
+
+        <div data-pane="orders">
+          <div class="btn-row" style="margin:12px 0">
+            <label for="ord-status" class="small">Show</label>
+            <select id="ord-status"><option value="pending">Waiting for a check</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select>
+          </div>
+          <div id="orders"></div>
+        </div>
+
+        <div data-pane="shops" hidden>
+          <div id="key-box"></div>
+          <div id="shops" style="margin-top:12px"></div>
+          <div class="card" style="margin-top:20px">
+            <h3 style="margin-top:0">Add a shop</h3>
+            <form id="shop-form" class="ad-grid">
+              <div class="field"><label for="n-name">Shop name</label><input id="n-name" maxlength="80" required /></div>
+              <div class="field"><label for="n-city">City</label><input id="n-city" maxlength="40" /></div>
+              <div class="field"><label for="n-email">Owner's Google email</label><input id="n-email" type="email" maxlength="120" /></div>
+              <div class="field"><label for="n-plan">Plan</label><select id="n-plan"><option value="counter">Basic (counter)</option><option value="id_desk">ID desk</option><option value="pro">Pro</option></select></div>
+              <div><button class="btn btn-primary" type="submit">Save shop</button></div>
+            </form>
+          </div>
+        </div>
+
+        <div data-pane="plans" hidden>
+          <div class="card" style="margin-top:12px">
+            <h3 style="margin-top:0">Packages</h3>
+            <p class="muted small">Prices in rupees. 0 means that period isn't offered. Changes show on the website and in new orders straight away.</p>
+            <div id="pk-rows"></div>
+            <button class="btn btn-ghost" type="button" id="pk-add" style="margin-top:8px">Add a package</button>
+            <h3>How owners pay</h3>
+            <p class="muted small">Shown to owners when they buy a package: account names and numbers for JazzCash, Easypaisa or bank.</p>
+            <textarea id="pay-details" rows="4" maxlength="600" style="width:100%"></textarea>
+            <div style="margin-top:12px"><button class="btn btn-primary" type="button" id="pk-save">Save prices and payment details</button></div>
+          </div>
+        </div>
+
+        <div data-pane="log" hidden>
+          <div id="log" style="margin-top:12px"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<style is:global>
+  .ad-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 16px 0; }
+  .ad-stat { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .ad-stat b { display: block; font-size: 1.6rem; }
+  .ad-tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  .ad-tabs button { background: none; border: none; padding: 10px 14px; font: inherit; cursor: pointer; color: var(--muted, #5b6478); border-bottom: 3px solid transparent; }
+  .ad-tabs button.on { color: var(--pri); border-bottom-color: var(--pri); font-weight: 600; }
+  .ad-table td, .ad-table th { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-size: 0.92rem; }
+  .ad-table .btn { padding: 6px 10px; font-size: 0.85rem; }
+  .ad-scroll { overflow-x: auto; }
+  .ad-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; align-items: end; }
+  .ad-pk { display: grid; grid-template-columns: 1.2fr 1.2fr 1fr 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
+  .ad-pk input, .ad-pk select { width: 100%; }
+</style>
+
+<script is:inline src="https://accounts.google.com/gsi/client" async defer></script>
+
+<script define:vars={{ API: site.api, CLIENT_ID: site.googleClientId }}>
+  const KEY = 'copydesk_session';
+  const $ = (id) => document.getElementById(id);
+  const rs = (n) => 'Rs ' + Number(n || 0).toLocaleString('en-PK');
+  const PERIOD = { month: '1 month', quarter: '3 months', year: '1 year' };
+  const METHOD = { jazzcash: 'JazzCash', easypaisa: 'Easypaisa', bank: 'Bank', raast: 'Raast', cash: 'Cash' };
+  const PLAN = { counter: 'Basic (counter)', id_desk: 'ID desk', pro: 'Pro', trial: 'Trial' };
+  let me = null;
+
+  function el(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') e.className = v;
+      else if (k === 'style') e.style.cssText = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v);
+    }
+    for (const k of kids) if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : String(k));
+    return e;
+  }
+
+  function msg(text, info) {
+    const b = $('ad-msg');
+    b.className = info ? 'note info' : 'note';
+    b.textContent = text || '';
+    b.hidden = !text;
+    if (text) b.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  async function api(method, path, body) {
+    const token = localStorage.getItem(KEY);
+    const r = await fetch(API + path, {
+      method,
+      headers: Object.assign({ 'content-type': 'application/json' }, token ? { authorization: 'Bearer ' + token } : {}),
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 401 && path !== '/v1/auth/google') {
+      localStorage.removeItem(KEY);
+      me = null;
+      show();
+      throw new Error('Your sign-in has ended. Sign in again.');
+    }
+    if (!r.ok) throw new Error((data.error && data.error.message) || 'Something went wrong. Try again.');
+    return data;
+  }
+
+  async function onGoogle(resp) {
+    msg('');
+    try {
+      const d = await api('POST', '/v1/auth/google', { id_token: resp.credential, device_name: 'Admin page' });
+      localStorage.setItem(KEY, d.token);
+      await start();
+    } catch (e) { msg(e.message); }
+  }
+
+  function googleButton() {
+    if (!window.google || !google.accounts || !google.accounts.id) { setTimeout(googleButton, 300); return; }
+    google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onGoogle, ux_mode: 'popup' });
+    google.accounts.id.renderButton($('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', shape: 'pill' });
+  }
+
+  function show() {
+    const isAdmin = !!(me && me.account.is_admin);
+    $('ad-out').hidden = !!me;
+    $('ad-denied').hidden = !me || isAdmin;
+    $('ad-in').hidden = !isAdmin;
+    if (me) { $('ad-who').textContent = me.account.email; $('ad-email').textContent = me.account.email; }
+  }
+
+  function keyCard(title, key) {
+    const box = $('key-box');
+    box.textContent = '';
+    const copy = el('button', { class: 'btn btn-ghost', type: 'button' }, 'Copy key');
+    copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(key); copy.textContent = 'Copied'; } catch {} });
+    box.append(el('div', { class: 'note info' },
+      el('div', { class: 'small' }, title + ' Send it to the shop once; it can\u2019t be shown again.'),
+      el('div', { style: 'font:700 1.3rem/1.6 ui-monospace,Consolas,monospace;word-break:break-all' }, key), copy));
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  // ---- overview
+  async function loadStats() {
+    const o = await api('GET', '/v1/admin/overview');
+    const box = $('ad-stats');
+    box.textContent = '';
+    for (const [label, n] of [['Payments to check', o.pending_orders], ['Shops', o.shops], ['Active licences', o.active_licences], ['Owner accounts', o.accounts]]) {
+      box.append(el('div', { class: 'ad-stat' }, el('b', {}, n), el('span', { class: 'muted small' }, label)));
+    }
+    const log = $('log');
+    log.textContent = '';
+    const t = el('table', { class: 'ad-table' }, el('tr', {}, el('th', {}, 'When (UTC)'), el('th', {}, 'Who'), el('th', {}, 'What'), el('th', {}, 'Details')));
+    for (const a of o.recent) t.append(el('tr', {}, el('td', {}, a.at.replace('T', ' ').slice(0, 16)), el('td', {}, a.actor), el('td', {}, a.action.replace(/_/g, ' ')), el('td', { class: 'small' }, a.detail)));
+    log.append(el('div', { class: 'ad-scroll' }, t));
+  }
+
+  // ---- orders
+  async function loadOrders() {
+    const st = $('ord-status').value;
+    const d = await api('GET', '/v1/admin/orders?status=' + st);
+    const box = $('orders');
+    box.textContent = '';
+    if (!d.orders.length) { box.append(el('p', { class: 'muted' }, st === 'pending' ? 'No payments are waiting for a check.' : 'None yet.')); return; }
+    const t = el('table', { class: 'ad-table' }, el('tr', {}, el('th', {}, 'Sent'), el('th', {}, 'Shop'), el('th', {}, 'Package'), el('th', {}, 'Paid by'), el('th', {}, 'Reference'), el('th', {}, '')));
+    for (const o of d.orders) {
+      const act = el('td', {});
+      if (o.status === 'pending') {
+        act.append(
+          el('button', { class: 'btn btn-primary', type: 'button', onclick: () => decide(o, true) }, 'Approve'), ' ',
+          el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => decide(o, false) }, 'Reject'));
+      } else act.append(el('span', { class: 'small muted' }, o.status + (o.note ? ': ' + o.note : '')));
+      t.append(el('tr', {},
+        el('td', {}, o.created_at.replace('T', ' ').slice(0, 16)),
+        el('td', {}, el('strong', {}, o.shop_name), el('br'), el('span', { class: 'small muted' }, o.shop_id + ' · ' + (o.city || '') + ' · ' + o.email)),
+        el('td', {}, o.package + ' · ' + (PERIOD[o.period] || o.period), el('br'), el('strong', {}, rs(o.amount))),
+        el('td', {}, METHOD[o.method] || o.method),
+        el('td', {}, el('code', {}, o.reference)),
+        act));
+    }
+    box.append(el('div', { class: 'ad-scroll' }, t));
+  }
+
+  async function decide(o, approve) {
+    msg('');
+    let note = '';
+    if (approve) {
+      if (!confirm('Approve ' + o.package + ' (' + (PERIOD[o.period] || o.period) + ', ' + rs(o.amount) + ') for ' + o.shop_name + '?\n\nCheck that reference ' + o.reference + ' reached your account first.')) return;
+    } else {
+      note = prompt('Reason the owner will see (for example: no payment found with this reference):', 'No payment found with this reference.');
+      if (note === null) return;
+    }
+    try {
+      const r = await api('POST', '/v1/admin/orders/' + o.id + '/' + (approve ? 'approve' : 'reject'), { note });
+      msg(approve ? 'Approved: ' + PLAN[r.plan] + ' until ' + r.valid_until + '. ' + r.note : 'Rejected. The owner sees it on My account.', true);
+      await Promise.all([loadOrders(), loadStats()]);
+    } catch (e) { msg(e.message); }
+  }
+
+  // ---- shops and licences
+  async function loadShops() {
+    const d = await api('GET', '/v1/admin/shops');
+    const box = $('shops');
+    box.textContent = '';
+    if (!d.shops.length) { box.append(el('p', { class: 'muted' }, 'No shops yet.')); return; }
+    const t = el('table', { class: 'ad-table' }, el('tr', {}, el('th', {}, 'Shop'), el('th', {}, 'Owner'), el('th', {}, 'Licence'), el('th', {}, '')));
+    for (const r of d.shops) {
+      const act = el('td', {});
+      const btn = (label, fn, kind) => el('button', { class: 'btn ' + (kind || 'btn-ghost'), type: 'button', onclick: fn }, label);
+      if (!r.licence_id || r.status === 'revoked') act.append(btn('Issue licence', () => issue(r), 'btn-primary'));
+      if (r.licence_id) {
+        act.append(' ', btn('Renew', () => renew(r)));
+        if (r.status !== 'revoked') act.append(' ', btn('PC change', () => transfer(r)), ' ', btn('Stop', () => revoke(r)));
+      }
+      t.append(el('tr', {},
+        el('td', {}, el('strong', {}, r.name), el('br'), el('span', { class: 'small muted' }, r.id + ' · ' + (r.city || ''))),
+        el('td', { class: 'small' }, r.owner_email || '-', el('br'), r.owner_linked ? 'signed in' : 'not signed in yet'),
+        el('td', { class: 'small' }, r.licence_id ? (PLAN[r.plan] || r.plan) + ' until ' + r.valid_until : 'none', el('br'),
+          r.licence_id ? (r.status === 'revoked' ? 'stopped' : (r.activated ? 'PC activated' : 'not activated')) + (r.last_checkin_at ? ' · seen ' + r.last_checkin_at.slice(0, 10) : '') : ''),
+        act));
+    }
+    box.append(el('div', { class: 'ad-scroll' }, t));
+  }
+
+  function askMonths(text) {
+    const v = prompt(text + '\nNumber of months (1, 3, 12…):', '12');
+    if (v === null) return null;
+    const n = parseInt(v, 10);
+    if (!(n >= 1 && n <= 120)) { msg('Type a number of months from 1 to 120.'); return null; }
+    return n;
+  }
+
+  async function issue(r) {
+    const months = askMonths('New licence for ' + r.name + ' (' + (PLAN[r.plan] || 'Basic') + ').');
+    if (!months) return;
+    try {
+      const d = await api('POST', '/v1/admin/licences', { shop_id: r.id, months });
+      keyCard('Activation key for ' + r.name + ', valid until ' + d.valid_until + '.', d.activation_key);
+      await Promise.all([loadShops(), loadStats()]);
+    } catch (e) { msg(e.message); }
+  }
+
+  async function renew(r) {
+    const months = askMonths('Add time to ' + r.name + '\u2019s licence (now until ' + r.valid_until + ').');
+    if (!months) return;
+    try {
+      const d = await api('POST', '/v1/admin/licences/' + r.licence_id + '/renew', { months });
+      msg('Renewed until ' + d.valid_until + '. ' + d.note, true);
+      await loadShops();
+    } catch (e) { msg(e.message); }
+  }
+
+  async function transfer(r) {
+    if (!confirm('Move ' + r.name + '\u2019s licence to a new PC? The old PC locks new jobs at its next check-in, and you get a new activation key.')) return;
+    try {
+      const d = await api('POST', '/v1/admin/licences/' + r.licence_id + '/transfer', {});
+      keyCard('New activation key for ' + r.name + '\u2019s new PC (PC change #' + d.transfers + ').', d.activation_key);
+      await loadShops();
+    } catch (e) { msg(e.message); }
+  }
+
+  async function revoke(r) {
+    if (!confirm('Stop ' + r.name + '\u2019s licence? New jobs lock on its PC at the next check-in. The ledger stays open. You can issue a new licence later.')) return;
+    try {
+      await api('POST', '/v1/admin/licences/' + r.licence_id + '/revoke', {});
+      msg('Licence stopped.', true);
+      await Promise.all([loadShops(), loadStats()]);
+    } catch (e) { msg(e.message); }
+  }
+
+  $('shop-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msg('');
+    try {
+      const d = await api('POST', '/v1/admin/shops', { name: $('n-name').value, city: $('n-city').value, owner_email: $('n-email').value, plan: $('n-plan').value });
+      $('shop-form').reset();
+      msg('Shop saved: ' + d.shop.id + '. Press Issue licence to make its activation key.', true);
+      await Promise.all([loadShops(), loadStats()]);
+    } catch (err) { msg(err.message); }
+  });
+
+  // ---- prices and payment details
+  function pkRow(k) {
+    const plan = el('select', {});
+    for (const [v, n] of Object.entries(PLAN)) if (v !== 'trial') plan.append(el('option', { value: v }, n));
+    plan.value = k.plan || 'counter';
+    const num = (v, ph) => el('input', { type: 'number', min: '0', step: '100', value: String(v || 0), placeholder: ph, title: ph });
+    const row = el('div', { class: 'ad-pk' },
+      el('input', { value: k.name || '', maxlength: '30', placeholder: 'Name' }), plan,
+      num(k.month, '1 month'), num(k.quarter, '3 months'), num(k.year, '1 year'),
+      el('button', { class: 'btn btn-ghost', type: 'button', title: 'Remove', onclick: () => row.remove() }, '\u2715'));
+    row.dataset.id = k.id || '';
+    return row;
+  }
+
+  async function loadPlans() {
+    const p = await api('GET', '/v1/plans');
+    const box = $('pk-rows');
+    box.textContent = '';
+    box.append(el('div', { class: 'ad-pk small muted' }, el('span', {}, 'Name'), el('span', {}, 'Turns on'), el('span', {}, '1 month'), el('span', {}, '3 months'), el('span', {}, '1 year'), el('span', {})));
+    for (const k of p.packages) box.append(pkRow(k));
+    $('pay-details').value = p.payment_details && !/^Ask Mehrzad Technologies on WhatsApp/.test(p.payment_details) ? p.payment_details : '';
+  }
+
+  $('pk-add').addEventListener('click', () => $('pk-rows').append(pkRow({ plan: 'counter' })));
+  $('pk-save').addEventListener('click', async () => {
+    msg('');
+    const rows = [...document.querySelectorAll('#pk-rows .ad-pk')].filter((r) => r.querySelector('input'));
+    const packages = rows.map((r) => {
+      const [name, plan, m, q, y] = r.querySelectorAll('input, select');
+      const id = r.dataset.id || name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 20) || 'package';
+      return { id, name: name.value, plan: plan.value, month: Number(m.value), quarter: Number(q.value), year: Number(y.value) };
+    });
+    try {
+      await api('POST', '/v1/admin/plans', { packages, payment_details: $('pay-details').value });
+      msg('Saved. The website and new orders use these prices now.', true);
+      await Promise.all([loadPlans(), loadStats()]);
+    } catch (e) { msg(e.message); }
+  });
+
+  // ---- tabs, start
+  for (const b of document.querySelectorAll('[data-tab]')) {
+    b.addEventListener('click', () => {
+      for (const x of document.querySelectorAll('[data-tab]')) x.classList.toggle('on', x === b);
+      for (const p of document.querySelectorAll('[data-pane]')) p.hidden = p.dataset.pane !== b.dataset.tab;
+    });
+  }
+  $('ord-status').addEventListener('change', () => loadOrders().catch((e) => msg(e.message)));
+  $('ad-refresh').addEventListener('click', () => start());
+  for (const b of document.querySelectorAll('[data-signout]')) {
+    b.addEventListener('click', async () => {
+      try { await api('POST', '/v1/auth/logout', {}); } catch {}
+      localStorage.removeItem(KEY);
+      me = null;
+      show();
+    });
+  }
+
+  async function start() {
+    if (!localStorage.getItem(KEY)) { me = null; show(); return; }
+    try {
+      me = await api('GET', '/v1/owner/me');
+      show();
+      if (me.account.is_admin) await Promise.all([loadStats(), loadOrders(), loadShops(), loadPlans()]);
+    } catch (e) { msg(e.message); show(); }
+  }
+
+  googleButton();
+  start();
+</script>

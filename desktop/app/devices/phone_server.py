@@ -30,8 +30,19 @@ from aiohttp import web
 
 from .. import config
 
-MAX_UPLOAD = 25 * 1024 * 1024
+MAX_UPLOAD = 50 * 1024 * 1024
 ALLOWED = {".jpg", ".jpeg", ".png", ".webp"}
+# Files the CopyDesk app sends from the phone's file manager or WhatsApp ("Send files to PC").
+DOCUMENTS = {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".txt"}
+
+
+def safe_name(name: str) -> str:
+    """Keeps the customer's file name readable but safe for Windows."""
+    base = Path(name.replace("\\", "/")).name
+    bad = '<>:"/\\|?*'
+    clean = "".join("_" if (c in bad or ord(c) < 32) else c for c in base).strip(" .")
+    stem, ext = Path(clean).stem[:80] or "file", Path(clean).suffix.lower()[:6]
+    return stem + ext
 DISCOVERY_PORT = 8766
 DISCOVERY_ASK = b"COPYDESK_DISCOVER"
 CODE_TTL = 600
@@ -75,9 +86,12 @@ class PhoneServer:
 
     def __init__(self, incoming: Path, on_file: Callable[[Path, str, str], None],
                  port: int = config.PHONE_SERVER_PORT, db=None, info: Callable[[], dict] | None = None,
-                 discovery_port: int | None = DISCOVERY_PORT, on_paired: Callable[[str], None] | None = None):
+                 discovery_port: int | None = DISCOVERY_PORT, on_paired: Callable[[str], None] | None = None,
+                 docs_dir: Path | None = None, on_document: Callable[[Path, str], None] | None = None):
         self.incoming = incoming
         self.on_file = on_file
+        self.docs_dir = docs_dir or (incoming.parent / "_from_phone")
+        self.on_document = on_document
         self.on_paired = on_paired
         self.port = port
         self.db = db
@@ -362,11 +376,21 @@ class PhoneServer:
                 device = (await part.text())[:40] or name
             elif part.name == "file" and part.filename:
                 ext = Path(part.filename).suffix.lower() or ".jpg"
-                if ext not in ALLOWED:
-                    return web.json_response({"ok": False, "error": "Set the phone camera to JPG and try again."},
+                is_doc = side == "file"
+                if ext not in (DOCUMENTS if is_doc else ALLOWED):
+                    return web.json_response({"ok": False, "error": "The PC takes PDF, pictures, Word, Excel, PowerPoint "
+                                              "and text files." if is_doc else "Set the phone camera to JPG and try again."},
                                              status=415)
-                self.incoming.mkdir(parents=True, exist_ok=True)
-                dest = self.incoming / f"phone-{int(time.time() * 1000)}-{side}{ext}"
+                if is_doc:
+                    self.docs_dir.mkdir(parents=True, exist_ok=True)
+                    dest = self.docs_dir / safe_name(part.filename)
+                    n = 1
+                    while dest.exists():
+                        n += 1
+                        dest = self.docs_dir / f"{Path(safe_name(part.filename)).stem} ({n}){ext}"
+                else:
+                    self.incoming.mkdir(parents=True, exist_ok=True)
+                    dest = self.incoming / f"phone-{int(time.time() * 1000)}-{side}{ext}"
                 size = 0
                 with open(dest, "wb") as f:
                     while True:
@@ -381,5 +405,9 @@ class PhoneServer:
                         f.write(chunk)
                 saved.append(dest)
         for p in saved:
-            self.on_file(p, side, device)
+            if side == "file":
+                if self.on_document:
+                    self.on_document(p, device)
+            else:
+                self.on_file(p, side, device)
         return web.json_response({"ok": bool(saved), "count": len(saved)})
