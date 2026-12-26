@@ -59,3 +59,8 @@ CREATE TABLE IF NOT EXISTS shop_settings (
 ALTER TABLE token_lines ADD COLUMN pages INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE token_lines ADD COLUMN pay TEXT NOT NULL DEFAULT '';
 ALTER TABLE token_lines ADD COLUMN customer TEXT NOT NULL DEFAULT '';
+
+-- PC names from the subscription: one PC is named after the shop; with two or more, the first is
+-- "<Shop> Main PC" and the others "<Shop> PC-2", "PC-3" and so on.
+ALTER TABLE licence_pcs ADD COLUMN pc_no INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE licence_pcs ADD COLUMN pc_name TEXT NOT NULL DEFAULT '';

@@ -198,7 +198,7 @@ test("full flow: shop, licence, activation, check-in, sync, owner sign-in, snaps
   assert.equal(r.data.licence.state, "valid");
   const text = JSON.stringify(r.data);
   assert.ok(!text.includes("03001234567") && !text.includes("Ali\"") && !text.includes("\"0300\""), "private fields must be dropped");
-  assert.ok(r.data.devices.some((d) => d.kind === "desktop" && d.name === "Counter PC"));
+  assert.ok(r.data.devices.some((d) => d.kind === "desktop" && d.name === r.data.shop.name), "a 1-PC shop names its PC after the shop");
   assert.ok(r.data.devices.some((d) => d.kind === "capture"));
   assert.ok(r.data.devices.some((d) => d.kind === "owner" && d.name === "Owner Pixel"));
 
@@ -460,7 +460,9 @@ test("PCs per licence, per-PC totals, client records, key log, extra key, time t
   assert.equal(r.data.tokens.length, 2);
   assert.equal(r.data.licence.pcs, 3);
   // The owner removing a PC doesn't free its place: only the admin does.
-  const devB = r.data.devices.find((d) => d.kind === "desktop" && d.name === "Counter 2");
+  const devB = r.data.devices.find((d) => d.kind === "desktop" && d.name === "Multi PC Copy PC-2");
+  assert.ok(r.data.devices.find((d) => d.kind === "desktop" && d.name === "Multi PC Copy Main PC"), "PCs are named from the subscription");
+  assert.equal(r.data.per_pc.length, 2);
   assert.equal((await call("DELETE", "/v1/owner/shops/" + shopId + "/devices/" + devB.id, { token: tok })).status, 200);
   assert.equal((await act(key, "AAAA-AAAA-AAAA-AAA4", "Fourth")).status, 409);
   // Client records.
@@ -475,13 +477,13 @@ test("PCs per licence, per-PC totals, client records, key log, extra key, time t
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.owner.email, "multi@example.com");
   assert.equal(r.data.licences[0].activated_pcs.length, 3);
-  assert.ok(r.data.licences[0].activated_pcs.some((p) => p.name === "Back office"));
+  assert.ok(r.data.licences[0].activated_pcs.some((p) => p.name === "Multi PC Copy PC-3"));
   assert.equal(r.data.orders.length, 2);
   assert.equal(r.data.keys[0].activation_key, key);
   assert.equal(r.data.key_log.filter((k) => k.kind === "pc_activated").length, 3);
   assert.ok(r.data.key_log.some((k) => k.kind === "payment_approved" && k.pcs === 3));
   // Admin frees one PC: that PC locks at check-in and the key takes one more PC.
-  const pcC = r.data.licences[0].activated_pcs.find((p) => p.name === "Back office").pc;
+  const pcC = r.data.licences[0].activated_pcs.find((p) => p.name === "Multi PC Copy PC-3").pc;
   r = await call("POST", "/v1/admin/licences/" + licId + "/pcs/" + pcC + "/free", { token: ADMIN, body: {} });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.pcs_used, 2);
@@ -634,8 +636,12 @@ test("one shop setup for all PCs, jobs from every PC on every PC", async () => {
   const shopId = r.data.shop.id;
   r = await call("POST", "/v1/admin/licences", { token: ADMIN, body: { shop_id: shopId, months: 3, pcs: 2 } });
   const key = r.data.activation_key;
-  const a = (await act(key, "BBBB-BBBB-BBBB-BBB1", "Front counter")).data.device_key;
-  const b = (await act(key, "BBBB-BBBB-BBBB-BBB2", "Back counter")).data.device_key;
+  const actA = await act(key, "BBBB-BBBB-BBBB-BBB1", "Front counter");
+  assert.equal(actA.data.pc_name, "Two Counter Copy Main PC");
+  const a = actA.data.device_key;
+  const actB = await act(key, "BBBB-BBBB-BBBB-BBB2", "Back counter");
+  assert.equal(actB.data.pc_name, "Two Counter Copy PC-2");
+  const b = actB.data.device_key;
   // PC A shares its rate list first; PC B, new, takes it.
   r = await call("POST", "/v1/desktop/setup", { token: a, body: { changes: [{ key: "rate_list", value: [{ code: "bw", price: 10 }], base_rev: 0 }] } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
@@ -643,7 +649,7 @@ test("one shop setup for all PCs, jobs from every PC on every PC", async () => {
   const rev1 = r.data.results[0].rev;
   r = await call("GET", "/v1/desktop/setup?since=0", { token: b });
   assert.equal(r.data.items[0].value[0].price, 10);
-  assert.equal(r.data.items[0].by, "Front counter");
+  assert.equal(r.data.items[0].by, "Two Counter Copy Main PC");
   // Both change it offline from rev1: the first to reach the server wins, the second is told.
   r = await call("POST", "/v1/desktop/setup", { token: b, body: { changes: [{ key: "rate_list", value: [{ code: "bw", price: 12 }], base_rev: rev1 }] } });
   assert.equal(r.data.results[0].applied, true);
@@ -663,10 +669,20 @@ test("one shop setup for all PCs, jobs from every PC on every PC", async () => {
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.tokens.length, 3);
   assert.equal(r.data.pcs.length, 2);
-  assert.ok(r.data.pcs.find((p) => p.name === "Back counter").cash_in === 60);
+  assert.ok(r.data.pcs.find((p) => p.name === "Two Counter Copy PC-2").cash_in === 60);
   const mine = r.data.tokens.filter((t) => t.this_pc);
   assert.equal(mine.length, 1);
-  assert.equal(r.data.tokens.find((t) => t.pc_name === "Back counter" && t.token_no === 2).total, 30);
+  assert.equal(r.data.tokens.find((t) => t.pc_name === "Two Counter Copy PC-2" && t.token_no === 2).total, 30);
   assert.equal(r.data.tokens[0].customer, "", "no customer names unless the owner switched ledger sync on");
   assert.equal(r.data.tokens[0].pages, 2);
+});
+
+test("a 1-PC shop's PC is named after the shop", async () => {
+  let r = await call("POST", "/v1/admin/shops", { token: ADMIN, body: { name: "Solo Photostate", city: "Larkana" } });
+  r = await call("POST", "/v1/admin/licences", { token: ADMIN, body: { shop_id: r.data.shop.id, months: 1 } });
+  r = await call("POST", "/v1/desktop/activate", { headers: { "cf-connecting-ip": "10.7.0.1" },
+    body: { activation_key: r.data.activation_key, machine_code: "CCCC-CCCC-CCCC-CCC1", app_version: "0.6.0", device_name: "DESKTOP-XYZ" } });
+  assert.equal(r.data.pc_name, "Solo Photostate");
+  const c = await call("POST", "/v1/desktop/checkin", { token: r.data.device_key, body: { licence: r.data.licence, machine_code: "CCCC-CCCC-CCCC-CCC1" } });
+  assert.equal(c.data.pc_name, "Solo Photostate");
 });

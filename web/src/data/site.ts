@@ -14,9 +14,9 @@ export const site = {
 
   // ── Contact: PLACEHOLDERS, set these before launch ──────────────────
   // WhatsApp number in international format without + or spaces, e.g. "923001234567".
-  whatsapp: '',
+  whatsapp: '923336366291',
   // Public email for shop owners, e.g. "copydesk@mehrzad.pk".
-  email: '',
+  email: 'copydesk@mehrzad.pk',
   // Facebook page link (the plan names the @MehrzadTech page).
   facebook: '', // e.g. the full link to the @MehrzadTech page
   // Office or city shown on the contact page.

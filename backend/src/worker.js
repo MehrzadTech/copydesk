@@ -65,6 +65,8 @@ const DEFAULT_RULES = { grace_days: 3, warn_days: 5 };
 // own count, and a sign-in moves an older hash up to this number.
 const PW_ITER = 25000;
 const SITE_URL = "https://copydesk.mehrzad.pk";
+const SUPPORT_EMAIL = "copydesk@mehrzad.pk";
+const SUPPORT_WHATSAPP = "923336366291";
 const PAY_METHODS = ["jazzcash", "easypaisa", "bank", "raast", "cash"];
 const MAX_SHOPS_PER_ACCOUNT = 5;
 
@@ -261,7 +263,7 @@ async function sendMail(env, to, subject, text) {
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
-    body: JSON.stringify({ from: env.MAIL_FROM || "CopyDesk <no-reply@mehrzad.pk>", to: [to], subject, text }),
+    body: JSON.stringify({ from: env.MAIL_FROM || "CopyDesk <no-reply@mehrzad.pk>", to: [to], reply_to: env.MAIL_REPLY_TO || SUPPORT_EMAIL, subject, text }),
   });
   if (!r.ok) {
     console.error("mail failed", r.status, await r.text());
@@ -657,6 +659,39 @@ async function pcsUsed(env, licenceId) {
   return r ? r.n : 0;
 }
 
+// PC names come from the subscription: 1 PC is called after the shop; with 2 or more the first is
+// "<Shop> Main PC" and the others "<Shop> PC-2", "PC-3", in the order they were activated.
+function autoPcName(shopName, seats, no) {
+  if (seats <= 1) return shopName;
+  return no === 1 ? shopName + " Main PC" : shopName + " PC-" + no;
+}
+
+// Gives this PC its number and name on the licence, and renames the others when the PC count changes.
+async function namePcs(env, lic, shop) {
+  const rows = (await env.DB.prepare("SELECT machine_hash, pc_no, pc_name, added_at FROM licence_pcs WHERE licence_id = ? ORDER BY pc_no = 0, pc_no, added_at").bind(lic.id).all()).results;
+  const used = new Set(rows.filter((r) => r.pc_no > 0).map((r) => r.pc_no));
+  const seats = lic.seats || 1;
+  const stmts = [];
+  for (const r of rows) {
+    let no = r.pc_no;
+    if (!no) {
+      no = 1;
+      while (used.has(no)) no += 1;
+      used.add(no);
+      r.pc_no = no;
+    }
+    const name = autoPcName(shop.name, seats, no);
+    if (name !== r.pc_name || no !== r.pc_no) r.changed = true;
+    stmts.push(env.DB.prepare("UPDATE licence_pcs SET pc_no = ?, pc_name = ? WHERE licence_id = ? AND machine_hash = ?").bind(no, name, lic.id, r.machine_hash));
+    stmts.push(env.DB.prepare("UPDATE devices SET name = ? WHERE licence_id = ? AND machine_hash = ? AND kind = 'desktop' AND removed_at IS NULL").bind(name, lic.id, r.machine_hash));
+    r.pc_name = name;
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+  const out = {};
+  for (const r of rows) out[r.machine_hash] = { no: r.pc_no, name: r.pc_name };
+  return out;
+}
+
 function pcName(perPcRows, pc) {
   const i = perPcRows.findIndex((x) => x.pc === pc);
   if (i < 0) return "";
@@ -934,9 +969,10 @@ async function desktopActivate(env, request) {
     .bind(mh, t, t, appVersion, t, lic.id).run();
   const signed = await signLicence(env, licenceBody(env, lic, shop, machine, (await rules(env)).warn_days));
   const deviceKey = await newDesktopDevice(env, shop.id, lic.id, str(b.device_name, "device_name", 60), appVersion, mh);
+  const named = (await namePcs(env, lic, shop))[mh] || { no: 1, name: shop.name };
   await audit(env, "desktop", "activated", lic.id + " " + shop.id);
-  if (!here) await logKey(env, "desktop", "pc_activated", shop.id, lic.id, lic.seats || 1, shortPc(mh), str(b.device_name, "device_name", 60) || "Shop PC");
-  return json({ status: "activated", licence: signed, code: await licenceCode(signed), device_key: deviceKey,
+  if (!here) await logKey(env, "desktop", "pc_activated", shop.id, lic.id, lic.seats || 1, shortPc(mh), named.name);
+  return json({ status: "activated", licence: signed, code: await licenceCode(signed), device_key: deviceKey, pc_name: named.name, pc_no: named.no,
     shop: { id: shop.id, name: shop.name }, time_ticket: await timeTicket(env, machine), server_time: nowIso() });
 }
 
@@ -1007,7 +1043,10 @@ async function desktopCheckin(env, request) {
   const same = lb.valid_until === lic.valid_until && lb.plan === lic.plan && Number(lb.grace_days) === lic.grace_days &&
     JSON.stringify(lb.modules) === JSON.stringify(modules) && lb.max_offline_days === MAX_OFFLINE_DAYS && lb.licence_id === lic.id &&
     lb.warn_days === rl.warn_days;
-  const out = { status: "ok", valid_until: lic.valid_until, days_left: daysLeft(lic.valid_until), plan: lic.plan, pcs: lic.seats || 1, time_ticket: await timeTicket(env, machine), server_time: nowIso() };
+  const shopRow = await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(lic.shop_id).first();
+  const named = (await namePcs(env, lic, shopRow))[mh] || { no: 1, name: shopRow.name };
+  const out = { status: "ok", valid_until: lic.valid_until, days_left: daysLeft(lic.valid_until), plan: lic.plan, pcs: lic.seats || 1,
+    pc_name: named.name, pc_no: named.no, time_ticket: await timeTicket(env, machine), server_time: nowIso() };
   if (deviceKey) out.device_key = deviceKey;
   if (!same) {
     const shop = await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(lic.shop_id).first();
@@ -1255,7 +1294,7 @@ async function adminTransfer(env, request, id) {
 
 // ------------------------------------------------------------------ routes: website account (owner)
 
-const DEFAULT_PAY_DETAILS = "Ask Mehrzad Technologies on WhatsApp for the JazzCash, Easypaisa or bank account details.";
+const DEFAULT_PAY_DETAILS = "Ask Mehrzad Technologies on WhatsApp (0333 6366291) for the JazzCash, Easypaisa or bank account details.";
 
 // Prices and payment details saved from the admin page win over the Worker variables.
 async function setting(env, key) {
@@ -1285,6 +1324,7 @@ async function publicPlans(env) {
     rules: await rules(env),
     payment_methods: PAY_METHODS,
     payment_details: await paymentDetailsNow(env),
+    support: { email: SUPPORT_EMAIL, whatsapp: SUPPORT_WHATSAPP },
   });
 }
 
@@ -1580,7 +1620,7 @@ async function adminClient(env, request, shopId) {
   const [owner, lics, pcs, orders, log, devs] = await db.batch([
     db.prepare("SELECT email, name, created_at, last_login_at, trial_used_at FROM accounts WHERE id = ?").bind(shop.account_id || ""),
     db.prepare("SELECT id, plan, valid_until, grace_days, status, COALESCE(seats, 1) AS pcs, issued_on, created_at, activated_at, last_checkin_at, app_version, transfers FROM licences WHERE shop_id = ? ORDER BY created_at DESC").bind(shop.id),
-    db.prepare("SELECT p.licence_id, p.machine_hash, p.added_at, p.last_checkin_at, p.app_version FROM licence_pcs p JOIN licences l ON l.id = p.licence_id WHERE l.shop_id = ? ORDER BY p.added_at").bind(shop.id),
+    db.prepare("SELECT p.licence_id, p.machine_hash, p.added_at, p.last_checkin_at, p.app_version, p.pc_name, p.pc_no FROM licence_pcs p JOIN licences l ON l.id = p.licence_id WHERE l.shop_id = ? ORDER BY p.pc_no, p.added_at").bind(shop.id),
     db.prepare("SELECT id, package, plan, period, pcs, amount, method, reference, status, note, created_at, decided_at FROM orders WHERE shop_id = ? ORDER BY created_at DESC LIMIT 100").bind(shop.id),
     db.prepare("SELECT at, actor, kind, licence_id, pcs, pc, note FROM key_log WHERE shop_id = ? ORDER BY id DESC LIMIT 100").bind(shop.id),
     db.prepare("SELECT name, machine_hash, last_seen FROM devices WHERE shop_id = ? AND kind = 'desktop' AND machine_hash IS NOT NULL ORDER BY last_seen DESC").bind(shop.id),
@@ -1588,7 +1628,7 @@ async function adminClient(env, request, shopId) {
   const names = {};
   for (const d of devs.results) if (!names[d.machine_hash]) names[d.machine_hash] = d.name;
   const licences = lics.results.map((l) => ({ ...l, state: licenceState(l.valid_until, l.grace_days, l.status),
-    activated_pcs: pcs.results.filter((p) => p.licence_id === l.id).map((p) => ({ pc: shortPc(p.machine_hash), name: names[p.machine_hash] || "Shop PC",
+    activated_pcs: pcs.results.filter((p) => p.licence_id === l.id).map((p) => ({ pc: shortPc(p.machine_hash), name: p.pc_name || names[p.machine_hash] || "Shop PC", no: p.pc_no,
       added_at: p.added_at, last_checkin_at: p.last_checkin_at, app_version: p.app_version })) }));
   const o = owner.results[0] || null;
   return json({

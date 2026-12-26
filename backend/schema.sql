@@ -174,6 +174,8 @@ CREATE TABLE IF NOT EXISTS licence_pcs (
   added_at TEXT NOT NULL,
   last_checkin_at TEXT,
   app_version TEXT NOT NULL DEFAULT '',
+  pc_no INTEGER NOT NULL DEFAULT 0,
+  pc_name TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (licence_id, machine_hash)
 );
 
