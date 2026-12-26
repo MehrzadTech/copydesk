@@ -40,6 +40,7 @@ import { site } from '../data/site';
           <button type="button" data-tab="keys">Issue a key</button>
           <button type="button" data-tab="keylog">Key log</button>
           <button type="button" data-tab="jobs">Jobs portal</button>
+          <button type="button" data-tab="templates">Templates and forms</button>
           <button type="button" data-tab="support">Feedback and updates</button>
           <button type="button" data-tab="plans">Prices and rules</button>
           <button type="button" data-tab="log">Activity</button>
@@ -131,6 +132,40 @@ import { site } from '../data/site';
           <div class="card" style="margin-top:16px">
             <h3 style="margin-top:0">All posts</h3>
             <div id="jb-list"></div>
+          </div>
+        </div>
+
+        <div data-pane="templates" hidden style="margin-top:16px">
+          <div class="card">
+            <h3 style="margin-top:0">Word and Excel templates, government forms</h3>
+            <p class="muted small">Shop PCs download published templates and keep them for offline use; a shop's own edited copies are never changed. For a government form, fill in the office, the official link and the date you last checked it.</p>
+            <form id="tp-form" class="ad-grid">
+              <input type="hidden" id="tp-id" />
+              <div class="field"><label for="tp-folder">Folder</label><input id="tp-folder" list="tp-folders" maxlength="60" required placeholder="CVs, Affidavits (stamp paper), Government forms…" /><datalist id="tp-folders"></datalist></div>
+              <div class="field" style="grid-column: span 2"><label for="tp-title">Title</label><input id="tp-title" maxlength="120" required /></div>
+              <div class="field" style="grid-column: span 2"><label for="tp-desc">Description</label><input id="tp-desc" maxlength="300" /></div>
+              <div class="field"><label for="tp-layout">Paper</label><select id="tp-layout"><option value="a4">A4</option><option value="legal">Legal (court)</option><option value="stamp">Stamp paper (blank at top)</option><option value="letter">Letter / application</option></select></div>
+              <div class="field"><label for="tp-src">Source office (government forms)</label><input id="tp-src" maxlength="120" /></div>
+              <div class="field"><label for="tp-url">Official link</label><input id="tp-url" type="url" maxlength="400" /></div>
+              <div class="field"><label for="tp-checked">Last checked</label><input id="tp-checked" type="date" /></div>
+              <div class="field"><label for="tp-status">Status</label><select id="tp-status"><option value="draft">Draft</option><option value="published">Published</option></select></div>
+              <div class="field"><button class="btn btn-primary" type="submit" id="tp-save">Save</button> <button class="btn" type="button" id="tp-new">New</button></div>
+            </form>
+            <div id="tp-filebox" hidden style="margin-top:12px">
+              <div class="ad-grid">
+                <div class="field" style="grid-column: span 2"><label for="tp-file">Word (.docx), Excel (.xlsx) or PDF file. Write blanks as &#123;&#123;Full name&#125;&#125;.</label><input id="tp-file" type="file" accept=".docx,.xlsx,.pdf" /></div>
+                <div class="field"><button class="btn btn-primary" type="button" id="tp-upload">Upload</button></div>
+              </div>
+              <p class="small" id="tp-progress"></p>
+            </div>
+          </div>
+          <div class="card" style="margin-top:16px">
+            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+              <h3 style="margin:0;flex:1">Library</h3>
+              <button class="btn" type="button" id="tp-starter">Add the starter set (59)</button>
+            </div>
+            <p class="small" id="tp-starter-msg"></p>
+            <div id="tp-list"></div>
           </div>
         </div>
 
@@ -286,7 +321,7 @@ import { site } from '../data/site';
   function tab(name) {
     document.querySelectorAll('.ad-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     document.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== name; });
-    ({ orders: loadOrders, clients: () => loadClients(), keys: loadShopsForKeys, keylog: loadKeyLog, jobs: loadJobs, support: loadSupport, plans: loadPlans, log: loadOverview })[name]();
+    ({ orders: loadOrders, clients: () => loadClients(), keys: loadShopsForKeys, keylog: loadKeyLog, jobs: loadJobs, templates: loadTemplates, support: loadSupport, plans: loadPlans, log: loadOverview })[name]();
   }
   document.querySelectorAll('.ad-tabs button').forEach((b) => b.addEventListener('click', () => tab(b.dataset.tab)));
 
@@ -685,5 +720,82 @@ import { site } from '../data/site';
       msg('Published ' + r.desktop.version + '. Shop PCs offer it within a few hours.', true);
       await loadSupport();
     } catch (e) { msg(e.message); }
+  });
+
+  // ---------------------------------------------------------------- templates and government forms
+  let tplData = null;
+  const tf = { id: 'tp-id', folder: 'tp-folder', title: 'tp-title', description: 'tp-desc', layout: 'tp-layout', source_name: 'tp-src', source_url: 'tp-url', checked_on: 'tp-checked', status: 'tp-status' };
+  function fillTpl(t) {
+    for (const [k, id] of Object.entries(tf)) $(id).value = t ? (t[k] || '') : (k === 'layout' ? 'a4' : k === 'status' ? 'draft' : '');
+    $('tp-filebox').hidden = !t;
+    $('tp-progress').textContent = t && t.file ? 'File: ' + t.file.name + (t.file.complete ? '' : ' (upload not finished)') : '';
+  }
+  async function loadTemplates(selectId) {
+    tplData = await api('GET', '/v1/admin/templates');
+    const folders = [...new Set(tplData.templates.map((t) => t.folder))];
+    $('tp-folders').textContent = '';
+    folders.forEach((f) => $('tp-folders').append(el('option', { value: f })));
+    $('tp-list').textContent = '';
+    if (!tplData.templates.length) { $('tp-list').append(el('p', { class: 'muted' }, 'No templates yet. Add the starter set, or add one above.')); return; }
+    $('tp-list').append(table(['Folder', 'Title', 'Paper', 'Source / checked', 'File', 'Status', ''], tplData.templates.map((t) => el('tr', null,
+      el('td', null, t.folder), el('td', null, t.title), el('td', null, t.layout),
+      el('td', { class: 'small' }, (t.source_name || '') + (t.checked_on ? ' · ' + t.checked_on : '')),
+      el('td', null, t.file ? (t.file.complete ? t.file.name : 'uploading…') : 'no file'),
+      el('td', null, el('span', { class: 'pill' }, t.status === 'published' ? 'Live' : 'Draft')),
+      el('td', null, btn('Edit', () => { fillTpl(t); window.scrollTo({ top: $('tp-form').offsetTop - 80, behavior: 'smooth' }); }), ' ',
+        btn('Delete', async () => { if (!confirm('Delete "' + t.title + '"? Shops stop getting it.')) return; try { await api('POST', '/v1/admin/templates/' + t.id + '/delete', {}); await loadTemplates(); } catch (e) { msg(e.message); } }))))));
+    if (selectId) fillTpl(tplData.templates.find((t) => t.id === selectId));
+  }
+  $('tp-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const b = {};
+    for (const [k, id] of Object.entries(tf)) b[k] = $(id).value.trim();
+    if (!b.id) delete b.id;
+    try { const r = await api('POST', '/v1/admin/templates', b); msg('Saved: ' + r.template.title + '. Upload its file below.', true); await loadTemplates(r.template.id); } catch (e) { msg(e.message); }
+  });
+  $('tp-new').addEventListener('click', () => fillTpl(null));
+  const MIME = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf' };
+  async function uploadTo(ownerId, name, blob, progress) {
+    const b64 = await new Promise((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(String(fr.result).split(',')[1] || ''); fr.onerror = () => reject(new Error('The file could not be read.')); fr.readAsDataURL(blob); });
+    const size = (tplData && tplData.piece_chars) || 500000;
+    const pieces = Math.max(1, Math.ceil(b64.length / size));
+    const made = await api('POST', '/v1/admin/jobs/' + ownerId + '/files', { name, mime: MIME[(name.split('.').pop() || '').toLowerCase()] || blob.type, size: blob.size, pieces });
+    for (let i = 0; i < pieces; i++) {
+      if (progress) progress(Math.round((i / pieces) * 100));
+      let ok = false;
+      for (let t = 0; t < 3 && !ok; t++) {
+        const r = await fetch(API + '/v1/admin/job-files/' + made.file_id + '/pieces/' + i, { method: 'POST', headers: { 'content-type': 'text/plain', authorization: 'Bearer ' + localStorage.getItem(KEY) }, body: b64.slice(i * size, (i + 1) * size) }).catch(() => null);
+        ok = !!(r && r.ok);
+      }
+      if (!ok) throw new Error('The upload of ' + name + ' stopped. Check the internet and try again.');
+    }
+  }
+  $('tp-upload').addEventListener('click', async () => {
+    const id = $('tp-id').value; const file = $('tp-file').files[0];
+    if (!id || !file) { msg('Save the template first, then pick its file.'); return; }
+    $('tp-upload').disabled = true;
+    try { await uploadTo(id, file.name, file, (p) => { $('tp-progress').textContent = 'Uploading ' + p + '%'; }); $('tp-progress').textContent = 'Uploaded ' + file.name + '.'; $('tp-file').value = ''; await loadTemplates(id); }
+    catch (e) { msg(e.message); }
+    $('tp-upload').disabled = false;
+  });
+  $('tp-starter').addEventListener('click', async () => {
+    $('tp-starter').disabled = true;
+    try {
+      const idx = await fetch('/templates/starter/index.json').then((r) => r.json());
+      const have = new Set((tplData ? tplData.templates : []).map((t) => t.id));
+      let n = 0;
+      for (const t of idx.templates) {
+        const id = 'tpl_' + t.id;
+        if (have.has(id)) continue;
+        $('tp-starter-msg').textContent = 'Adding ' + t.title + ' (' + (n + 1) + ')…';
+        await api('POST', '/v1/admin/templates', { id, create_with_id: true, folder: t.folder, title: t.title, description: t.description, layout: t.layout, tags: t.tags, status: 'published' });
+        const blob = await fetch('/templates/starter/' + t.file.split('/').map(encodeURIComponent).join('/')).then((r) => r.blob());
+        await uploadTo(id, t.file.split('/').pop(), blob);
+        n++;
+      }
+      $('tp-starter-msg').textContent = n ? 'Added ' + n + ' templates. Shop PCs get them at their next update.' : 'The starter set is already here.';
+      await loadTemplates();
+    } catch (e) { msg(e.message); }
+    $('tp-starter').disabled = false;
   });
 </script>

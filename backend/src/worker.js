@@ -898,6 +898,8 @@ async function ownerSnapshot(env, request, shopId, url) {
     jobs: 0, delivered: 0, billed: 0, opening: 0, cash_in: 0, cash_out: 0, digital_in: 0, new_udhaar: 0, udhaar_received: 0,
     udhaar_total: last ? last.udhaar_total : 0, closed: false, counted: null,
   };
+  const cmds = (await db.prepare("SELECT id, pc, payload, created_at, done_at, ok, result FROM shop_commands WHERE shop_id = ? AND created_at >= ? ORDER BY id DESC LIMIT 100")
+    .bind(shop.id, day).all()).results;
   const l = lic.results[0];
   const devs = devices.results.map((d) => ({ id: d.id, kind: d.kind, name: d.name, last_seen: d.last_seen }));
   for (const o of owners.results) devs.push({ id: o.id, kind: "owner", name: o.device_name || "Owner phone", last_seen: o.last_used_at });
@@ -917,6 +919,8 @@ async function ownerSnapshot(env, request, shopId, url) {
       cash_in: x.cash_in, cash_out: x.cash_out, digital_in: x.digital_in, new_udhaar: x.new_udhaar, closed: !!x.closed, counted: x.counted,
       pages: x.pages || 0, stock_low: x.stock ? JSON.parse(x.stock) : [], updated_at: x.updated_at })),
     keys: await shopKeys(env, shop.id),
+    collections: cmds.map((c) => { const v = JSON.parse(c.payload); return { id: c.id, pc: c.pc, pc_name: pcName(perPc.results, c.pc), day: v.day, token_no: v.token_no,
+      method: v.method, amount: v.amount, customer: v.customer, at: c.created_at, state: !c.done_at ? "sent" : (c.ok ? "recorded" : "failed"), result: c.result || "" }; }),
     synced_at: t ? t.updated_at : (last ? last.updated_at : null),
   });
 }
@@ -1691,7 +1695,7 @@ async function desktopShopDay(env, request, url) {
 // ------------------------------------------------------------------ shop setup shared by a shop's PCs
 // rate_list, doc_presets, cert_header and shop_profile are kept once per shop. A PC sends a change with
 // the rev it last saw; if another PC changed the same item since, the newer copy wins and the PC is told.
-const SETUP_KEYS = ["rate_list", "doc_presets", "cert_header", "shop_profile"];
+const SETUP_KEYS = ["rate_list", "doc_presets", "cert_header", "shop_profile", "paper_types"];
 const SETUP_MAX_CHARS = 700000;
 
 async function setupSince(env, shopId, since) {
@@ -1719,32 +1723,105 @@ async function desktopSetupGet(env, request, url) {
 
 async function desktopSetupPush(env, request) {
   const dev = await setupDevice(env, request);
+  if (dev.licence_id && dev.machine_hash) {
+    const lp = await env.DB.prepare("SELECT pc_no, pc_name FROM licence_pcs WHERE licence_id = ? AND machine_hash = ?").bind(dev.licence_id, dev.machine_hash).first();
+    if (lp && lp.pc_no > 1) fail(403, "main_pc_only", "Rates and shop settings are changed on the shop's Main PC; " + (lp.pc_name || "this PC") + " takes them from there.");
+  }
   await rateLimit(env, "setup:" + dev.id, 30, 60);
   const b = await body(request);
-  const changes = Array.isArray(b.changes) ? b.changes.slice(0, SETUP_KEYS.length) : [];
-  const t = nowIso();
   const pc = dev.machine_hash ? dev.machine_hash.slice(0, 16) : dev.id;
-  const results = [];
-  for (const c of changes) {
-    const key = String(c && c.key || "");
-    if (SETUP_KEYS.indexOf(key) < 0) fail(400, "bad_request", "Unknown setup item " + key);
-    const value = JSON.stringify(c.value === undefined ? null : c.value);
-    if (value.length > SETUP_MAX_CHARS) fail(413, "too_large", "The " + key + " is too large to share (logos may be too big).");
-    const base = int(c.base_rev || 0, "base_rev", 0, 1e12);
-    const top = await env.DB.prepare("SELECT COALESCE(MAX(rev), 0) + 1 AS rev FROM shop_settings WHERE shop_id = ?").bind(dev.shop_id).first();
-    let changed = 0;
-    if (base === 0) {
-      changed = (await env.DB.prepare("INSERT INTO shop_settings(shop_id, key, value, rev, updated_at, pc, pc_name) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(shop_id, key) DO NOTHING")
-        .bind(dev.shop_id, key, value, top.rev, t, pc, dev.name || "Shop PC").run()).meta.changes;
-    } else {
-      changed = (await env.DB.prepare("UPDATE shop_settings SET value = ?, rev = ?, updated_at = ?, pc = ?, pc_name = ? WHERE shop_id = ? AND key = ? AND rev = ?")
-        .bind(value, top.rev, t, pc, dev.name || "Shop PC", dev.shop_id, key, base).run()).meta.changes;
-    }
-    results.push({ key, applied: changed > 0, rev: changed > 0 ? top.rev : null });
-  }
+  const results = await applySetup(env, dev.shop_id, b.changes, SETUP_KEYS, pc, dev.name || "Shop PC");
   if (results.some((r) => r.applied)) await audit(env, "desktop", "setup_shared", dev.shop_id + " " + results.filter((r) => r.applied).map((r) => r.key).join(","));
   const since = int(b.since || 0, "since", 0, 1e12);
   return json({ results, ...(await setupSince(env, dev.shop_id, since)) });
+}
+
+// Saves shared setup items; a change made from an older copy (base_rev) is refused, and the caller gets the newer one.
+async function applySetup(env, shopId, rawChanges, allowed, pc, byName) {
+  const changes = Array.isArray(rawChanges) ? rawChanges.slice(0, SETUP_KEYS.length) : [];
+  const t = nowIso();
+  const results = [];
+  for (const c of changes) {
+    const key = String(c && c.key || "");
+    if (allowed.indexOf(key) < 0) fail(400, "bad_request", "Unknown setup item " + key);
+    if (key === "rate_list" && !Array.isArray(c.value)) fail(400, "bad_request", "The rate list should be a list.");
+    const value = JSON.stringify(c.value === undefined ? null : c.value);
+    if (value.length > SETUP_MAX_CHARS) fail(413, "too_large", "The " + key + " is too large to share (logos may be too big).");
+    const base = int(c.base_rev || 0, "base_rev", 0, 1e12);
+    const top = await env.DB.prepare("SELECT COALESCE(MAX(rev), 0) + 1 AS rev FROM shop_settings WHERE shop_id = ?").bind(shopId).first();
+    let changed = 0;
+    if (base === 0) {
+      changed = (await env.DB.prepare("INSERT INTO shop_settings(shop_id, key, value, rev, updated_at, pc, pc_name) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(shop_id, key) DO NOTHING")
+        .bind(shopId, key, value, top.rev, t, pc, byName).run()).meta.changes;
+    } else {
+      changed = (await env.DB.prepare("UPDATE shop_settings SET value = ?, rev = ?, updated_at = ?, pc = ?, pc_name = ? WHERE shop_id = ? AND key = ? AND rev = ?")
+        .bind(value, top.rev, t, pc, byName, shopId, key, base).run()).meta.changes;
+    }
+    results.push({ key, applied: changed > 0, rev: changed > 0 ? top.rev : null });
+  }
+  return results;
+}
+
+const OWNER_SETUP_KEYS = ["rate_list", "paper_types"];
+
+// The counter phone (the shop owner's account) reads and changes the shop's rates.
+async function ownerSetup(env, request, shopId, url) {
+  const s = await ownerAuth(env, request);
+  const shop = await ownedShop(env, s, shopId);
+  if (request.method === "GET") {
+    const since = int(url.searchParams.get("since") || 0, "since", 0, 1e12);
+    return json(await setupSince(env, shop.id, since));
+  }
+  await rateLimit(env, "osetup:" + s.account_id, 30, 60);
+  const b = await body(request);
+  const results = await applySetup(env, shop.id, b.changes, OWNER_SETUP_KEYS, "phone", "Counter phone");
+  if (results.some((r) => r.applied)) await audit(env, s.email, "setup_shared", shop.id + " phone " + results.filter((r) => r.applied).map((r) => r.key).join(","));
+  const since = int(b.since || 0, "since", 0, 1e12);
+  return json({ results, ...(await setupSince(env, shop.id, since)) });
+}
+
+// ------------------------------------------------------------------ counter phone: collect a bill from a PC's job
+
+const COLLECT_METHODS = ["cash", "easypaisa", "jazzcash", "raast", "bank", "card", "udhaar"];
+
+async function ownerCollect(env, request, shopId) {
+  const s = await ownerAuth(env, request);
+  const shop = await ownedShop(env, s, shopId);
+  await rateLimit(env, "collect:" + s.account_id, 120, 600);
+  const b = await body(request);
+  const pc = str(b.pc, "pc", 40, true);
+  const day = String(b.day || todayIso());
+  if (!isDay(day)) fail(400, "bad_request", "day must be YYYY-MM-DD");
+  const tokenNo = int(b.token_no, "token_no", 1, 100000);
+  const method = String(b.method || "cash");
+  if (COLLECT_METHODS.indexOf(method) < 0) fail(400, "bad_request", "Payment method: " + COLLECT_METHODS.join(", "));
+  const amount = Number(b.amount);
+  if (!(amount > 0) || amount > 10000000) fail(400, "bad_request", "Enter the amount.");
+  const customer = str(b.customer, "Customer name", 60);
+  if (method === "udhaar" && !customer) fail(400, "bad_request", "Udhaar needs the customer's name.");
+  const line = await env.DB.prepare("SELECT token_no FROM token_lines WHERE shop_id = ? AND pc = ? AND day = ? AND token_no = ?").bind(shop.id, pc, day, tokenNo).first();
+  if (!line) fail(404, "no_token", "That token isn't on the shop's list yet. Wait a minute for the PC to send it.");
+  const payload = JSON.stringify({ day, token_no: tokenNo, method, amount: Math.round(amount * 100) / 100, customer, note: str(b.note, "note", 80) });
+  const r = await env.DB.prepare("INSERT INTO shop_commands(shop_id, pc, kind, payload, created_at, created_by) VALUES (?, ?, 'collect', ?, ?, ?)")
+    .bind(shop.id, pc, payload, nowIso(), s.email).run();
+  return json({ ok: true, id: r.meta.last_row_id, message: "Sent to the PC. It records the payment within a minute." });
+}
+
+async function desktopCommands(env, request) {
+  const dev = await desktopAuth(env, request);
+  const pc = dev.machine_hash ? dev.machine_hash.slice(0, 16) : dev.id;
+  const r = await env.DB.prepare("SELECT id, kind, payload, created_at, created_by FROM shop_commands WHERE shop_id = ? AND pc = ? AND done_at IS NULL ORDER BY id LIMIT 50")
+    .bind(dev.shop_id, pc).all();
+  return json({ commands: r.results.map((c) => ({ id: c.id, kind: c.kind, created_at: c.created_at, by: c.created_by, ...JSON.parse(c.payload) })) });
+}
+
+async function desktopCommandDone(env, request, id) {
+  const dev = await desktopAuth(env, request);
+  const pc = dev.machine_hash ? dev.machine_hash.slice(0, 16) : dev.id;
+  const b = await body(request);
+  await env.DB.prepare("UPDATE shop_commands SET done_at = ?, ok = ?, result = ? WHERE id = ? AND shop_id = ? AND pc = ?")
+    .bind(nowIso(), b.ok ? 1 : 0, str(b.message, "message", 200), id, dev.shop_id, pc).run();
+  return json({ ok: true });
 }
 
 // ------------------------------------------------------------------ support: updates, crash reports, feedback
@@ -1821,6 +1898,69 @@ async function adminReportStatus(env, request, id) {
   return json({ ok: true });
 }
 
+// ------------------------------------------------------------------ Word and Excel template library
+
+const TPL_LAYOUTS = ["a4", "legal", "stamp", "letter"];
+
+function tplJson(t, f) {
+  return { id: t.id, folder: t.folder, title: t.title, description: t.description, kind: t.kind, layout: t.layout, tags: t.tags,
+    source_name: t.source_name, source_url: t.source_url, checked_on: t.checked_on, status: t.status, version: t.version, updated_at: t.updated_at,
+    file: f ? { id: f.id, name: f.name, size: f.size, complete: f.have === undefined ? true : f.have >= f.pieces } : null,
+    url: f ? "/v1/jobs/files/" + f.id + "/" + encodeURIComponent(f.name) : null };
+}
+
+async function publicTemplates(env) {
+  const r = await env.DB.prepare("SELECT t.*, f.id AS fid, f.name AS fname, f.size AS fsize, f.pieces, (SELECT COUNT(*) FROM job_file_pieces p WHERE p.file_id = f.id) AS have " +
+    "FROM doc_templates t JOIN job_files f ON f.job_id = t.id WHERE t.status = 'published' ORDER BY t.folder, t.title").all();
+  const out = r.results.filter((x) => x.have >= x.pieces).map((x) => tplJson(x, { id: x.fid, name: x.fname, size: x.fsize }));
+  return json({ templates: out }, 200, { "cache-control": "public, max-age=300" });
+}
+
+async function adminTemplates(env, request) {
+  await adminAuth(env, request);
+  const r = await env.DB.prepare("SELECT t.*, f.id AS fid, f.name AS fname, f.size AS fsize, f.pieces, (SELECT COUNT(*) FROM job_file_pieces p WHERE p.file_id = f.id) AS have " +
+    "FROM doc_templates t LEFT JOIN job_files f ON f.job_id = t.id ORDER BY t.folder, t.title").all();
+  return json({ layouts: TPL_LAYOUTS, max_file_mb: JOB_FILE_MAX / 1048576, piece_chars: PIECE_CHARS,
+    templates: r.results.map((x) => tplJson(x, x.fid ? { id: x.fid, name: x.fname, size: x.fsize, pieces: x.pieces, have: x.have } : null)) });
+}
+
+async function adminSaveTemplate(env, request) {
+  const actor = await adminAuth(env, request);
+  const b = await body(request);
+  const t = nowIso();
+  const layout = TPL_LAYOUTS.indexOf(String(b.layout)) >= 0 ? String(b.layout) : "a4";
+  const checked = b.checked_on ? String(b.checked_on) : "";
+  if (checked && !isDay(checked)) fail(400, "bad_request", "Last checked should be a date.");
+  const v = { folder: str(b.folder, "Folder", 60, true), title: str(b.title, "Title", 120, true), description: str(b.description, "Description", 300),
+    layout, tags: str(b.tags, "Tags", 120), source_name: str(b.source_name, "Source", 120), source_url: cleanUrl(b.source_url) || "", checked_on: checked,
+    status: b.status === "published" ? "published" : "draft" };
+  let id = str(b.id, "id", 40);
+  const old = id ? await env.DB.prepare("SELECT * FROM doc_templates WHERE id = ?").bind(id).first() : null;
+  if (id && !old && !b.create_with_id) fail(404, "no_template", "No template with that id.");
+  if (!old) {
+    id = b.create_with_id && /^tpl_[a-z0-9-]{3,40}$/.test(String(id)) ? id : randomId("tpl_", 9);
+    await env.DB.prepare("INSERT INTO doc_templates(id, folder, title, description, kind, layout, tags, source_name, source_url, checked_on, status, version, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, 'docx', ?, ?, ?, ?, ?, ?, 1, ?, ?)")
+      .bind(id, v.folder, v.title, v.description, v.layout, v.tags, v.source_name, v.source_url, v.checked_on, v.status, t, t).run();
+  } else {
+    await env.DB.prepare("UPDATE doc_templates SET folder = ?, title = ?, description = ?, layout = ?, tags = ?, source_name = ?, source_url = ?, checked_on = ?, status = ?, version = version + 1, updated_at = ? WHERE id = ?")
+      .bind(v.folder, v.title, v.description, v.layout, v.tags, v.source_name, v.source_url, v.checked_on, v.status, t, id).run();
+  }
+  await audit(env, actor, old ? "template_updated" : "template_added", id + " " + v.title.slice(0, 60));
+  const row = await env.DB.prepare("SELECT * FROM doc_templates WHERE id = ?").bind(id).first();
+  return json({ template: tplJson(row, null) });
+}
+
+async function adminDeleteTemplate(env, request, id) {
+  const actor = await adminAuth(env, request);
+  const t = await env.DB.prepare("SELECT title FROM doc_templates WHERE id = ?").bind(id).first();
+  if (!t) fail(404, "no_template", "No template with that id.");
+  await deleteJobFiles(env, "job_id = ?", id);
+  await env.DB.prepare("DELETE FROM doc_templates WHERE id = ?").bind(id).run();
+  await audit(env, actor, "template_deleted", id + " " + t.title.slice(0, 60));
+  return json({ ok: true });
+}
+
 // ------------------------------------------------------------------ Job Portal
 // Government jobs, results, admissions, scholarships and notices, posted by Mehrzad Technologies on
 // /admin and read by every shop (desktop, phone, website). Nothing here needs a new app release:
@@ -1835,6 +1975,7 @@ const MAX_FILES_PER_JOB = 6;
 const JOB_FILE_TYPES = {
   "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
   "application/msword": "doc", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
 };
 // A post with no last date stays up this many days after it was published.
 const NO_DATE_DAYS = 30;
@@ -1898,7 +2039,8 @@ async function publicJob(env, id) {
 
 async function jobFile(env, request, ctx, fileId) {
   // The file must still be on a published post; the bytes may come from Cloudflare's cache.
-  const f = await env.DB.prepare("SELECT f.* FROM job_files f JOIN jobs j ON j.id = f.job_id WHERE f.id = ? AND j.status = 'published'").bind(fileId).first();
+  const f = await env.DB.prepare("SELECT f.* FROM job_files f WHERE f.id = ? AND (EXISTS (SELECT 1 FROM jobs j WHERE j.id = f.job_id AND j.status = 'published') " +
+    "OR EXISTS (SELECT 1 FROM doc_templates t WHERE t.id = f.job_id AND t.status = 'published'))").bind(fileId).first();
   if (!f) fail(404, "no_file", "This form was removed.");
   const cache = typeof caches !== "undefined" ? caches.default : null;
   const key = new Request(new URL(request.url).origin + "/v1/jobs/files/" + fileId);
@@ -1988,7 +2130,8 @@ async function adminDeleteJob(env, request, id) {
 
 async function adminAddJobFile(env, request, jobId) {
   const actor = await adminAuth(env, request);
-  const j = await env.DB.prepare("SELECT id FROM jobs WHERE id = ?").bind(jobId).first();
+  const isTpl = jobId.startsWith("tpl_");
+  const j = await env.DB.prepare(isTpl ? "SELECT id FROM doc_templates WHERE id = ?" : "SELECT id FROM jobs WHERE id = ?").bind(jobId).first();
   if (!j) fail(404, "no_job", "Save the post first.");
   const b = await body(request);
   const mime = String(b.mime || "").toLowerCase();
@@ -1998,6 +2141,7 @@ async function adminAddJobFile(env, request, jobId) {
   const need = Math.ceil(Math.ceil(size / 3) * 4 / PIECE_CHARS);
   const pieces = int(b.pieces, "pieces", 1, 40);
   if (pieces !== need) fail(400, "bad_request", "pieces should be " + need);
+  if (isTpl) await deleteJobFiles(env, "job_id = ?", jobId); // a template has one file: a new upload replaces it
   const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM job_files WHERE job_id = ?").bind(jobId).first();
   if (n && n.n >= MAX_FILES_PER_JOB) fail(409, "too_many_files", "A post can have " + MAX_FILES_PER_JOB + " files. Remove one first.");
   let name = str(b.name, "File name", 100, true).replace(/[\\/:*?"<>|]/g, "_");
@@ -2006,7 +2150,8 @@ async function adminAddJobFile(env, request, jobId) {
   const id = randomId("jf_", 9);
   await env.DB.prepare("INSERT INTO job_files(id, job_id, name, mime, size, pieces, label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(id, jobId, name, mime, size, pieces, str(b.label, "label", 60) || "Application form", nowIso()).run();
-  await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(nowIso(), jobId).run();
+  if (isTpl) await env.DB.prepare("UPDATE doc_templates SET updated_at = ?, kind = ? WHERE id = ?").bind(nowIso(), ext, jobId).run();
+  else await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(nowIso(), jobId).run();
   await audit(env, actor, "job_file_added", jobId + " " + name);
   return json({ file_id: id, pieces, piece_chars: PIECE_CHARS });
 }
@@ -2023,7 +2168,7 @@ async function adminPutPiece(env, request, fileId, n) {
   if (i < f.pieces - 1 && data.length !== PIECE_CHARS) fail(400, "bad_request", "Every piece but the last has " + PIECE_CHARS + " characters.");
   await env.DB.prepare("INSERT OR REPLACE INTO job_file_pieces(file_id, n, data) VALUES (?, ?, ?)").bind(fileId, i, data).run();
   const have = await env.DB.prepare("SELECT COUNT(*) AS n FROM job_file_pieces WHERE file_id = ?").bind(fileId).first();
-  if (have.n >= f.pieces) await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(nowIso(), f.job_id).run();
+  if (have.n >= f.pieces) await env.DB.prepare(f.job_id.startsWith("tpl_") ? "UPDATE doc_templates SET updated_at = ? WHERE id = ?" : "UPDATE jobs SET updated_at = ? WHERE id = ?").bind(nowIso(), f.job_id).run();
   return json({ ok: true, have: have.n, pieces: f.pieces, complete: have.n >= f.pieces });
 }
 
@@ -2060,6 +2205,10 @@ async function route(request, env, url, ctx) {
   if (p === "/v1/licence-keys" && m === "GET") return json({ signing_key_id: keyId(env), keys: trustedKeys(env) });
   if (p === "/v1/plans" && m === "GET") return publicPlans(env);
   if (p === "/v1/jobs" && m === "GET") return publicJobs(env);
+  if (p === "/v1/templates" && m === "GET") return publicTemplates(env);
+  if (p === "/v1/admin/templates" && m === "GET") return adminTemplates(env, request);
+  if (p === "/v1/admin/templates" && m === "POST") return adminSaveTemplate(env, request);
+  if ((x = /^\/v1\/admin\/templates\/([A-Za-z0-9_-]+)\/delete$/.exec(p)) && m === "POST") return adminDeleteTemplate(env, request, x[1]);
   if (p === "/v1/app/latest" && m === "GET") return appLatest(env);
   if (p === "/v1/admin/app-release" && m === "POST") return adminSaveRelease(env, request);
   if (p === "/v1/reports/crash" && m === "POST") return appReport(env, request, "crash");
@@ -2110,6 +2259,10 @@ async function route(request, env, url, ctx) {
   if (p === "/v1/desktop/setup" && m === "GET") return desktopSetupGet(env, request, url);
   if (p === "/v1/desktop/shop-day" && m === "GET") return desktopShopDay(env, request, url);
   if (p === "/v1/desktop/setup" && m === "POST") return desktopSetupPush(env, request);
+  if (p === "/v1/desktop/commands" && m === "GET") return desktopCommands(env, request);
+  if ((x = /^\/v1\/desktop\/commands\/(\d+)\/done$/.exec(p)) && m === "POST") return desktopCommandDone(env, request, x[1]);
+  if ((x = /^\/v1\/owner\/shops\/([A-Za-z0-9-]+)\/setup$/.exec(p)) && (m === "GET" || m === "POST")) return ownerSetup(env, request, x[1], url);
+  if ((x = /^\/v1\/owner\/shops\/([A-Za-z0-9-]+)\/collect$/.exec(p)) && m === "POST") return ownerCollect(env, request, x[1]);
   if (p === "/v1/admin/shops" && m === "POST") return adminUpsertShop(env, request);
   if (p === "/v1/admin/shops" && m === "GET") return adminListShops(env, request);
   if (p === "/v1/admin/licences" && m === "POST") return adminCreateLicence(env, request);
@@ -2134,6 +2287,7 @@ async function cleanup(env) {
   await deleteJobFiles(env, "job_id IN (SELECT id FROM jobs WHERE COALESCE(last_date, published_on, substr(created_at, 1, 10)) < ?)", old);
   await env.DB.prepare("DELETE FROM jobs WHERE COALESCE(last_date, published_on, substr(created_at, 1, 10)) < ?").bind(old).run();
   await env.DB.prepare("DELETE FROM app_reports WHERE at < ?").bind(new Date(Date.now() - 180 * 86400000).toISOString()).run();
+  await env.DB.prepare("DELETE FROM shop_commands WHERE created_at < ?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
   await deleteJobFiles(env, "created_at < ? AND (SELECT COUNT(*) FROM job_file_pieces p WHERE p.file_id = job_files.id) < pieces",
     new Date(Date.now() - 2 * 86400000).toISOString());
 }

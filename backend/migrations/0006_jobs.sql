@@ -89,3 +89,37 @@ CREATE TABLE IF NOT EXISTS app_reports (
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','seen','done'))
 );
 CREATE INDEX IF NOT EXISTS app_reports_kind ON app_reports(kind, id);
+
+-- The counter phone asks a PC to record a payment on one of its tokens; the PC picks it up and reports back.
+CREATE TABLE IF NOT EXISTS shop_commands (
+  id INTEGER PRIMARY KEY,
+  shop_id TEXT NOT NULL,
+  pc TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  created_by TEXT NOT NULL DEFAULT '',
+  done_at TEXT,
+  ok INTEGER NOT NULL DEFAULT 0,
+  result TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS shop_commands_pc ON shop_commands(shop_id, pc, done_at);
+
+-- Word and Excel templates and public government forms, managed on /admin; the file sits in job_files
+-- under the template's id. Shops download published ones.
+CREATE TABLE IF NOT EXISTS doc_templates (
+  id TEXT PRIMARY KEY,
+  folder TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'docx',
+  layout TEXT NOT NULL DEFAULT 'a4',
+  tags TEXT NOT NULL DEFAULT '',
+  source_name TEXT NOT NULL DEFAULT '',
+  source_url TEXT NOT NULL DEFAULT '',
+  checked_on TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

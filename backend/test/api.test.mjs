@@ -650,8 +650,12 @@ test("one shop setup for all PCs, jobs from every PC on every PC", async () => {
   r = await call("GET", "/v1/desktop/setup?since=0", { token: b });
   assert.equal(r.data.items[0].value[0].price, 10);
   assert.equal(r.data.items[0].by, "Two Counter Copy Main PC");
-  // Both change it offline from rev1: the first to reach the server wins, the second is told.
-  r = await call("POST", "/v1/desktop/setup", { token: b, body: { changes: [{ key: "rate_list", value: [{ code: "bw", price: 12 }], base_rev: rev1 }] } });
+  // Only the Main PC changes the shop's rates.
+  r = await call("POST", "/v1/desktop/setup", { token: b, body: { changes: [{ key: "rate_list", value: [{ code: "bw", price: 99 }], base_rev: rev1 }] } });
+  assert.equal(r.status, 403);
+  assert.equal(r.data.error.code, "main_pc_only");
+  // A change made from an older copy loses to the newer one, and the PC is told.
+  r = await call("POST", "/v1/desktop/setup", { token: a, body: { changes: [{ key: "rate_list", value: [{ code: "bw", price: 12 }], base_rev: rev1 }] } });
   assert.equal(r.data.results[0].applied, true);
   r = await call("POST", "/v1/desktop/setup", { token: a, body: { since: rev1, changes: [{ key: "rate_list", value: [{ code: "bw", price: 15 }], base_rev: rev1 }] } });
   assert.equal(r.data.results[0].applied, false);
@@ -708,4 +712,66 @@ test("support: app update notice, crash report and feedback with a screenshot re
   assert.equal(Buffer.from((await call("GET", "/v1/admin/reports/" + fb.id + "/screenshot", { token: ADMIN })).data.jpeg_base64, "base64").toString(), "fakejpeg");
   assert.equal((await call("GET", "/v1/admin/reports?kind=crash", { token: ADMIN })).data.reports[0].message, "ZeroDivisionError");
   assert.equal((await call("GET", "/v1/admin/reports?kind=crash")).status, 401);
+});
+
+test("counter phone: owner edits the rate list for every PC and collects a PC's bill", async () => {
+  let r = await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "c-1", email: "counter@example.com", name: "Counter Owner" }), device_name: "Counter phone" } });
+  const tok = r.data.token;
+  r = await call("POST", "/v1/owner/shops", { token: tok, body: { name: "Counter Copy", city: "Larkana", area_type: "town", phone: "0300 7654321" } });
+  const shopId = r.data.shop.id;
+  const key = (await call("POST", "/v1/owner/shops/" + shopId + "/trial", { token: tok, body: {} })).data.activation_key;
+  r = await call("POST", "/v1/desktop/activate", { headers: { "cf-connecting-ip": "10.9.0.1" }, body: { activation_key: key, machine_code: "CNTR-CNTR-CNTR-CNT1", device_name: "PC" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const pcKey = r.data.device_key;
+  // The phone sets the rates; the PC takes them.
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/setup", { token: tok, body: { changes: [{ key: "rate_list", value: [{ code: "bw_copy", price: 5 }, { code: "bw_copy.premium", price: 10 }], base_rev: 0 }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.results[0].applied, true);
+  assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/setup", { token: tok, body: { changes: [{ key: "cert_header", value: {}, base_rev: 0 }] } })).status, 400);
+  r = await call("GET", "/v1/desktop/setup?since=0", { token: pcKey });
+  assert.equal(r.data.items[0].value[1].price, 10);
+  assert.equal(r.data.items[0].by, "Counter phone");
+  // A job on the PC shows on the phone; the phone collects it; the PC records it.
+  const today = (await call("GET", "/v1/health")).data.today;
+  await call("POST", "/v1/desktop/sync", { token: pcKey, body: { days: [{ day: today, totals: { jobs: 1 }, tokens: [{ token_no: 7, time: "11:00", services: "B&W copy ×10", total: 50, paid: 0, status: "ready", pages: 10, pay: "", staff: "Asif" }] }] } });
+  r = await call("GET", "/v1/owner/shops/" + shopId + "/snapshot", { token: tok });
+  const t = r.data.tokens.find((x) => x.token_no === 7);
+  assert.equal(t.staff, "Asif");
+  assert.equal(t.pc_name, "Counter Copy");
+  assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/collect", { token: tok, body: { pc: t.pc, token_no: 99, method: "cash", amount: 50 } })).status, 404);
+  assert.equal((await call("POST", "/v1/owner/shops/" + shopId + "/collect", { token: tok, body: { pc: t.pc, token_no: 7, method: "udhaar", amount: 50 } })).status, 400);
+  r = await call("POST", "/v1/owner/shops/" + shopId + "/collect", { token: tok, body: { pc: t.pc, token_no: 7, method: "cash", amount: 50 } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await call("GET", "/v1/desktop/commands", { token: pcKey });
+  assert.equal(r.data.commands.length, 1);
+  assert.equal(r.data.commands[0].token_no, 7);
+  assert.equal(r.data.commands[0].amount, 50);
+  assert.equal((await call("POST", "/v1/desktop/commands/" + r.data.commands[0].id + "/done", { token: pcKey, body: { ok: true, message: "Rs 50 cash on token 7" } })).status, 200);
+  assert.equal((await call("GET", "/v1/desktop/commands", { token: pcKey })).data.commands.length, 0);
+  r = await call("GET", "/v1/owner/shops/" + shopId + "/snapshot", { token: tok });
+  assert.equal(r.data.collections[0].state, "recorded");
+});
+
+test("template library: admin adds a template with its file and source; shops list and download it", async () => {
+  let r = await call("POST", "/v1/admin/templates", { token: ADMIN, body: { folder: "Government forms", title: "Domicile application (sample)", layout: "a4",
+    source_name: "Sample office", source_url: "https://example.gov.pk/forms", checked_on: "2026-12-26", status: "published" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const id = r.data.template.id;
+  assert.equal((await call("GET", "/v1/templates")).data.templates.length, 0); // no file yet
+  const bytes = Buffer.from("PK\u0003\u0004 fake docx bytes");
+  const b64 = bytes.toString("base64");
+  r = await call("POST", "/v1/admin/jobs/" + id + "/files", { token: ADMIN, body: { name: "domicile.docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: bytes.length, pieces: 1 } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const piece = await fetch(base + "/v1/admin/job-files/" + r.data.file_id + "/pieces/0", { method: "POST", headers: { authorization: "Bearer " + ADMIN, "content-type": "text/plain" }, body: b64 });
+  assert.equal(piece.status, 200);
+  r = await call("GET", "/v1/templates");
+  const t = r.data.templates.find((x) => x.id === id);
+  assert.equal(t.kind, "docx");
+  assert.equal(t.source_name, "Sample office");
+  assert.equal(t.checked_on, "2026-12-26");
+  const dl = await fetch(base + t.url);
+  assert.equal(Buffer.from(await dl.arrayBuffer()).toString(), bytes.toString());
+  assert.equal((await call("POST", "/v1/admin/templates", { token: ADMIN, body: { id, folder: "Government forms", title: "Domicile application (sample)", status: "draft" } })).status, 200);
+  assert.equal((await call("GET", "/v1/templates")).data.templates.length, 0);
+  assert.equal((await call("POST", "/v1/admin/templates/" + id + "/delete", { token: ADMIN, body: {} })).status, 200);
 });
