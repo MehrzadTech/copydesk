@@ -39,6 +39,7 @@ import { site } from '../data/site';
           <button type="button" data-tab="clients">Clients</button>
           <button type="button" data-tab="keys">Issue a key</button>
           <button type="button" data-tab="keylog">Key log</button>
+          <button type="button" data-tab="jobs">Jobs portal</button>
           <button type="button" data-tab="plans">Prices and rules</button>
           <button type="button" data-tab="log">Activity</button>
         </div>
@@ -89,6 +90,48 @@ import { site } from '../data/site';
         </div>
 
         <div data-pane="keylog" hidden style="margin-top:16px"><div id="keylog"></div></div>
+
+        <div data-pane="jobs" hidden style="margin-top:16px">
+          <div class="card">
+            <h3 style="margin-top:0" id="jb-head">Post a job, result or notice</h3>
+            <p class="muted small">Published posts show at once on every shop's CopyDesk (PC and phone) and on copydesk.mehrzad.pk/jobs. They hide by themselves after the last date (posts with no last date stay 30 days).</p>
+            <form id="job-form" class="ad-grid">
+              <input type="hidden" id="jb-id" />
+              <div class="field"><label for="jb-kind">Type</label><select id="jb-kind"><option value="job">Job</option><option value="admission">Admission</option><option value="scholarship">Scholarship</option><option value="result">Result</option><option value="admit_card">Admit card</option><option value="notice">Notice</option></select></div>
+              <div class="field" style="grid-column: span 2"><label for="jb-title">Title</label><input id="jb-title" maxlength="160" required placeholder="Junior Clerk (BPS-11), 25 posts" /></div>
+              <div class="field"><label for="jb-dept">Department</label><input id="jb-dept" maxlength="120" /></div>
+              <div class="field"><label for="jb-test">Test by</label><input id="jb-test" maxlength="40" list="jb-tests" placeholder="SPSC, PPSC, NTS…" />
+                <datalist id="jb-tests"><option>FPSC</option><option>PPSC</option><option>SPSC</option><option>KPPSC</option><option>BPSC</option><option>NTS</option><option>OTS</option><option>PTS</option><option>ETEA</option><option>BTS</option><option>STS</option><option>Department</option></datalist></div>
+              <div class="field"><label for="jb-prov">Province</label><select id="jb-prov"></select></div>
+              <div class="field"><label for="jb-dist">District / city</label><input id="jb-dist" maxlength="60" /></div>
+              <div class="field"><label for="jb-posts">Posts</label><input id="jb-posts" type="number" min="0" /></div>
+              <div class="field"><label for="jb-last">Last date</label><input id="jb-last" type="date" /></div>
+              <div class="field"><label for="jb-age">Age limit</label><input id="jb-age" maxlength="80" placeholder="18 to 30 years" /></div>
+              <div class="field"><label for="jb-fee">Fee</label><input id="jb-fee" maxlength="120" placeholder="Rs 500 (challan)" /></div>
+              <div class="field" style="grid-column: span 2"><label for="jb-qual">Qualification / who can apply</label><textarea id="jb-qual" rows="2" maxlength="800"></textarea></div>
+              <div class="field" style="grid-column: span 2"><label for="jb-how">How to apply</label><textarea id="jb-how" rows="2" maxlength="1500"></textarea></div>
+              <div class="field" style="grid-column: span 2"><label for="jb-url">Official link (advert or apply page)</label><input id="jb-url" type="url" maxlength="400" placeholder="https://" /></div>
+              <div class="field"><label for="jb-status">Show to shops?</label><select id="jb-status"><option value="published">Yes, publish</option><option value="draft">No, keep as draft</option></select></div>
+              <div class="field"><button class="btn btn-primary" type="submit" id="jb-save">Save post</button> <button class="btn btn-ghost" type="button" id="jb-new">New post</button></div>
+            </form>
+            <div id="jb-files" hidden style="margin-top:12px">
+              <h3>Forms and adverts for this post</h3>
+              <p class="muted small">PDF, JPG, PNG or Word, up to 6 MB each. Shops open and print these from CopyDesk.</p>
+              <div id="jb-file-list"></div>
+              <div class="ad-grid" style="margin-top:8px">
+                <div class="field"><label for="jb-flabel">What is it</label><input id="jb-flabel" maxlength="60" value="Application form" list="jb-flabels" />
+                  <datalist id="jb-flabels"><option>Application form</option><option>Advertisement</option><option>Challan form</option><option>Affidavit</option><option>Result list</option></datalist></div>
+                <div class="field"><label for="jb-file">File</label><input id="jb-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,application/pdf,image/*" /></div>
+                <div class="field"><button class="btn btn-primary" type="button" id="jb-upload">Upload</button></div>
+              </div>
+              <div class="small muted" id="jb-progress"></div>
+            </div>
+          </div>
+          <div class="card" style="margin-top:16px">
+            <h3 style="margin-top:0">All posts</h3>
+            <div id="jb-list"></div>
+          </div>
+        </div>
 
         <div data-pane="plans" hidden style="margin-top:16px">
           <div class="card">
@@ -217,7 +260,7 @@ import { site } from '../data/site';
   function tab(name) {
     document.querySelectorAll('.ad-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     document.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== name; });
-    ({ orders: loadOrders, clients: () => loadClients(), keys: loadShopsForKeys, keylog: loadKeyLog, plans: loadPlans, log: loadOverview })[name]();
+    ({ orders: loadOrders, clients: () => loadClients(), keys: loadShopsForKeys, keylog: loadKeyLog, jobs: loadJobs, plans: loadPlans, log: loadOverview })[name]();
   }
   document.querySelectorAll('.ad-tabs button').forEach((b) => b.addEventListener('click', () => tab(b.dataset.tab)));
 
@@ -477,4 +520,109 @@ import { site } from '../data/site';
 
   googleButton();
   start();
+
+  // ---------------------------------------------------------------- jobs portal
+  const JKIND = { job: 'Job', admission: 'Admission', scholarship: 'Scholarship', result: 'Result', admit_card: 'Admit card', notice: 'Notice' };
+  let jobsData = null;
+  const jf = { id: 'jb-id', kind: 'jb-kind', title: 'jb-title', department: 'jb-dept', test_body: 'jb-test', province: 'jb-prov', district: 'jb-dist',
+    posts: 'jb-posts', last_date: 'jb-last', age_limit: 'jb-age', fee: 'jb-fee', qualification: 'jb-qual', how_to_apply: 'jb-how', official_url: 'jb-url', status: 'jb-status' };
+
+  function fillJob(j) {
+    for (const [k, id] of Object.entries(jf)) $(id).value = j && j[k] !== null && j[k] !== undefined ? j[k] : (k === 'province' ? 'All Pakistan' : k === 'kind' ? 'job' : k === 'status' ? 'published' : '');
+    $('jb-head').textContent = j ? 'Edit: ' + j.title : 'Post a job, result or notice';
+    $('jb-files').hidden = !j;
+    renderFiles(j);
+  }
+
+  function renderFiles(j) {
+    const box = $('jb-file-list');
+    box.textContent = '';
+    if (!j) return;
+    if (!j.files.length) { box.append(el('p', { class: 'small muted' }, 'No files yet.')); return; }
+    box.append(table(['File', 'What', 'Size', ''], j.files.map((f) => el('tr', null,
+      el('td', null, f.complete ? el('a', { href: API + f.url, target: '_blank', rel: 'noopener' }, f.name) : f.name + ' (upload not finished)'),
+      el('td', null, f.label), el('td', null, Math.round(f.size / 1024) + ' KB'),
+      el('td', null, btn('Remove', async (b) => {
+        if (!confirm('Remove ' + f.name + '?')) return;
+        b.disabled = true;
+        try { await api('POST', '/v1/admin/job-files/' + f.id + '/delete', {}); await loadJobs(j.id); } catch (e) { msg(e.message); b.disabled = false; }
+      }))))));
+  }
+
+  async function loadJobs(keepId) {
+    jobsData = await api('GET', '/v1/admin/jobs');
+    const sel = $('jb-prov');
+    if (!sel.options.length) for (const p of jobsData.provinces) sel.append(el('option', { value: p }, p));
+    const box = $('jb-list');
+    box.textContent = '';
+    const today = new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
+    if (!jobsData.jobs.length) box.append(el('p', { class: 'muted' }, 'No posts yet.'));
+    else box.append(table(['Type', 'Title', 'Province', 'Last date', 'Shown', 'Files', ''], jobsData.jobs.map((j) => {
+      const live = j.status === 'published' && (j.days_left === null || j.days_left >= 0);
+      return el('tr', null, el('td', null, JKIND[j.kind] || j.kind), el('td', null, j.title, el('div', { class: 'small muted' }, [j.department, j.test_body].filter(Boolean).join(' · '))),
+        el('td', null, j.province + (j.district ? ', ' + j.district : '')), el('td', null, j.last_date || '—'),
+        el('td', null, el('span', { class: 'ad-pill ' + (live ? 'ok' : j.status === 'draft' ? '' : 'bad') }, live ? 'Live' : j.status === 'draft' ? 'Draft' : 'Ended')),
+        el('td', null, String(j.files.length)),
+        el('td', null, btn('Edit', () => { fillJob(j); $('jb-head').scrollIntoView({ behavior: 'smooth' }); }), ' ',
+          btn('Delete', async (b) => {
+            if (!confirm('Delete "' + j.title + '" and its files? Shops stop seeing it.')) return;
+            b.disabled = true;
+            try { await api('POST', '/v1/admin/jobs/' + j.id + '/delete', {}); if ($('jb-id').value === j.id) fillJob(null); await loadJobs(); } catch (e) { msg(e.message); b.disabled = false; }
+          })));
+    })));
+    if (keepId) fillJob(jobsData.jobs.find((j) => j.id === keepId) || null);
+    else if (!$('jb-id').value) fillJob(null);
+  }
+
+  $('job-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const body = {};
+    for (const [k, id] of Object.entries(jf)) body[k] = $(id).value.trim();
+    if (!body.id) delete body.id;
+    if (!body.last_date) body.last_date = null;
+    $('jb-save').disabled = true;
+    try {
+      const r = await api('POST', '/v1/admin/jobs', body);
+      msg((body.status === 'published' ? 'Published: ' : 'Saved as a draft: ') + r.job.title + '. Add the form below if there is one.', true);
+      await loadJobs(r.job.id);
+    } catch (e) { msg(e.message); }
+    $('jb-save').disabled = false;
+  });
+  $('jb-new').addEventListener('click', () => fillJob(null));
+
+  $('jb-upload').addEventListener('click', async () => {
+    const id = $('jb-id').value;
+    const file = $('jb-file').files[0];
+    if (!id || !file) { msg('Save the post first, then pick a file.'); return; }
+    const maxMb = (jobsData && jobsData.max_file_mb) || 6;
+    if (file.size > maxMb * 1048576) { msg('This file is ' + (file.size / 1048576).toFixed(1) + ' MB. Files can be up to ' + maxMb + ' MB: make the PDF smaller, or put the official link instead.'); return; }
+    const mime = file.type || ({ pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })[(file.name.split('.').pop() || '').toLowerCase()] || '';
+    $('jb-upload').disabled = true;
+    try {
+      const b64 = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+        fr.onerror = () => reject(new Error('The file could not be read.'));
+        fr.readAsDataURL(file);
+      });
+      const size = (jobsData && jobsData.piece_chars) || 500000;
+      const pieces = Math.max(1, Math.ceil(b64.length / size));
+      const made = await api('POST', '/v1/admin/jobs/' + id + '/files', { name: file.name, mime, size: file.size, pieces, label: $('jb-flabel').value.trim() });
+      for (let i = 0; i < pieces; i++) {
+        $('jb-progress').textContent = 'Uploading ' + file.name + ': ' + Math.round((i / pieces) * 100) + '%';
+        let ok = false;
+        for (let t = 0; t < 3 && !ok; t++) {
+          const r = await fetch(API + '/v1/admin/job-files/' + made.file_id + '/pieces/' + i, { method: 'POST',
+            headers: { 'content-type': 'text/plain', authorization: 'Bearer ' + localStorage.getItem(KEY) }, body: b64.slice(i * size, (i + 1) * size) }).catch(() => null);
+          ok = !!(r && r.ok);
+        }
+        if (!ok) throw new Error('The upload stopped at ' + Math.round((i / pieces) * 100) + '%. Check the internet and upload the file again.');
+      }
+      $('jb-progress').textContent = 'Uploaded ' + file.name + '.';
+      $('jb-file').value = '';
+      await loadJobs(id);
+    } catch (e) { msg(e.message); $('jb-progress').textContent = ''; }
+    $('jb-upload').disabled = false;
+  });
 </script>

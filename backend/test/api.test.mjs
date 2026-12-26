@@ -664,12 +664,15 @@ test("one shop setup for all PCs, jobs from every PC on every PC", async () => {
   assert.equal((await call("POST", "/v1/desktop/sync", { token: a, body: { days: [{ day: today, totals: { jobs: 1, cash_in: 20 }, tokens: [tok(1, 20)] }] } })).status, 200);
   assert.equal((await call("POST", "/v1/desktop/sync", { token: b, body: { days: [{ day: today, totals: { jobs: 2, cash_in: 50 }, tokens: [tok(1, 30), tok(2, 20)] }] } })).status, 200);
   // Only the changed job comes next time; the others stay.
-  assert.equal((await call("POST", "/v1/desktop/sync", { token: b, body: { days: [{ day: today, totals: { jobs: 2, cash_in: 60 }, tokens_mode: "upsert", tokens: [tok(2, 30)] }] } })).status, 200);
+  assert.equal((await call("POST", "/v1/desktop/sync", { token: b, body: { days: [{ day: today, totals: { jobs: 2, cash_in: 60, pages: 14, stock: [{ name: "A4 paper", left: 1, unit: "ream" }] }, tokens_mode: "upsert", tokens: [tok(2, 30)] }] } })).status, 200);
   r = await call("GET", "/v1/desktop/shop-day", { token: a });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.tokens.length, 3);
   assert.equal(r.data.pcs.length, 2);
-  assert.ok(r.data.pcs.find((p) => p.name === "Two Counter Copy PC-2").cash_in === 60);
+  const pc2 = r.data.pcs.find((p) => p.name === "Two Counter Copy PC-2");
+  assert.equal(pc2.cash_in, 60);
+  assert.equal(pc2.pages, 14);
+  assert.equal(pc2.stock_low[0].name, "A4 paper");
   const mine = r.data.tokens.filter((t) => t.this_pc);
   assert.equal(mine.length, 1);
   assert.equal(r.data.tokens.find((t) => t.pc_name === "Two Counter Copy PC-2" && t.token_no === 2).total, 30);

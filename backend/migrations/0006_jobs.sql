@@ -3,7 +3,7 @@
 -- forms are kept as base64 text in pieces (D1 hands BLOBs back as number arrays, which is slow).
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL DEFAULT 'job' CHECK (kind IN ('job','result','admission','scholarship','notice')),
+  kind TEXT NOT NULL DEFAULT 'job' CHECK (kind IN ('job','result','admit_card','admission','scholarship','notice')),
   title TEXT NOT NULL,
   department TEXT NOT NULL DEFAULT '',
   test_body TEXT NOT NULL DEFAULT '',
@@ -64,3 +64,7 @@ ALTER TABLE token_lines ADD COLUMN customer TEXT NOT NULL DEFAULT '';
 -- "<Shop> Main PC" and the others "<Shop> PC-2", "PC-3" and so on.
 ALTER TABLE licence_pcs ADD COLUMN pc_no INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE licence_pcs ADD COLUMN pc_name TEXT NOT NULL DEFAULT '';
+
+-- Day report for the owner's phone: pages printed and stock running low, per PC.
+ALTER TABLE daily_totals ADD COLUMN pages INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE daily_totals ADD COLUMN stock TEXT NOT NULL DEFAULT '';

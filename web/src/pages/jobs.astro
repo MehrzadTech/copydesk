@@ -1,0 +1,115 @@
+---
+import Base from '../layouts/Base.astro';
+import { site } from '../data/site';
+---
+<Base title="Government jobs, results and admissions" description="New government jobs in Pakistan with their application forms, closing dates and official links, plus results, admissions and scholarships. Updated by Mehrzad Technologies for photostate shops and applicants.">
+  <section class="section alt">
+    <div class="wrap">
+      <span class="eyebrow">Jobs portal</span>
+      <h1>Government jobs, results and forms</h1>
+      <p class="lead">New government jobs with their last dates, official links and application forms to print. Board results, admit cards, admissions and scholarships too. The same list shows inside CopyDesk at every shop.</p>
+      <p class="muted small">Always check the official advertisement before you apply. Mehrzad Technologies shares these posts to help; the department's own notice is final.</p>
+    </div>
+  </section>
+  <section class="section">
+    <div class="wrap">
+      <div class="jb-bar">
+        <input id="jb-q" type="search" placeholder="Search post, department, city…" aria-label="Search" />
+        <select id="jb-kind" aria-label="Type"><option value="">All types</option><option value="job">Jobs</option><option value="admission">Admissions</option><option value="scholarship">Scholarships</option><option value="result">Results</option><option value="admit_card">Admit cards</option><option value="notice">Notices</option></select>
+        <select id="jb-prov" aria-label="Province"><option value="">All provinces</option></select>
+        <label class="small"><input id="jb-soon" type="checkbox" /> Closing in 7 days</label>
+      </div>
+      <p class="muted small" id="jb-count">Loading…</p>
+      <div id="jb-list" class="jb-list"></div>
+    </div>
+  </section>
+</Base>
+
+<style is:global>
+  .jb-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .jb-bar input[type=search] { flex: 1 1 260px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+  .jb-bar select { padding: 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff; }
+  .jb-list { display: grid; gap: 14px; }
+  .jb-card h3 { margin: 4px 0 6px; font-size: 1.1rem; }
+  .jb-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.92rem; color: var(--muted, #5b6478); }
+  .jb-tag { display: inline-block; font-size: 0.78rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--pri-light); color: var(--pri); margin-right: 6px; }
+  .jb-tag.soon { background: #fff2d9; color: #8a5300; }
+  .jb-tag.new { background: #e2f6ea; color: #17663a; }
+  .jb-card dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0; font-size: 0.95rem; }
+  .jb-card dt { color: var(--muted, #5b6478); }
+  .jb-card dd { margin: 0; white-space: pre-line; }
+  .jb-card .btn-row { margin-top: 10px; gap: 8px; }
+  .jb-card .btn { padding: 8px 12px; font-size: 0.92rem; }
+  .jb-card:target { outline: 3px solid var(--pri); }
+</style>
+
+<script define:vars={{ API: site.api, SITE: site.url }}>
+  const $ = (id) => document.getElementById(id);
+  const KIND = { job: 'Job', admission: 'Admission', scholarship: 'Scholarship', result: 'Result', admit_card: 'Admit card', notice: 'Notice' };
+  let jobs = [];
+  function el(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) { if (k === 'class') e.className = v; else e.setAttribute(k, v); }
+    for (const k of kids) if (k !== null && k !== undefined && k !== false && k !== '') e.append(k instanceof Node ? k : String(k));
+    return e;
+  }
+  const kb = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+  function dayText(j) {
+    if (j.days_left === null || j.days_left === undefined) return '';
+    if (j.kind === 'result' || j.kind === 'notice' || j.kind === 'admit_card') return '';
+    if (j.days_left === 0) return 'Last day today';
+    if (j.days_left === 1) return 'Last day tomorrow';
+    return j.days_left + ' days left';
+  }
+  function share(j) {
+    const lines = [KIND[j.kind] + ': ' + j.title];
+    if (j.department) lines.push(j.department);
+    if (j.last_date) lines.push('Last date: ' + j.last_date);
+    lines.push(SITE + '/jobs/#' + j.id);
+    return 'https://wa.me/?text=' + encodeURIComponent(lines.join('\n'));
+  }
+  function card(j) {
+    const c = el('article', { class: 'card jb-card', id: j.id });
+    const soon = dayText(j);
+    c.append(el('div', null, el('span', { class: 'jb-tag' }, KIND[j.kind] || j.kind), j.is_new ? el('span', { class: 'jb-tag new' }, 'New') : '',
+      soon ? el('span', { class: 'jb-tag' + (j.days_left <= 3 ? ' soon' : '') }, soon) : ''));
+    c.append(el('h3', null, j.title));
+    c.append(el('div', { class: 'jb-meta' }, j.department ? el('span', null, j.department) : '', j.test_body ? el('span', null, 'Test: ' + j.test_body) : '',
+      el('span', null, j.province + (j.district ? ', ' + j.district : '')), j.posts ? el('span', null, j.posts + ' posts') : ''));
+    const dl = el('dl');
+    for (const [k, label] of [['last_date', 'Last date'], ['qualification', 'Who can apply'], ['age_limit', 'Age'], ['fee', 'Fee'], ['how_to_apply', 'How to apply']]) {
+      if (j[k]) dl.append(el('dt', null, label), el('dd', null, j[k]));
+    }
+    if (dl.childNodes.length) c.append(dl);
+    const row = el('div', { class: 'btn-row' });
+    for (const f of j.files) row.append(el('a', { class: 'btn btn-primary', href: API + f.url, target: '_blank', rel: 'noopener' }, f.label + ' (' + kb(f.size) + ')'));
+    if (j.official_url) row.append(el('a', { class: 'btn btn-ghost', href: j.official_url, target: '_blank', rel: 'noopener nofollow' }, 'Official page'));
+    row.append(el('a', { class: 'btn btn-ghost', href: share(j), target: '_blank', rel: 'noopener' }, 'Share on WhatsApp'));
+    c.append(row);
+    return c;
+  }
+  function render() {
+    const q = $('jb-q').value.trim().toLowerCase();
+    const kind = $('jb-kind').value, prov = $('jb-prov').value, soon = $('jb-soon').checked;
+    const list = jobs.filter((j) => (!kind || j.kind === kind) && (!prov || j.province === prov || j.province === 'All Pakistan')
+      && (!soon || (j.days_left !== null && j.days_left <= 7 && (j.kind === 'job' || j.kind === 'admission' || j.kind === 'scholarship')))
+      && (!q || [j.title, j.department, j.test_body, j.province, j.district, j.qualification].join(' ').toLowerCase().includes(q)));
+    $('jb-list').textContent = '';
+    for (const j of list) $('jb-list').append(card(j));
+    $('jb-count').textContent = list.length ? list.length + ' of ' + jobs.length + ' posts' : (jobs.length ? 'Nothing matches. Clear the search or filters.' : 'No posts right now. New jobs are added here as they are announced.');
+  }
+  async function load() {
+    try {
+      const r = await fetch(API + '/v1/jobs');
+      const d = await r.json();
+      jobs = d.jobs || [];
+      for (const p of d.provinces || []) if (p !== 'All Pakistan') $('jb-prov').append(el('option', { value: p }, p));
+      render();
+      if (location.hash) { const t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }
+    } catch (e) {
+      $('jb-count').textContent = 'The jobs list could not load. Check the internet and refresh the page.';
+    }
+  }
+  for (const id of ['jb-q', 'jb-kind', 'jb-prov', 'jb-soon']) $(id).addEventListener('input', render);
+  load();
+</script>

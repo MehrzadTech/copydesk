@@ -876,7 +876,7 @@ async function ownerSnapshot(env, request, shopId, url) {
     db.prepare("SELECT COUNT(*) AS pcs, SUM(jobs) AS jobs, SUM(delivered) AS delivered, SUM(billed) AS billed, SUM(opening) AS opening, " +
       "SUM(cash_in) AS cash_in, SUM(cash_out) AS cash_out, SUM(digital_in) AS digital_in, SUM(new_udhaar) AS new_udhaar, " +
       "SUM(udhaar_received) AS udhaar_received, SUM(udhaar_total) AS udhaar_total, MIN(closed) AS closed, SUM(counted) AS counted, " +
-      "MAX(updated_at) AS updated_at FROM daily_totals WHERE shop_id = ? AND day = ?").bind(shop.id, day),
+      "MAX(updated_at) AS updated_at, SUM(pages) AS pages FROM daily_totals WHERE shop_id = ? AND day = ?").bind(shop.id, day),
     db.prepare("SELECT SUM(d.udhaar_total) AS udhaar_total, MAX(d.updated_at) AS updated_at FROM daily_totals d WHERE d.shop_id = ? " +
       "AND d.day = (SELECT MAX(day) FROM daily_totals x WHERE x.shop_id = d.shop_id AND x.pc = d.pc)").bind(shop.id),
     db.prepare("SELECT token_no, time, services, total, paid, status, pc, pages, pay, customer FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time, token_no").bind(shop.id, day),
@@ -884,7 +884,7 @@ async function ownerSnapshot(env, request, shopId, url) {
     db.prepare("SELECT id, plan, valid_until, grace_days, status, last_checkin_at, seats FROM licences WHERE shop_id = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1").bind(shop.id),
     db.prepare("SELECT id, kind, name, last_seen FROM devices WHERE shop_id = ? AND removed_at IS NULL ORDER BY kind, name").bind(shop.id),
     db.prepare("SELECT id, device_name, last_used_at FROM sessions WHERE account_id = ? AND expires_at > ? ORDER BY last_used_at DESC LIMIT 5").bind(s.account_id, nowIso()),
-    db.prepare("SELECT d.pc, d.jobs, d.delivered, d.billed, d.cash_in, d.cash_out, d.digital_in, d.new_udhaar, d.closed, d.updated_at, " +
+    db.prepare("SELECT d.pc, d.jobs, d.delivered, d.billed, d.cash_in, d.cash_out, d.digital_in, d.new_udhaar, d.closed, d.counted, d.updated_at, d.pages, d.stock, " +
       "(SELECT v.name FROM devices v WHERE v.shop_id = d.shop_id AND v.kind = 'desktop' AND substr(v.machine_hash, 1, 16) = d.pc ORDER BY v.last_seen DESC LIMIT 1) AS name " +
       "FROM daily_totals d WHERE d.shop_id = ? AND d.day = ? ORDER BY d.pc").bind(shop.id, day),
   ]);
@@ -893,7 +893,7 @@ async function ownerSnapshot(env, request, shopId, url) {
   const totals = t ? {
     jobs: t.jobs, delivered: t.delivered, billed: t.billed, opening: t.opening, cash_in: t.cash_in, cash_out: t.cash_out,
     digital_in: t.digital_in, new_udhaar: t.new_udhaar, udhaar_received: t.udhaar_received, udhaar_total: t.udhaar_total,
-    closed: !!t.closed, counted: t.counted, pcs: t.pcs,
+    closed: !!t.closed, counted: t.counted, pcs: t.pcs, pages: t.pages || 0,
   } : {
     jobs: 0, delivered: 0, billed: 0, opening: 0, cash_in: 0, cash_out: 0, digital_in: 0, new_udhaar: 0, udhaar_received: 0,
     udhaar_total: last ? last.udhaar_total : 0, closed: false, counted: null,
@@ -914,7 +914,8 @@ async function ownerSnapshot(env, request, shopId, url) {
       state: licenceState(l.valid_until, l.grace_days, l.status), last_checkin_at: l.last_checkin_at } : null,
     devices: devs,
     per_pc: perPc.results.map((x, i) => ({ pc: x.pc, name: x.name || ("PC " + (i + 1)), jobs: x.jobs, delivered: x.delivered, billed: x.billed,
-      cash_in: x.cash_in, cash_out: x.cash_out, digital_in: x.digital_in, new_udhaar: x.new_udhaar, closed: !!x.closed, updated_at: x.updated_at })),
+      cash_in: x.cash_in, cash_out: x.cash_out, digital_in: x.digital_in, new_udhaar: x.new_udhaar, closed: !!x.closed, counted: x.counted,
+      pages: x.pages || 0, stock_low: x.stock ? JSON.parse(x.stock) : [], updated_at: x.updated_at })),
     keys: await shopKeys(env, shop.id),
     synced_at: t ? t.updated_at : (last ? last.updated_at : null),
   });
@@ -1066,7 +1067,17 @@ function cleanTotals(t) {
     opening: n("opening"), cash_in: n("cash_in"), cash_out: n("cash_out"), digital_in: n("digital_in"),
     new_udhaar: n("new_udhaar"), udhaar_received: n("udhaar_received"), udhaar_total: n("udhaar_total"),
     closed: t.closed ? 1 : 0, counted: t.counted === null || t.counted === undefined ? null : n("counted"),
+    pages: int(t.pages || 0, "pages", 0, 10000000),
+    stock: cleanStock(t.stock),
   };
+}
+
+// Stock running low on a PC: item name, what is left and its unit. Nothing about customers.
+function cleanStock(v) {
+  if (!Array.isArray(v)) return "";
+  const out = v.slice(0, 20).map((x) => ({ name: str(x && x.name, "stock name", 40), left: Math.round(Number(x && x.left) || 0), unit: str(x && x.unit, "stock unit", 20) }))
+    .filter((x) => x.name);
+  return out.length ? JSON.stringify(out) : "";
 }
 
 function cleanToken(x) {
@@ -1108,13 +1119,13 @@ async function desktopSync(env, request) {
     if (d.day > addDays(todayIso(), 1)) fail(400, "bad_request", "A day in the future was sent");
     const x = cleanTotals(d.totals);
     stmts.push(db.prepare(
-      "INSERT INTO daily_totals(shop_id, pc, day, jobs, delivered, billed, opening, cash_in, cash_out, digital_in, new_udhaar, udhaar_received, udhaar_total, closed, counted, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(shop_id, pc, day) DO UPDATE SET jobs = excluded.jobs, delivered = excluded.delivered, " +
+      "INSERT INTO daily_totals(shop_id, pc, day, jobs, delivered, billed, opening, cash_in, cash_out, digital_in, new_udhaar, udhaar_received, udhaar_total, closed, counted, updated_at, pages, stock) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(shop_id, pc, day) DO UPDATE SET jobs = excluded.jobs, delivered = excluded.delivered, pages = excluded.pages, stock = excluded.stock, " +
         "billed = excluded.billed, opening = excluded.opening, cash_in = excluded.cash_in, cash_out = excluded.cash_out, digital_in = excluded.digital_in, " +
         "new_udhaar = excluded.new_udhaar, udhaar_received = excluded.udhaar_received, udhaar_total = excluded.udhaar_total, closed = excluded.closed, " +
         "counted = excluded.counted, updated_at = excluded.updated_at"
     ).bind(dev.shop_id, pc, d.day, x.jobs, x.delivered, x.billed, x.opening, x.cash_in, x.cash_out, x.digital_in, x.new_udhaar,
-      x.udhaar_received, x.udhaar_total, x.closed, x.counted, t));
+      x.udhaar_received, x.udhaar_total, x.closed, x.counted, t, x.pages, x.stock));
     // Rows from before PCs were counted apart belong to this PC's day now.
     stmts.push(db.prepare("DELETE FROM daily_totals WHERE shop_id = ? AND pc = '' AND day = ?").bind(dev.shop_id, d.day));
     if (Array.isArray(d.tokens)) {
@@ -1660,7 +1671,7 @@ async function desktopShopDay(env, request, url) {
   const shop = await env.DB.prepare("SELECT ledger_sync FROM shops WHERE id = ?").bind(dev.shop_id).first();
   const db = env.DB;
   const [per, toks] = await db.batch([
-    db.prepare("SELECT d.pc, d.jobs, d.delivered, d.billed, d.cash_in, d.cash_out, d.digital_in, d.new_udhaar, d.closed, d.updated_at, " +
+    db.prepare("SELECT d.pc, d.jobs, d.delivered, d.billed, d.cash_in, d.cash_out, d.digital_in, d.new_udhaar, d.closed, d.updated_at, d.pages, d.stock, " +
       "(SELECT v.name FROM devices v WHERE v.shop_id = d.shop_id AND v.kind = 'desktop' AND substr(v.machine_hash, 1, 16) = d.pc ORDER BY v.last_seen DESC LIMIT 1) AS name " +
       "FROM daily_totals d WHERE d.shop_id = ? AND d.day = ? ORDER BY d.pc").bind(dev.shop_id, day),
     db.prepare("SELECT token_no, time, services, total, paid, status, pc, pages, pay, customer FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time DESC, token_no DESC LIMIT 1500").bind(dev.shop_id, day),
@@ -1669,7 +1680,8 @@ async function desktopShopDay(env, request, url) {
   return json({
     day, this_pc: me,
     pcs: per.results.map((x, i) => ({ pc: x.pc, name: x.name || ("PC " + (i + 1)), this_pc: x.pc === me, jobs: x.jobs, billed: x.billed,
-      cash_in: x.cash_in, digital_in: x.digital_in, new_udhaar: x.new_udhaar, closed: !!x.closed, updated_at: x.updated_at })),
+      cash_in: x.cash_in, digital_in: x.digital_in, new_udhaar: x.new_udhaar, closed: !!x.closed, updated_at: x.updated_at,
+      pages: x.pages || 0, stock_low: x.stock ? JSON.parse(x.stock) : [] })),
     tokens: toks.results.map((k) => ({ token_no: k.token_no, time: k.time, services: k.services, total: k.total, paid: k.paid, status: k.status,
       pc: k.pc, pc_name: pcName(per.results, k.pc), this_pc: k.pc === me, pages: k.pages, pay: k.pay, customer: shop && shop.ledger_sync ? k.customer : "" })),
   });
@@ -1739,7 +1751,7 @@ async function desktopSetupPush(env, request) {
 // /admin and read by every shop (desktop, phone, website). Nothing here needs a new app release:
 // the apps fetch this list and the forms on demand.
 
-const JOB_KINDS = ["job", "result", "admission", "scholarship", "notice"];
+const JOB_KINDS = ["job", "result", "admit_card", "admission", "scholarship", "notice"];
 const PROVINCES = ["All Pakistan", "Federal / Islamabad", "Punjab", "Sindh", "Khyber Pakhtunkhwa", "Balochistan",
   "Azad Kashmir", "Gilgit-Baltistan"];
 const JOB_FILE_MAX = 6 * 1024 * 1024;

@@ -37,6 +37,7 @@ export const nav = [
   { href: '/features/', label: 'Features' },
   { href: '/pricing/', label: 'Pricing' },
   { href: '/download/', label: 'Download' },
+  { href: '/jobs/', label: 'Govt jobs' },
   { href: '/privacy/', label: 'Privacy' },
   { href: '/contact/', label: 'Contact' },
   { href: '/account/', label: 'My account' },

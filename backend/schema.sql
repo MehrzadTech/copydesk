@@ -96,6 +96,8 @@ CREATE TABLE IF NOT EXISTS daily_totals (
   closed INTEGER NOT NULL DEFAULT 0,
   counted INTEGER,
   updated_at TEXT NOT NULL,
+  pages INTEGER NOT NULL DEFAULT 0,
+  stock TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (shop_id, pc, day)
 );
 
@@ -208,7 +210,7 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 -- forms are kept as base64 text in pieces (D1 hands BLOBs back as number arrays, which is slow).
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL DEFAULT 'job' CHECK (kind IN ('job','result','admission','scholarship','notice')),
+  kind TEXT NOT NULL DEFAULT 'job' CHECK (kind IN ('job','result','admit_card','admission','scholarship','notice')),
   title TEXT NOT NULL,
   department TEXT NOT NULL DEFAULT '',
   test_body TEXT NOT NULL DEFAULT '',
