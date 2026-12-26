@@ -118,3 +118,185 @@ def print_any(path: Path, printer: str | None = None, colour: bool = True, copie
         return print_image(path, printer, colour, copies)
     print_with_windows(path)
     return 1
+
+
+# ---------------------------------------------------------------- document presets (Word, Excel, PDF, pictures)
+
+OFFICE = {".doc", ".docx", ".rtf", ".odt", ".xls", ".xlsx", ".csv", ".ods", ".ppt", ".pptx"}
+IMAGES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+
+
+def office_to_pdf(path: Path, out_dir: Path) -> Path:
+    """Word/Excel/PowerPoint to PDF, so a preset's page size and header can be applied.
+    Uses Microsoft Office on Windows (through PowerShell), or LibreOffice when it is installed."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / (path.stem + ".pdf")
+    out.unlink(missing_ok=True)
+    ext = path.suffix.lower()
+    flags = 0x08000000 if sys.platform.startswith("win") else 0
+    if sys.platform.startswith("win"):
+        src, dst = str(path).replace("'", "''"), str(out).replace("'", "''")
+        if ext in (".xls", ".xlsx", ".csv", ".ods"):
+            ps = (f"$x=New-Object -ComObject Excel.Application;$x.DisplayAlerts=$false;"
+                  f"$b=$x.Workbooks.Open('{src}',0,$true);$b.ExportAsFixedFormat(0,'{dst}');$b.Close($false);$x.Quit()")
+        elif ext in (".ppt", ".pptx"):
+            ps = (f"$p=New-Object -ComObject PowerPoint.Application;$d=$p.Presentations.Open('{src}',$true,$false,$false);"
+                  f"$d.SaveAs('{dst}',32);$d.Close();$p.Quit()")
+        else:
+            ps = (f"$w=New-Object -ComObject Word.Application;$w.Visible=$false;"
+                  f"$d=$w.Documents.Open('{src}',$false,$true);$d.ExportAsFixedFormat('{dst}',17);$d.Close($false);$w.Quit()")
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                           timeout=120, creationflags=flags)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if out.exists():
+            return out
+    for soffice in ("soffice", "libreoffice", r"C:\Program Files\LibreOffice\program\soffice.exe"):
+        try:
+            subprocess.run([soffice, "--headless", "--convert-to", "pdf", "--outdir", str(out_dir), str(path)],
+                           capture_output=True, timeout=120, creationflags=flags)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if out.exists():
+            return out
+    raise PrintError(f"{path.name}: Microsoft Office or LibreOffice is needed to use a page size or header on this file.")
+
+
+def _mm(mm: float, res: float) -> float:
+    return mm / 25.4 * res
+
+
+def paint_header(painter: QPainter, box: QRectF, header: dict, dpi: float) -> None:
+    """Certificate header: optional left logo, centred title and subtitle, optional right logo, optional line."""
+    from PySide6.QtCore import Qt  # noqa: PLC0415
+    from PySide6.QtGui import QFont, QPen  # noqa: PLC0415
+    pad = _mm(2, dpi)
+    logo_w = box.height()
+    for side, x in (("left_logo", box.left()), ("right_logo", box.right() - logo_w)):
+        p = header.get(side)
+        if p:
+            img = QImage(p)
+            if not img.isNull():
+                s = min((logo_w - pad) / img.width(), (box.height() - pad) / img.height())
+                w, h = img.width() * s, img.height() * s
+                painter.drawImage(QRectF(x + (logo_w - w) / 2, box.top() + (box.height() - h) / 2, w, h), img)
+    text_box = QRectF(box.left() + logo_w + pad, box.top(), box.width() - 2 * (logo_w + pad), box.height())
+    title, sub = header.get("title", ""), header.get("subtitle", "")
+    painter.setPen(QPen(Qt.GlobalColor.black))
+    if title:
+        f = QFont("Arial")
+        f.setPixelSize(max(6, int(header.get("title_pt", 20) / 72 * dpi)))
+        f.setBold(True)
+        painter.setFont(f)
+        tb = QRectF(text_box.left(), text_box.top(), text_box.width(), text_box.height() * (0.62 if sub else 1))
+        painter.drawText(tb, int(Qt.AlignmentFlag.AlignHCenter | (Qt.AlignmentFlag.AlignBottom if sub else Qt.AlignmentFlag.AlignVCenter))
+                         | int(Qt.TextFlag.TextWordWrap), title)
+    if sub:
+        f = QFont("Arial")
+        f.setPixelSize(max(5, int(header.get("subtitle_pt", 11) / 72 * dpi)))
+        painter.setFont(f)
+        top = text_box.top() + (text_box.height() * 0.64 if title else 0)
+        painter.drawText(QRectF(text_box.left(), top, text_box.width(), text_box.bottom() - top),
+                         int(Qt.AlignmentFlag.AlignHCenter | (Qt.AlignmentFlag.AlignTop if title else Qt.AlignmentFlag.AlignVCenter))
+                         | int(Qt.TextFlag.TextWordWrap), sub)
+    if header.get("line", True):
+        pen = QPen(Qt.GlobalColor.black)
+        pen.setWidthF(max(1.0, _mm(0.4, dpi)))
+        painter.setPen(pen)
+        painter.drawLine(int(box.left()), int(box.bottom()), int(box.right()), int(box.bottom()))
+
+
+def _source_pages(path: Path, dpi: int, tmp: Path):
+    """Yields (QImage, width_pt, height_pt) for each page of a PDF, picture or Office file."""
+    ext = path.suffix.lower()
+    if ext in OFFICE:
+        path = office_to_pdf(path, tmp)
+        ext = ".pdf"
+    if ext == ".pdf":
+        from PySide6.QtPdf import QPdfDocument  # noqa: PLC0415
+        doc = QPdfDocument()
+        doc.load(str(path))
+        if doc.status() != QPdfDocument.Status.Ready:
+            raise PrintError(f"Cannot open {path.name}.")
+        for i in range(doc.pageCount()):
+            pt = doc.pagePointSize(i)
+            yield doc.render(i, QSize(int(pt.width() / 72 * dpi), int(pt.height() / 72 * dpi))), pt.width(), pt.height()
+        return
+    if ext in IMAGES:
+        img = QImage(str(path))
+        if img.isNull():
+            raise PrintError(f"Cannot open {path.name}.")
+        yield img, img.width() * 72 / max(1, img.dotsPerMeterX() * 0.0254 or 150), \
+            img.height() * 72 / max(1, img.dotsPerMeterY() * 0.0254 or 150)
+        return
+    raise PrintError(f"{path.name}: this file type can't be printed with a preset.")
+
+
+def paint_with_preset(device, path: Path, preset: dict, header: dict | None, tmp: Path, dpi: int = 200) -> int:
+    """Paints the file onto a QPrinter or QPdfWriter with the preset's page, margins, fit and header."""
+    from ..modules import doc_presets as DP  # noqa: PLC0415
+    w_mm, h_mm = DP.page_mm(preset)
+    device.setPageSize(QPageSize(QSizeF(w_mm, h_mm), QPageSize.Unit.Millimeter, preset["page"]))
+    device.setPageOrientation(QPageLayout.Orientation.Portrait)  # size is already turned for landscape
+    if hasattr(device, "setPageMargins"):
+        from PySide6.QtCore import QMarginsF  # noqa: PLC0415
+        device.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
+    res = float(device.resolution())
+    page = QRectF(0, 0, _mm(w_mm, res), _mm(h_mm, res))
+    m = _mm(preset["margin_mm"], res)
+    use_header = bool(header) and preset.get("header", "none") != "none" and DP.has_header(header)
+    painter = QPainter()
+    n = 0
+    try:
+        for k, (img, wpt, hpt) in enumerate(_source_pages(path, dpi, tmp)):
+            if k == 0:
+                if not painter.begin(device):
+                    raise PrintError("The printer did not start. Check it is on and not paused.")
+            else:
+                device.newPage()
+            if not preset["colour"]:
+                img = img.convertToFormat(QImage.Format.Format_Grayscale8)
+            area = QRectF(page.left() + m, page.top() + m, page.width() - 2 * m, page.height() - 2 * m)
+            head_here = use_header and (preset["header"] == "all" or k == 0)
+            if head_here:
+                hb = QRectF(area.left(), area.top(), area.width(), _mm(header.get("height_mm", 28), res))
+                if preset.get("header_mode") == "shrink":
+                    gap = _mm(3, res)
+                    area = QRectF(area.left(), hb.bottom() + gap, area.width(), area.height() - hb.height() - gap)
+            if preset["fit"] == "actual":
+                w, h = _mm(wpt / 72 * 25.4, res), _mm(hpt / 72 * 25.4, res)
+                s = min(1.0, area.width() / w, area.height() / h)
+            else:
+                w, h = img.width(), img.height()
+                s = min(area.width() / w, area.height() / h)
+            dw, dh = w * s, h * s
+            painter.drawImage(QRectF(area.left() + (area.width() - dw) / 2, area.top(), dw, dh), img)
+            if head_here:
+                if preset.get("header_mode") == "overlay":
+                    from PySide6.QtCore import Qt  # noqa: PLC0415
+                    painter.fillRect(hb, Qt.GlobalColor.white)
+                paint_header(painter, hb, header, res)
+            n += 1
+    finally:
+        if painter.isActive():
+            painter.end()
+    return n
+
+
+def print_with_preset(path: Path, preset: dict, header: dict | None, printer: str | None, tmp: Path,
+                      colour: bool | None = None, copies: int | None = None) -> int:
+    pr = _printer(printer, preset["colour"] if colour is None else colour, preset["duplex"],
+                  preset["copies"] if copies is None else copies)
+    if colour is not None:
+        preset = {**preset, "colour": colour}
+    return paint_with_preset(pr, path, preset, header, tmp, dpi=300)
+
+
+def preview_pdf(path: Path, preset: dict, header: dict | None, out: Path, tmp: Path) -> int:
+    """Saves what the preset would print as a PDF, to check before printing."""
+    from PySide6.QtGui import QPdfWriter  # noqa: PLC0415
+    w = QPdfWriter(str(out))
+    w.setResolution(150)
+    w.setCreator("CopyDesk")
+    return paint_with_preset(w, path, preset, header, tmp, dpi=150)

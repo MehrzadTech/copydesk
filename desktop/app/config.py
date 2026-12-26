@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "CopyDesk"
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 PUBLISHER = "Mehrzad Technologies"
 NOT_AFFILIATED = "CopyDesk is not affiliated with any government body."
 
@@ -33,8 +33,10 @@ PURGE_MAX_HOURS = 72
 PURGE_INTERVAL_MS = 5 * 60 * 1000
 
 # Licence rules
-GRACE_DAYS_DEFAULT = 15
+GRACE_DAYS_DEFAULT = 3
 CLOCK_TOLERANCE_DAYS = 2
+CLOCK_TOLERANCE_HOURS = 6   # the PC clock may run this far behind the newest time seen
+OFFLINE_WARN_DAYS = 7       # warn this many days before an online check is due
 
 BACKUPS_KEPT = 14
 PHONE_SERVER_PORT = 8765

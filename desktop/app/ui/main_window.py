@@ -302,7 +302,8 @@ class MainWindow(QMainWindow):
         st = self.ctx.status
         for key, b in self.nav_btns.items():
             b.setEnabled(self._allowed(key))
-        if st.state == "valid" and st.days_left > 30:
+        warn = int((st.body or {}).get("warn_days", 5))
+        if st.state == "valid" and st.days_left > warn and "internet" not in st.message:
             self.banner.hide()
         else:
             self.banner.show()
@@ -311,8 +312,9 @@ class MainWindow(QMainWindow):
             self.banner.style().unpolish(self.banner)
             self.banner.style().polish(self.banner)
             msg = st.message
-            if st.state == "valid":
-                msg = f"Licence ends in {st.days_left} day(s). Renew with Mehrzad Technologies to keep working."
+            if st.state == "valid" and st.days_left <= warn:
+                msg = (f"Licence expiring in {st.days_left} day(s). Renew on copydesk.mehrzad.pk (My account) or the "
+                       f"CopyDesk phone app to keep working." + (" " + st.message.split(". ", 1)[1] if "internet" in st.message else ""))
             self.banner_lbl.setText(msg)
 
     def go(self, key: str, **kwargs):

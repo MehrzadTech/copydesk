@@ -85,7 +85,7 @@ def read_file(path: Path) -> dict:
 
 @dataclass
 class LicenceStatus:
-    state: str  # none, invalid, clock, valid, grace, expired
+    state: str  # none, invalid, clock, offline, valid, grace, expired
     message: str = ""
     body: dict = field(default_factory=dict)
     days_left: int = 0
@@ -164,10 +164,12 @@ class LicenceService:
     def __init__(self, shop_db, path: Path | None = None, keys_path: Path | None = None,
                  machine: str | None = None):
         from .machine import machine_code  # noqa: PLC0415
+        from .timeguard import TimeGuard  # noqa: PLC0415
         self.db = shop_db
         self.path = path or config.licence_path()
         self.keys = load_issuer_keys(keys_path)
         self.machine = machine or machine_code()
+        self.guard = TimeGuard(shop_db, self.machine, self.keys)
 
     def current(self) -> dict | None:
         if not self.path.exists():
@@ -177,7 +179,7 @@ class LicenceService:
         except (ValueError, OSError, json.JSONDecodeError):
             return {"body": None, "signature": None}
 
-    def status(self, today: date | None = None) -> LicenceStatus:
+    def status(self, today: date | None = None, now=None) -> LicenceStatus:
         today = today or date.today()
         seen = self.db.get("last_seen_date")
         last_seen = date.fromisoformat(seen) if seen else None
@@ -190,12 +192,26 @@ class LicenceService:
             return LicenceStatus("invalid", "Mehrzad Technologies stopped this licence, or it moved to another PC. "
                                             "New jobs are locked; the ledger, statements and backups stay open.",
                                  st.body)
+        return self._guarded(st, now)
+
+    def _guarded(self, st: LicenceStatus, now=None) -> LicenceStatus:
+        """Clock and offline checks on top of the signed licence (see timeguard.py)."""
+        if not st.can_work:
+            return st
+        g = self.guard.check(now, st.body)
+        if not g.ok:
+            return LicenceStatus("offline" if g.state == "offline" else "clock", g.message, st.body)
+        if g.days_left is not None and g.days_left <= config.OFFLINE_WARN_DAYS:
+            st.message += (f" Connect this PC to the internet within {max(g.days_left, 0)} day(s) so CopyDesk can "
+                           f"check the licence online.")
         return st
 
     def install(self, lic: dict, today: date | None = None) -> LicenceStatus:
         today = today or date.today()
         seen = self.db.get("last_seen_date")
         st = evaluate(lic, self.machine, today, date.fromisoformat(seen) if seen else None, self.keys)
+        if st.can_work:
+            st = self._guarded(st)
         if st.state in ("valid", "grace"):
             self.path.write_text(json.dumps(lic, ensure_ascii=False, indent=1), encoding="utf-8")
             self.db.audit("settings_change", None, f"licence installed: {st.body.get('plan')} "

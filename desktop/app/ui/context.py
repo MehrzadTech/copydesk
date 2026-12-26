@@ -154,10 +154,35 @@ class AppContext(QObject):
             self._phone = PhoneServer(incoming, lambda p, side, dev: self.phone_file.emit(str(p), side),
                                       db=self.db, info=self._pc_info, on_paired=self.phone_paired.emit,
                                       docs_dir=config.phone_docs_dir(),
-                                      on_document=lambda p, dev: self.phone_doc.emit(str(p), dev))
+                                      on_document=lambda p, dev: self.phone_doc.emit(str(p), dev),
+                                      on_activate=self._activate_from_phone, licence_info=self._licence_info)
         if not (self._phone._thread and self._phone._thread.is_alive()):
             self._phone.start()
         return self._phone
+
+    def _activate_from_phone(self, key: str) -> dict:
+        """Runs on the phone server's worker thread; the PC screen updates through cloud_activated."""
+        from ..sync.cloud import CloudSync  # noqa: PLC0415
+        if self._cloud_busy:
+            return {"ok": False, "message": "The PC is busy with the cloud. Try again in a minute."}
+        self._cloud_busy = True
+        try:
+            res = CloudSync(self.db, self.licence).activate(key)
+        except Exception as e:  # noqa: BLE001
+            res = SyncResult(False, f"Activation failed: {e}")
+        finally:
+            self._cloud_busy = False
+        self.cloud_activated.emit(res)
+        out = {"ok": res.ok, "message": res.message}
+        out.update(self._licence_info())
+        return out
+
+    def _licence_info(self) -> dict:
+        st = self.licence.status()
+        b = st.body or {}
+        return {"state": st.state, "plan": b.get("plan", ""), "plan_name": st.plan_name if b else "",
+                "valid_until": b.get("valid_until", ""), "days_left": st.days_left, "message": st.message,
+                "can_work": st.can_work, "machine": self.licence.machine}
 
     def _pc_info(self) -> dict:
         import socket  # noqa: PLC0415

@@ -87,12 +87,15 @@ class PhoneServer:
     def __init__(self, incoming: Path, on_file: Callable[[Path, str, str], None],
                  port: int = config.PHONE_SERVER_PORT, db=None, info: Callable[[], dict] | None = None,
                  discovery_port: int | None = DISCOVERY_PORT, on_paired: Callable[[str], None] | None = None,
-                 docs_dir: Path | None = None, on_document: Callable[[Path, str], None] | None = None):
+                 docs_dir: Path | None = None, on_document: Callable[[Path, str], None] | None = None,
+                 on_activate: Callable[[str], dict] | None = None, licence_info: Callable[[], dict] | None = None):
         self.incoming = incoming
         self.on_file = on_file
         self.docs_dir = docs_dir or (incoming.parent / "_from_phone")
         self.on_document = on_document
         self.on_paired = on_paired
+        self.on_activate = on_activate      # owner's phone sends an activation key to this PC
+        self.licence_info = licence_info    # this PC's licence, for the phone
         self.port = port
         self.db = db
         self.info = info or (lambda: {"name": socket.gethostname(), "shop": ""})
@@ -275,6 +278,8 @@ class PhoneServer:
         app.router.add_get("/p/{key}", self._page)
         app.router.add_get("/s/{key}", self._state)
         app.router.add_post("/u/{key}", self._upload)
+        app.router.add_get("/l/{key}", self._licence)
+        app.router.add_post("/a/{key}", self._activate)
         self._runner = web.AppRunner(app, access_log=None)
         try:
             self._loop.run_until_complete(self._runner.setup())
@@ -361,6 +366,37 @@ class PhoneServer:
         h = self.hello()
         return web.json_response({"prompt": self.prompt, "pc_name": h["name"], "shop": h["shop"], "pc_id": self.pc_id,
                                   "device": name})
+
+    async def _licence(self, request: web.Request) -> web.Response:
+        self._check(request)
+        return web.json_response(self.licence_info() if self.licence_info else {"state": "unknown"})
+
+    async def _activate(self, request: web.Request) -> web.Response:
+        """A paired phone (the owner's) sends an activation key; this PC activates online with it."""
+        k = request.match_info["key"]
+        if secrets.compare_digest(k, self.key):
+            raise web.HTTPForbidden(text="Connect the CopyDesk app to this PC first.")
+        name = self._check(request)
+        if not self.on_activate:
+            return web.json_response({"ok": False, "message": "This PC can't take a key from the phone."}, status=501)
+        try:
+            b = await request.json()
+            key = str(b.get("activation_key") or "")
+        except (ValueError, AttributeError):
+            return web.json_response({"ok": False, "message": "Send the key as JSON."}, status=400)
+        if len(key.replace("-", "").replace(" ", "")) != 25:
+            return web.json_response({"ok": False, "message": "The activation key has 25 letters and numbers."}, status=400)
+        loop = asyncio.get_running_loop()
+        try:
+            res = await asyncio.wait_for(loop.run_in_executor(None, self.on_activate, key), timeout=45)
+        except asyncio.TimeoutError:
+            return web.json_response({"ok": False, "message": "The PC is still activating. Check the PC screen."}, status=504)
+        if self.db is not None:
+            try:
+                self.db.audit("settings_change", None, f"activation key sent from {name}")
+            except Exception:  # noqa: BLE001
+                pass
+        return web.json_response(res, status=200 if res.get("ok") else 400)
 
     async def _upload(self, request: web.Request) -> web.Response:
         name = self._check(request)

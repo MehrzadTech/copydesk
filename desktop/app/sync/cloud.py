@@ -28,6 +28,8 @@ K_ENABLED = "cloud_enabled"            # send totals to the owner's phone (defau
 K_LEDGER = "cloud_ledger_sync"         # also send customer names and balances (default off)
 K_DEVICE_KEY = "cloud_device_key"      # this PC's key for /desktop/sync, from activation or check-in
 K_LAST_CHECKIN = "cloud_last_checkin"  # date of the last successful check-in
+K_LAST_CHECKIN_AT = "cloud_last_checkin_at"  # UTC time of the last successful check-in
+CHECKIN_EVERY_HOURS = 3  # renewals, stops and PC changes made on the website or by the admin arrive this fast
 K_SYNCED_THROUGH = "cloud_synced_through"  # last day whose totals reached the cloud
 K_REVOKED = "cloud_revoked_signature"  # signature of a licence the cloud says was stopped
 K_STATUS = "cloud_status"              # {"at", "ok", "message"} for the settings screen
@@ -197,6 +199,7 @@ class CloudSync:
             return SyncResult(False, f"{e} Check the internet and try again, or ask for a licence code on WhatsApp.")
         except CloudError as e:
             return SyncResult(False, str(e))
+        self.licence.guard.accept_ticket(r.get("time_ticket"))
         st = self.licence.install(r["licence"])
         if not st.can_work:
             return SyncResult(False, st.message)
@@ -213,10 +216,18 @@ class CloudSync:
         lic = self.licence.current()
         if not lic or not lic.get("body"):
             return SyncResult(False, "No licence on this PC yet.")
-        if not force and self.db.get(K_LAST_CHECKIN) == today.isoformat() and self.db.get(K_DEVICE_KEY):
-            return SyncResult(True, "Checked in today already.")
+        last_at = self.db.get(K_LAST_CHECKIN_AT)
+        recent = False
+        if last_at:
+            try:
+                recent = datetime.now(timezone.utc) - datetime.fromisoformat(last_at) < timedelta(hours=CHECKIN_EVERY_HOURS)
+            except ValueError:
+                recent = False
+        if not force and recent and self.db.get(K_LAST_CHECKIN) == today.isoformat() and self.db.get(K_DEVICE_KEY):
+            return SyncResult(True, "Checked in a short while ago.")
         r = self.client.checkin(lic, self.licence.machine, device_name(self.db), self.db.get(K_DEVICE_KEY))
         status = r.get("status")
+        self.licence.guard.accept_ticket(r.get("time_ticket"))
         if r.get("device_key"):
             self.db.set(K_DEVICE_KEY, r["device_key"])
         if status == "revoked":
@@ -233,6 +244,7 @@ class CloudSync:
                 return SyncResult(False, "The renewed licence could not be installed: " + st.message)
             changed = True
         self.db.set(K_LAST_CHECKIN, today.isoformat())
+        self.db.set(K_LAST_CHECKIN_AT, datetime.now(timezone.utc).isoformat(timespec="seconds"))
         if status == "unknown":
             return SyncResult(True, r.get("message") or "Licence works offline.", licence_changed=changed)
         return SyncResult(True, r.get("message") or "Licence checked.", licence_changed=changed)

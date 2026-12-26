@@ -14,8 +14,10 @@ from ... import config
 from ...devices import folder_watch as FW
 from ...devices import printers
 from ...modules.bills import counter as C
+from ...modules import doc_presets as DP
 from .. import theme as T
 from ..dialogs import PrintOptions
+from ..presets import PresetsDialog
 
 
 class PrintInboxScreen(QWidget):
@@ -59,6 +61,14 @@ class PrintInboxScreen(QWidget):
         bottom.addWidget(self.folders, 1)
         self.total = T.label("", "H2")
         bottom.addWidget(self.total)
+        bottom.addWidget(T.label("Preset", "Muted"))
+        self.preset = QComboBox()
+        self.preset.setMinimumWidth(220)
+        self.preset.setToolTip("Page size, margins, colour, copies, sides and certificate header for these files")
+        self.preset.currentIndexChanged.connect(self._preset_changed)
+        bottom.addWidget(self.preset)
+        bottom.addWidget(T.button("Presets…", "", self._edit_presets, "Add or change presets and the certificate header"))
+        bottom.addWidget(T.button("Preview", "", self._preview, "Save the selected file as a PDF with this preset and open it"))
         bottom.addWidget(T.button("Open file", "", self._open))
         bottom.addWidget(T.button("Add to ticket only", "", lambda: self._go(print_=False)))
         bottom.addWidget(T.button("Print selected", "primary", lambda: self._go(print_=True)))
@@ -66,6 +76,7 @@ class PrintInboxScreen(QWidget):
         root.addWidget(c, 1)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.rescan)
+        self._load_presets()
         ctx.phone_doc.connect(lambda *_: (setattr(self, "files", []), self.rescan()) if self.isVisible() else None)
 
     def showEvent(self, e):
@@ -198,6 +209,55 @@ class PrintInboxScreen(QWidget):
             total += self._price(pages, colour)
         self.total.setText(f"Selected: {C.money(total)}")
 
+    # ---------------------------------------------------------------- presets
+    def _load_presets(self, keep: str | None = None):
+        keep = keep or self.preset.currentData() or self.ctx.db.get("inbox_preset")
+        self.preset.blockSignals(True)
+        self.preset.clear()
+        self.preset.addItem("As the file is (no preset)", "")
+        for p in DP.presets(self.ctx.db):
+            self.preset.addItem(p["name"], p["id"])
+        i = self.preset.findData(keep) if keep else 0
+        self.preset.setCurrentIndex(max(0, i))
+        self.preset.blockSignals(False)
+
+    def _current_preset(self) -> dict | None:
+        pid = self.preset.currentData()
+        return DP.get(self.ctx.db, pid) if pid else None
+
+    def _preset_changed(self, *_):
+        p = self._current_preset()
+        self.ctx.db.set("inbox_preset", p["id"] if p else "")
+        if p:
+            for r in range(self.table.rowCount()):
+                w = self.table.cellWidget(r, 5)
+                if w:
+                    w.setChecked(p["colour"])
+
+    def _edit_presets(self):
+        PresetsDialog(self.ctx, self).exec()
+        self._load_presets()
+
+    def _preview(self):
+        p = self._current_preset()
+        r = self.table.currentRow()
+        if r < 0:
+            T.warn(self, "Select a file first.")
+            return
+        if not p:
+            self._open()
+            return
+        path = Path(self.table.item(r, 2).data(Qt.ItemDataRole.UserRole))
+        out = config.workspace_dir() / f"preview_{path.stem}.pdf"
+        try:
+            printers.preview_pdf(path, p, DP.header(self.ctx.db), out, config.workspace_dir() / "_convert")
+        except printers.PrintError as e:
+            T.warn(self, str(e))
+            return
+        from PySide6.QtCore import QUrl  # noqa: PLC0415
+        from PySide6.QtGui import QDesktopServices  # noqa: PLC0415
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
+
     def _open(self):
         r = self.table.currentRow()
         if r >= 0:
@@ -211,15 +271,22 @@ class PrintInboxScreen(QWidget):
             T.warn(self, "Tick the files first.")
             return
         o = None
+        preset = self._current_preset()
         if print_:
             dlg = PrintOptions(self.ctx, self, colour=any(c for *_, c in rows))
+            if preset:
+                dlg.copies.setValue(preset["copies"])
+                dlg.setWindowTitle("Print: " + preset["name"])
             if not dlg.exec():
                 return
             o = dlg.opts
         errors = []
         for r, path, pages, colour in rows:
             try:
-                if print_:
+                if print_ and preset:
+                    printers.print_with_preset(path, preset, DP.header(self.ctx.db), o["printer"],
+                                               config.workspace_dir() / "_convert", colour, o["copies"])
+                elif print_:
                     printers.print_any(path, o["printer"], colour, o["copies"])
                     self.ctx.db.audit("print", self.ctx.staff_id, f"inbox {path.name}")
                 code = "colour_print" if colour else "bw_print"
