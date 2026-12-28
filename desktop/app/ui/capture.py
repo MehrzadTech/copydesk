@@ -300,8 +300,10 @@ class CaptureBar(QWidget):
         ConnectPhoneDialog(self.ctx, self).show()
 
     def _phone_file(self, path: str, side: str):
-        if not self.isVisible():
-            return
+        if self.isVisible():
+            self.take_phone_file(path, side)
+
+    def take_phone_file(self, path: str, side: str):
         try:
             img = load_image(path)
         except ValueError as e:

@@ -16,6 +16,7 @@ from ..storage import backup as B
 from ..storage import workspace as ws
 from . import theme as T
 from .dialogs import PinPad
+from .phone_notice import PhoneNotice
 from .responsive import PageScroll, PageStack, WrapRow, fit_window
 from .screens.counter import CounterScreen
 from .screens.forms_screen import FormsScreen, UrduPadScreen
@@ -243,6 +244,8 @@ class MainWindow(QMainWindow):
         self.clock = T.label("", "Muted")
         tl.addWidget(self.clock)
         right.addWidget(top)
+        self.phone_notice = PhoneNotice(ctx, self)
+        right.addWidget(self.phone_notice)
         self.stack = PageStack()
         self.stack.setObjectName("Canvas")
         self.screens: dict[str, QWidget] = {}
@@ -278,7 +281,9 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(800, self._start_phone)  # phones reconnect by themselves once the PC is listening
         ctx.phone_paired.connect(lambda _: self._phone_status())
         ctx.phone_file.connect(lambda *_: self._phone_status())
+        ctx.phone_file.connect(self.phone_notice.photo)   # after the screens' own capture bars
         ctx.phone_doc.connect(self._phone_doc)
+        ctx.phone_doc.connect(self.phone_notice.document)
         ctx.phone_batch.connect(self._phone_batch)
         ctx.language_changed.connect(self._restart_for_language)
         ctx.cloud_done.connect(lambda _: (self._brand(), self._stock_check()))
@@ -424,6 +429,7 @@ class MainWindow(QMainWindow):
         self._apply_licence()
         self.root.setCurrentWidget(self.app_page)
         self.go("counter")
+        self.phone_notice.refresh()
         self.idle.last = time.time()
 
     def _allowed(self, key) -> bool:
