@@ -17,6 +17,9 @@ from docx.shared import Pt, RGBColor
 _ALIGN = {WD_ALIGN_PARAGRAPH.CENTER: "center", WD_ALIGN_PARAGRAPH.RIGHT: "right", WD_ALIGN_PARAGRAPH.JUSTIFY: "justify"}
 
 
+_EMPTY = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+
+
 def _run_html(r) -> str:
     t = html.escape(r.text).replace("\n", "<br>")
     if not t:
@@ -63,7 +66,10 @@ def _para_html(p, view: bool = False) -> str:
     inner = inner or "&nbsp;"
     if p.style is not None and p.style.name.startswith("List"):
         inner = "• " + inner
-    return f'<p align="{a}" style="margin-top:{top * 96 / 72:.0f}px;margin-bottom:4px">{inner}</p>'
+    gap = ""
+    if top > 20:   # Qt drops a margin at the top of a page, so stamp paper space is drawn as an empty picture
+        gap, top = f'<p style="margin:0"><img src="{_EMPTY}" width="1" height="{top * 96 / 72:.0f}"></p>', 0
+    return f'{gap}<p align="{a}" style="margin-top:{top * 96 / 72:.0f}px;margin-bottom:4px">{inner}</p>'
 
 
 def _has_lines(t) -> bool:

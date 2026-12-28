@@ -14,7 +14,8 @@ from ...modules.bills import counter as C
 from ...modules.cnic_copy.detect import save_image
 from ...modules.scan_pdf import pages as PG
 from .. import theme as T
-from ..responsive import WrapRow
+from ..preview import DocPreview
+from ..responsive import ScrollColumn, WrapRow
 from ..capture import CaptureBar
 from ..dialogs import PrintOptions
 from ..tone_picker import TonePicker
@@ -54,6 +55,8 @@ class ScanPdfScreen(QWidget):
         self.list.setMovement(QListWidget.Movement.Snap)
         self.list.setSpacing(8)
         self.list.setMinimumHeight(250)   # one full row of pages
+        self.list.currentItemChanged.connect(lambda *_: self._show())
+        self.list.model().rowsMoved.connect(lambda *_: self._show())
         l1.addWidget(self.list, 1)
         tools = WrapRow()
         tools.addWidget(T.button("Rotate page", "ghost", self._rotate))
@@ -64,7 +67,13 @@ class ScanPdfScreen(QWidget):
         left.addWidget(c1, 1)
         lw = QWidget()
         lw.setLayout(left)
-        root.addWidget(lw, 1)
+        root.addWidget(ScrollColumn(lw), 1, 480)   # the preview and Save stay in view
+
+        c3, l3 = T.card(title="Preview", sub="Pages in print order")
+        self.preview = DocPreview("Add a page to see it here", 420)
+        self.preview.page_changed.connect(self.list.setCurrentRow)
+        l3.addWidget(self.preview, 1)
+        root.addWidget(c3, 0, 330)
 
         c2, l2 = T.card(title="Make PDF")
         self.kb = QSpinBox()
@@ -85,7 +94,7 @@ class ScanPdfScreen(QWidget):
         l2.addWidget(T.button("Save PDF to token folder", "primary", self._save))
         l2.addWidget(T.button("Print pages", "", self._print))
         l2.addStretch(1)
-        root.addWidget(c2, 0, 300)
+        root.addWidget(c2, 0, 260)
 
     def _thumb(self, img):
         return QIcon(T.bgr_to_pixmap(img, 150, 210))
@@ -107,10 +116,15 @@ class ScanPdfScreen(QWidget):
         it = QListWidgetItem(self._thumb(c), f"Page {len(self.raw)}")
         it.setData(Qt.ItemDataRole.UserRole, len(self.raw) - 1)
         self.list.addItem(it)
+        self.list.setCurrentItem(it)
         self.count.setText(f"{self.list.count()} pages")
 
     def _clean(self, img):
         return PG.clean_page(img, auto_crop=self.crop.isChecked(), preset=self.tone.preset, strength=self.tone.strength)
+
+    def _show(self):
+        order = self._order()
+        self.preview.show_pages(len(order), lambda i: self.clean[order[i]], max(0, self.list.currentRow()))
 
     def _order(self) -> list[int]:
         return [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())]
@@ -120,6 +134,7 @@ class ScanPdfScreen(QWidget):
         for i in range(self.list.count()):
             it = self.list.item(i)
             it.setIcon(self._thumb(self.clean[it.data(Qt.ItemDataRole.UserRole)]))
+        self._show()
 
     def _rotate(self):
         it = self.list.currentItem()
@@ -128,16 +143,19 @@ class ScanPdfScreen(QWidget):
             self.raw[k] = cv2.rotate(self.raw[k], cv2.ROTATE_90_CLOCKWISE)
             self.clean[k] = cv2.rotate(self.clean[k], cv2.ROTATE_90_CLOCKWISE)
             it.setIcon(self._thumb(self.clean[k]))
+            self._show()
 
     def _remove(self):
         it = self.list.currentItem()
         if it:
             self.list.takeItem(self.list.row(it))
+            self._show()
             self.count.setText(f"{self.list.count()} pages")
 
     def _clear(self):
         self.list.clear()
         self.raw, self.clean = [], []
+        self.preview.clear()
         self.tone.set_source(None)
         self.tone.reset_choice()
         self.count.setText("0 pages")

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QPlainTextEdit, QTextBrowser, QVBoxLayout, QWidget)
 
@@ -13,6 +13,7 @@ from ...modules.forms import forms as F
 from ...modules.forms import render_qt
 from ...modules.urdu_typing.phonetic import map_char
 from .. import theme as T
+from ..preview import DocPreview
 from ..responsive import PageScroll, WrapRow
 from ..dialogs import PrintOptions
 
@@ -234,7 +235,19 @@ class UrduPadScreen(QWidget):
         self.edit.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.edit.setFont(T.urdu_font(18))
         self.edit.installEventFilter(self.phon)
-        root.addWidget(self.edit, 1)
+        body = WrapRow(spacing=14, fill=True)
+        body.addWidget(self.edit, 1, 420)
+        pc, pl = T.card(title="Preview", sub="A4 at print scale")
+        self.preview = DocPreview("Type to see the page here", 360)
+        pl.addWidget(self.preview, 1)
+        body.addWidget(pc, 0, 340)
+        root.addLayout(body, 1)
+        self.showing = QTimer(self)
+        self.showing.setSingleShot(True)
+        self.showing.timeout.connect(self._show)
+        self.edit.textChanged.connect(lambda: self.showing.start(350))
+        self.title.textChanged.connect(lambda: self.showing.start(350))
+        self.lang.currentIndexChanged.connect(lambda: self.showing.start(350))
         acts = WrapRow()
         self.pages = T.label("", "Muted")
         acts.addWidget(self.pages)
@@ -248,6 +261,17 @@ class UrduPadScreen(QWidget):
         body = (f"# {self.title.text()}\n\n" if self.title.text().strip() else "") + self.edit.toPlainText()
         return F.Template("urdu-pad", "pad", self.lang.currentData(), self.title.text() or "Urdu composing", "", [],
                           body.replace("{", "(").replace("}", ")"))
+
+    def _show(self):
+        """The page as Save PDF and Print make it."""
+        if not self.edit.toPlainText().strip() and not self.title.text().strip():
+            self.preview.clear()
+            return
+        t = self._tpl()
+        buf = QBuffer()
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        render_qt.render_pdf(t, t.body, buf)
+        self.preview.show_pdf(bytes(buf.data()), keep_page=True)
 
     def _out(self, ext):
         return self.ctx.token_folder() / f"urdu-{datetime.now():%H%M%S}.{ext}"

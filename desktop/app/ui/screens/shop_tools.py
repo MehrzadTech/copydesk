@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (QComboBox, QDateEdit, QDialog, QDialogButtonBox, 
 from ...modules.bills import counter as C
 from ...storage import archive
 from .. import theme as T
-from ..responsive import AutoGrid, WrapRow
+from ..preview import DocPreview
+from ..responsive import AutoGrid, WrapRow, shrinkable
 from .extra import _row, _rows_of, _table
 
 KINDS = [("", "All customers"), ("regular", "Regular customers"), ("school", "Schools and colleges"), ("office", "Offices and courts")]
@@ -71,7 +72,10 @@ class CustomersScreen(QWidget):
         body.addWidget(c2, 4, 400)
         c3, l3 = T.card(title="Files of the job")
         self.files = _table(["File", "Kept until"], 0)
-        l3.addWidget(self.files, 1)
+        self.files.itemSelectionChanged.connect(self._show)
+        l3.addWidget(shrinkable(self.files, 90), 1)
+        self.preview = DocPreview("Pick a job to see its files here", 260)
+        l3.addWidget(self.preview, 3)
         r3 = QGridLayout()
         for i, (text, slot) in enumerate((("Print again", self._reprint), ("Open", self._open_file), ("Open folder", self._open_folder),
                                          ("Keep / stop keeping", self._keep), ("Delete files", self._delete))):
@@ -127,6 +131,15 @@ class CustomersScreen(QWidget):
             return
         for f in archive.files(self.ctx.db, jid):
             _row(self.files, [Path(f["path"]).name, "kept" if not f["delete_after"] else f["delete_after"]], f["path"])
+        if self.files.rowCount():
+            self.files.selectRow(0)
+
+    def _show(self):
+        p = self._sel(self.files)
+        if p:
+            self.preview.show_file(p)
+        else:
+            self.preview.clear("This job has no files." if self._sel(self.jobs) else None)
 
     def _file(self) -> Path | None:
         p = self._sel(self.files)

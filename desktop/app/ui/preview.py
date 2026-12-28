@@ -11,7 +11,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMarginsF, QRectF, QSize, QSizeF, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QMarginsF, QRectF, QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QImageReader, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
@@ -512,6 +512,13 @@ class BigPreview(QDialog):
         row.addWidget(T.button("Close", "primary", self.close))
         lay.addLayout(row)
         self.go(index, True)
+        if parent is not None:
+            parent.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):  # noqa: N802
+        if obj is self.parent() and ev.type() == QEvent.Type.Hide and not ev.spontaneous():
+            self.close()   # the screen was left or locked: an ID card must not stay on show
+        return super().eventFilter(obj, ev)
 
     def go(self, i: int, first: bool = False):
         if not 0 <= i < self.src.count or (i == self.index and not first):

@@ -1,6 +1,8 @@
 """Counter (home): token queue | module tiles and today's cash | job ticket."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLineEdit,
@@ -11,6 +13,7 @@ from ...modules.bills import reports
 from ...storage import workspace as ws
 from .. import icons
 from .. import theme as T
+from ..preview import DocPreview
 from ..responsive import AutoGrid, ScrollColumn, WrapRow, shrinkable
 from ..dialogs import CustomerPicker, PaymentDialog, text_prompt
 
@@ -70,6 +73,15 @@ class CounterScreen(QWidget):
         self.copier = CopierCard(ctx)
         self.copier.hide()
         mid.addWidget(self.copier)
+        self.fcard, fl = T.card(title="Files of this token")
+        self.files = QListWidget()
+        self.files.setFixedHeight(84)
+        self.files.currentItemChanged.connect(self._show_file)
+        fl.addWidget(self.files)
+        self.preview = DocPreview("Pick a file to see it here", 300)
+        fl.addWidget(self.preview)
+        self.fcard.hide()
+        mid.addWidget(self.fcard)
         ccard, cl = T.card(title="Today")
         row = AutoGrid(cell=100, most=4)
         self.k_tokens = T.label("0", "Big")
@@ -239,8 +251,34 @@ class CounterScreen(QWidget):
         self.k_udhaar.setText(C.money(sm.new_udhaar))
         self._show_ticket()
 
+    def _fill_files(self):
+        """Scans, photos and PDFs made for the open token, newest first."""
+        jid, seen = self.ctx.job_id, []
+        if jid:
+            from ...storage import archive  # noqa: PLC0415
+            rows = [r["path"] for r in self.ctx.db.q("SELECT path FROM job_file WHERE job_id=? AND purged_at IS NULL ORDER BY id DESC", (jid,))
+                    if Path(r["path"]).is_file()]
+            seen = list(dict.fromkeys(rows or [r["path"] for r in reversed(archive.files(self.ctx.db, jid))]))
+        self.fcard.setVisible(bool(seen))
+        if seen == [self.files.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.files.count())]:
+            return
+        self.files.clear()
+        for p in seen:
+            it = QListWidgetItem(Path(p).name)
+            it.setData(Qt.ItemDataRole.UserRole, p)
+            self.files.addItem(it)
+        if seen:
+            self.files.setCurrentRow(0)
+
+    def _show_file(self, it, _was=None):
+        if it is None:
+            self.preview.clear()
+        else:
+            self.preview.show_file(it.data(Qt.ItemDataRole.UserRole))
+
     def _show_ticket(self):
         jid = self.ctx.job_id
+        self._fill_files()
         self.items.setRowCount(0)
         if not jid:
             self.t_title.setText("No active token")
@@ -366,6 +404,7 @@ class CounterScreen(QWidget):
         if self._need_job() and T.ask(self, "Delete this token's scans and files from the PC now?"):
             n = ws.purge_now_for_job(self.ctx.db, self.ctx.job_id, self.ctx.staff_id)
             T.info(self, f"{n} file(s) deleted.")
+            self._fill_files()
 
     def _ticket(self):
         if not self._need_job():

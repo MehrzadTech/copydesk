@@ -3,8 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from PySide6.QtCore import QDate, Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
                                QHeaderView, QLineEdit, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
@@ -14,6 +13,7 @@ from ...modules.bills import counter as C
 from ...modules.bills import reports
 from ...storage import backup as B
 from .. import theme as T
+from ..preview import show_pdf_file
 from ..responsive import WrapRow
 from ..dialogs import CustomerPicker
 
@@ -237,7 +237,7 @@ class LedgerScreen(QWidget):
         reports.statement_pdf(self.ctx.db, cid, out, self.d1.date().toString("yyyy-MM-dd"),
                               self.d2.date().toString("yyyy-MM-dd"))
         self.ctx.db.audit("export", self.ctx.staff_id, f"statement {name}")
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
+        show_pdf_file(self, out, "Statement")
 
 
 class CashCloseScreen(QWidget):
@@ -395,5 +395,5 @@ class CashCloseScreen(QWidget):
         except Exception as e:  # noqa: BLE001
             msg += f"\nBackup failed: {e}. Check the backup drive in Settings."
         T.info(self, msg)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
+        show_pdf_file(self, out, "Cash close")
         self.refresh()

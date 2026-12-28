@@ -21,10 +21,12 @@ from ...modules import customer_profiles as CP
 from ...modules import stock as ST
 from ...modules.bills import counter as C
 from ...modules.cnic_copy import batch as B
+from ...modules.cnic_copy.layout import preview_image
 from ...sync import content as CT
 from ...sync.cloud import K_DEVICE_KEY, CloudClient, CloudError, Offline
 from .. import theme as T
 from ..dialogs import print_two_sided
+from ..preview import DocPreview
 from ..responsive import WrapRow
 
 
@@ -81,6 +83,9 @@ def _shop_name(db) -> str:
 
 
 # ====================================================================== Govt jobs
+AUTO_FORM_BYTES = 3_000_000   # larger forms are downloaded only when asked for
+
+
 class JobsScreen(QWidget):
     """Jobs, results, admit cards, admissions, scholarships and notices from Mehrzad Technologies.
     The list comes from the server (no app update needed) and is kept on this PC for offline use."""
@@ -144,7 +149,18 @@ class JobsScreen(QWidget):
         rl.addLayout(b2)
         rl.addWidget(T.label("Always check the official advert before applying; the department's notice is final.", "Muted", wrap=True))
         split.addWidget(right)
-        split.setSizes([620, 420])
+        self.preview = DocPreview("Pick a form to see it here", 420)
+        pw = QWidget()
+        pl = QVBoxLayout(pw)
+        pl.setContentsMargins(8, 0, 0, 0)
+        pl.addWidget(T.label("Preview", "H2"))
+        pl.addWidget(self.preview, 1)
+        split.addWidget(pw)
+        split.setSizes([540, 400, 340])
+        self.files.currentItemChanged.connect(lambda *_: self._show_form())
+        self.fetch = QTimer(self)
+        self.fetch.setSingleShot(True)
+        self.fetch.timeout.connect(self._fetch_form)
         root.addWidget(split, 1)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_online)
@@ -242,12 +258,50 @@ class JobsScreen(QWidget):
             html += f"<p><a href='{esc(j['official_url'])}'>Official page</a></p>"
         self.detail.setHtml(html)
         for f in j.get("files", []):
-            it = QListWidgetItem(f"{f.get('label', 'Form')}: {f.get('name')} ({max(1, f.get('size', 0) // 1024)} KB)"
-                                 + ("  ✓ on this PC" if CT.local_file(f).exists() else ""))
+            it = QListWidgetItem(self._form_name(f))
             it.setData(Qt.ItemDataRole.UserRole, f)
             self.files.addItem(it)
         if self.files.count():
             self.files.setCurrentRow(0)
+
+    @staticmethod
+    def _form_name(f: dict) -> str:
+        return (f"{f.get('label', 'Form')}: {f.get('name')} ({max(1, f.get('size', 0) // 1024)} KB)"
+                + ("  ✓ on this PC" if CT.local_file(f).exists() else ""))
+
+    def _show_form(self):
+        """The picked form: at once when it is on this PC, else after a short wait so that moving through
+        the list doesn't download every form."""
+        self.fetch.stop()
+        it = self.files.currentItem()
+        if not it:
+            self.preview.clear()
+            return
+        f = it.data(Qt.ItemDataRole.UserRole)
+        if CT.local_file(f).exists():
+            self.preview.show_file(CT.local_file(f))
+        elif f.get("size", 0) > AUTO_FORM_BYTES:
+            self.preview.clear("This form is large. Press Open to download it.")
+        else:
+            self.preview.clear("Downloading the form…")
+            self.fetch.start(700)
+
+    def _fetch_form(self):
+        it = self.files.currentItem()
+        if not it:
+            return
+        f = it.data(Qt.ItemDataRole.UserRole)
+
+        def done(path, err):
+            now = self.files.currentItem()
+            if now is None or now.data(Qt.ItemDataRole.UserRole) != f:
+                return
+            if err:
+                self.preview.clear("The form could not be downloaded. Check the internet and try again.")
+                return
+            now.setText(self._form_name(f))
+            self.preview.show_file(path)
+        run_bg(self, lambda: CT.download(self.client, f), done)
 
     def _with_file(self, then):
         it = self.files.currentItem()
@@ -406,6 +460,7 @@ class IdBatchScreen(QWidget):
         super().__init__()
         self.ctx, self.go = ctx, go
         self.batch = B.IdBatch()
+        self._filling = False
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
         top = WrapRow()
@@ -416,7 +471,13 @@ class IdBatchScreen(QWidget):
         root.addLayout(top)
         self.table = _table(["#", "Customer", "Front", "Back", "Copies", "Status"], 1)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        root.addWidget(self.table, 1)
+        body = WrapRow(spacing=14, fill=True)
+        body.addWidget(self.table, 1, 560)
+        pc, pl = T.card(title="Preview", sub="A4 at print scale")
+        self.preview = DocPreview("Pick a customer to see their cards on the page", 360)
+        pl.addWidget(self.preview, 1)
+        body.addWidget(pc, 0, 330)
+        root.addLayout(body, 1)
         row = WrapRow()
         row.addWidget(T.label("Copies for the selected customer", "Muted"))
         self.copies = QSpinBox()
@@ -426,6 +487,7 @@ class IdBatchScreen(QWidget):
         self.mode = QComboBox()
         self.mode.addItem("Front and back on one side", "same_page")
         self.mode.addItem("Double-sided (back behind front)", "duplex")
+        self.mode.currentIndexChanged.connect(lambda _: self._show())
         row.addWidget(self.mode)
         row.addStretch(1)
         row.addWidget(T.button("Remove", "ghost", self._remove))
@@ -434,7 +496,8 @@ class IdBatchScreen(QWidget):
         root.addLayout(row)
         self.status = T.label("", "Muted", wrap=True)
         root.addWidget(self.status)
-        self.table.itemSelectionChanged.connect(lambda: (c := self._cur()) and self.copies.setValue(c.copies))
+        self.shown = None   # the customer in the preview
+        self.table.itemSelectionChanged.connect(self._picked)
 
     def receive_photo(self, path: str, side: str, device: str, batch: str, no: int, copies: int, name: str):
         try:
@@ -443,18 +506,45 @@ class IdBatchScreen(QWidget):
             self.status.setText(f"A photo could not be read: {e}")
             return
         self.status.setText(f"{c.label}: {side} received from {device}.")
-        self._fill()
+        self._fill(c)
 
-    def _fill(self):
-        keep = self.table.currentRow()
+    def _picked(self):
+        c = self._cur()
+        if c:
+            self.copies.setValue(c.copies)
+        if self._filling:
+            return
+        self._show()
+
+    def _show(self):
+        """The selected customer's sheets, exactly as they print."""
+        c = self._cur()
+        if not c or not c.ready:
+            self.shown = None
+            self.preview.clear("Waiting for the front" if c else None)
+            return
+        prof = self.ctx.db.printer_profile(self.ctx.db.get("default_printer") or "")
+        lay = B.sheets(c, self._sides(prof), prof["offset_x_mm"], prof["offset_y_mm"])
+        page = self.preview.index if self.shown is c else 0
+        self.shown = c
+        front, back = c.front_img, c.back_img
+        self.preview.show_pages(len(lay.pages), lambda i: preview_image(lay, front, back, i, 6.0), page)
+
+    def _fill(self, pick=None):
+        """pick: the customer to select, else the same one as before."""
+        pick = pick or self._cur()
+        self._filling = True
         self.table.setRowCount(0)
         for c in self.batch.list():
             st = "Printed" if c.printed else ("Ready" if c.ready else "Waiting for the front")
             if c.ready and not c.found:
                 st += " (edges not found: check the preview)"
             _row(self.table, [c.no, c.label, "✓" if c.front_img is not None else "", "✓" if c.back_img is not None else "", c.copies, st], c)
-        if 0 <= keep < self.table.rowCount():
-            self.table.selectRow(keep)
+        rows = [self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in range(self.table.rowCount())]
+        if rows:
+            self.table.selectRow(next((r for r, c in enumerate(rows) if c is pick), 0))
+        self._filling = False
+        self._show()
 
     def _cur(self):
         r = self.table.currentRow()
@@ -501,7 +591,7 @@ class IdBatchScreen(QWidget):
         if not c or not c.ready:
             T.warn(self, "Pick a customer whose card has arrived.")
             return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._render(c))))
+        self.preview.bigger()
 
     def _print_all(self):
         todo = [c for c in self.batch.list() if c.ready and not c.printed]
