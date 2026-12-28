@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QSpinBox, QTableWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHeaderView, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ... import config
@@ -16,6 +16,7 @@ from ...devices import printers
 from ...modules.bills import counter as C
 from ...modules import doc_presets as DP
 from .. import theme as T
+from ..responsive import WrapRow
 from ..dialogs import PrintOptions
 from ..presets import PresetsDialog
 
@@ -30,9 +31,9 @@ class PrintInboxScreen(QWidget):
         self.bt_since: float | None = None   # Bluetooth receive window opened at
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
+        top = WrapRow()
         top.addWidget(T.page_header("Print inbox", "Files from WhatsApp Desktop, the CopyDesk phone app, Bluetooth, "
-                                    "USB drives, or Open files. Files that arrived together are grouped."), 1)
+                                    "USB drives, or Open files. Files that arrived together are grouped."), 1, 420)
         self.window = QComboBox()
         for h, t in ((2, "Last 2 hours"), (8, "Today (8 h)"), (24, "Last 24 hours")):
             self.window.addItem(t, h)
@@ -56,11 +57,12 @@ class PrintInboxScreen(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.itemChanged.connect(self._totals)
         l.addWidget(self.table, 1)
-        bottom = QHBoxLayout()
         self.folders = T.label("", "Muted", wrap=True)
-        bottom.addWidget(self.folders, 1)
+        l.addWidget(self.folders)
+        bottom = WrapRow()
         self.total = T.label("", "H2")
         bottom.addWidget(self.total)
+        bottom.addStretch(1)
         bottom.addWidget(T.label("Preset", "Muted"))
         self.preset = QComboBox()
         self.preset.setMinimumWidth(220)

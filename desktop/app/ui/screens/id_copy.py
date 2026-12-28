@@ -4,14 +4,14 @@ from __future__ import annotations
 from datetime import datetime
 
 import cv2
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QSpinBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLineEdit, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from ...devices import printers
 from ...modules.bills import counter as C
 from ...modules.cnic_copy import detect, layout as L
 from .. import theme as T
+from ..responsive import PicLabel, ScrollColumn, WrapRow
 from ..capture import CaptureBar
 from ..dialogs import PrintOptions
 from ..tone_picker import TonePicker
@@ -38,14 +38,13 @@ class SideBox(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.title = T.label(title, "H2")
-        self.pic = QLabel("Not captured yet")
-        self.pic.setFixedSize(300, 190)
-        self.pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pic = PicLabel(300, 190, "Not captured yet")
         self.pic.setStyleSheet(f"background: {T.BG}; border: 1px dashed #AEB8D6; border-radius: 8px; color: {T.MUTED};")
         self.note = T.label("", "Muted", wrap=True)
         lay.addWidget(self.title)
         lay.addWidget(self.pic)
         lay.addWidget(self.note)
+        lay.addStretch(1)
 
 
 class IdCopyScreen(QWidget):
@@ -57,9 +56,8 @@ class IdCopyScreen(QWidget):
         self.flat = {"front": None, "back": None}
         self.kinds = {"front": None, "back": None}
         self.charged_for = None
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
 
         left = QVBoxLayout()
         left.addWidget(T.page_header("ID copy", "Card on a dark mat. Front first, then back. Copies land back-to-back "
@@ -97,12 +95,12 @@ class IdCopyScreen(QWidget):
         self.bar = CaptureBar(ctx, webcam_overlay=live_card_overlay)
         self.bar.captured.connect(self._captured)
         l2.addWidget(self.bar)
-        boxes = QHBoxLayout()
+        boxes = WrapRow(spacing=12, fill=True)
         self.box = {"front": SideBox("Front"), "back": SideBox("Back")}
         boxes.addWidget(self.box["front"])
         boxes.addWidget(self.box["back"])
         l2.addLayout(boxes)
-        tools = QHBoxLayout()
+        tools = WrapRow()
         tools.addWidget(T.button("Swap sides", "ghost", self._swap))
         tools.addWidget(T.button("Rotate back 180°", "ghost", lambda: self._rotate("back")))
         tools.addWidget(T.button("Rotate front 180°", "ghost", lambda: self._rotate("front")))
@@ -120,10 +118,12 @@ class IdCopyScreen(QWidget):
         lw = QWidget()
         lw.setLayout(left)
         lw.setMaximumWidth(680)
-        root.addWidget(lw, 1)
+        self.steps = ScrollColumn(lw)
+        self.steps.setMaximumWidth(692)
+        root.addWidget(self.steps, 3)
 
         c3, l3 = T.card(title="4. Layout preview", sub="A4 at print scale")
-        opts = QHBoxLayout()
+        opts = WrapRow()
         self.mode = QComboBox()
         self.mode.addItem("Double-sided (back behind front)", "duplex")
         self.mode.addItem("Both sides on one page", "same_page")
@@ -132,36 +132,35 @@ class IdCopyScreen(QWidget):
         self.copies.setRange(1, 10)
         self.copies.setPrefix("Cards per side: ")
         self.copies.valueChanged.connect(self._preview)
-        opts.addWidget(self.mode, 1)
+        opts.addWidget(self.mode, 1, 200)
         opts.addWidget(self.copies)
         l3.addLayout(opts)
-        st = QHBoxLayout()
+        st = WrapRow()
         self.stamp = QLineEdit()
         self.stamp.setPlaceholderText("Purpose stamp, e.g. bank account (optional)")
         self.stamp.editingFinished.connect(self._reprocess)
         self.marks = QCheckBox("Crop marks")
         self.marks.setChecked(True)
-        st.addWidget(self.stamp, 1)
+        st.addWidget(self.stamp, 1, 200)
         st.addWidget(self.marks)
         l3.addLayout(st)
         pv = QHBoxLayout()
-        self.page_lbl = [QLabel(), QLabel()]
+        self.page_lbl = [PicLabel(230, 326), PicLabel(230, 326)]
         for lab in self.page_lbl:
-            lab.setFixedSize(230, 326)
-            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lab.setStyleSheet(f"background: white; border: 1px solid {T.LINE};")
             pv.addWidget(lab)
         l3.addLayout(pv)
         self.page_cap = T.label("", "Muted")
         l3.addWidget(self.page_cap)
-        acts = QHBoxLayout()
+        acts = WrapRow()
         acts.addWidget(T.button("Save PDF", "", self._save_pdf))
         acts.addWidget(T.button("Save .docx", "", self._save_docx))
         acts.addStretch(1)
         acts.addWidget(T.button("Print", "primary", self._print))
         l3.addLayout(acts)
         l3.addWidget(T.button("Printer calibration sheet…", "ghost", self._calibration))
-        root.addWidget(c3)
+        l3.addStretch(1)
+        root.addWidget(c3, 2)
         ctx.job_changed.connect(lambda _: self._load_stamp())
 
     # ------------------------------------------------------------------

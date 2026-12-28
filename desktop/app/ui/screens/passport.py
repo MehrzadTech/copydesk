@@ -4,13 +4,14 @@ from __future__ import annotations
 from datetime import datetime
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QVBoxLayout, QWidget
 
 from ...devices import printers
 from ...modules.bills import counter as C
 from ...modules.cnic_copy.detect import save_image
 from ...modules.passport_photo import photo as P
 from .. import theme as T
+from ..responsive import PicLabel, WrapRow
 from ..capture import CaptureBar
 from ..dialogs import PrintOptions
 
@@ -25,9 +26,8 @@ class PassportScreen(QWidget):
         self.nx = self.ny = 0.0
         self.zoom = 1.0
         self._spec = P.PASSPORT
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
 
         left = QVBoxLayout()
         left.addWidget(T.page_header("Passport photo", "Customer in front of the webcam and a white sheet, or "
@@ -45,9 +45,7 @@ class PassportScreen(QWidget):
         self.bar = CaptureBar(ctx, sides=("photo",), webcam_overlay=self._overlay)
         self.bar.captured.connect(self._captured)
         l1.addWidget(self.bar)
-        self.view = QLabel("No photo yet")
-        self.view.setFixedSize(520, 390)
-        self.view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.view = PicLabel(520, 390, "No photo yet")
         self.view.setStyleSheet(f"background: {T.BG}; border-radius: 8px; color: {T.MUTED};")
         l1.addWidget(self.view)
         self.warns = T.label("", wrap=True)
@@ -59,9 +57,7 @@ class PassportScreen(QWidget):
         root.addWidget(lw, 1)
 
         c2, l2 = T.card(title="Photo")
-        self.out = QLabel()
-        self.out.setFixedSize(210, 270)
-        self.out.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.out = PicLabel(210, 270)
         self.out.setStyleSheet(f"border: 1px solid {T.LINE};")
         l2.addWidget(self.out, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.white = QComboBox()
@@ -90,27 +86,30 @@ class PassportScreen(QWidget):
         l2.addLayout(g)
         self.ratio = T.label("", "Muted")
         l2.addWidget(self.ratio)
-        sh = QHBoxLayout()
+        l2.addStretch(1)
+        root.addWidget(c2, 0, 290)
+
+        c3, l3 = T.card(title="Print sheet")
+        sh = WrapRow()
         self.count = QComboBox()
         self.paper = QComboBox()
         self.paper.addItems(list(P.PAPERS))
         self.paper.setCurrentText("A4")
         self.paper.currentIndexChanged.connect(self._counts)
-        sh.addWidget(self.count)
-        sh.addWidget(self.paper)
-        l2.addLayout(sh)
-        acts = QHBoxLayout()
+        sh.addWidget(self.count, 1)
+        sh.addWidget(self.paper, 1)
+        l3.addLayout(sh)
+        acts = WrapRow()
         acts.addWidget(T.button("Save sheet PDF", "", self._save_sheet))
         acts.addWidget(T.button("Print sheet", "primary", self._print))
-        l2.addLayout(acts)
-        more = QHBoxLayout()
+        l3.addLayout(acts)
+        more = WrapRow()
         more.addWidget(T.button("Send on WhatsApp…", "", self._whatsapp, "Save the photo and open the customer's chat"))
         more.addWidget(T.button("Save as…", "ghost", self._save_as, "JPG, PDF or Word"))
-        l2.addLayout(more)
-        l2.addWidget(T.button("Use for a portal upload →", "ghost", self._to_portal))
-        l2.addStretch(1)
-        c2.setFixedWidth(330)
-        root.addWidget(c2)
+        l3.addLayout(more)
+        l3.addWidget(T.button("Use for a portal upload →", "ghost", self._to_portal))
+        l3.addStretch(1)
+        root.addWidget(c3, 0, 290)
         self._spec_changed()
 
     # ------------------------------------------------------------------

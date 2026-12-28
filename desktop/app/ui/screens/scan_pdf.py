@@ -14,6 +14,7 @@ from ...modules.bills import counter as C
 from ...modules.cnic_copy.detect import save_image
 from ...modules.scan_pdf import pages as PG
 from .. import theme as T
+from ..responsive import WrapRow
 from ..capture import CaptureBar
 from ..dialogs import PrintOptions
 from ..tone_picker import TonePicker
@@ -25,9 +26,8 @@ class ScanPdfScreen(QWidget):
         self.ctx, self.go = ctx, go
         self.raw: list = []
         self.clean: list = []
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
         left = QVBoxLayout()
         left.addWidget(T.page_header("Scan to PDF", "Add pages in order. Each page is straightened and cleaned; "
                                      "drag to reorder."))
@@ -42,7 +42,7 @@ class ScanPdfScreen(QWidget):
         opts.addWidget(self.crop)
         opts.addStretch(1)
         l1.addLayout(opts)
-        l1.addWidget(T.label("Correction before printing: tap the look you want. It applies to every page.", "H2"))
+        l1.addWidget(T.label("Correction before printing: tap the look you want. It applies to every page.", "H2", wrap=True))
         self.tone = TonePicker(ctx, "page")
         self.tone.changed.connect(lambda *_: self._reclean())
         l1.addWidget(self.tone)
@@ -53,8 +53,9 @@ class ScanPdfScreen(QWidget):
         self.list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.list.setMovement(QListWidget.Movement.Snap)
         self.list.setSpacing(8)
+        self.list.setMinimumHeight(250)   # one full row of pages
         l1.addWidget(self.list, 1)
-        tools = QHBoxLayout()
+        tools = WrapRow()
         tools.addWidget(T.button("Rotate page", "ghost", self._rotate))
         tools.addWidget(T.button("Remove page", "ghost", self._remove))
         tools.addStretch(1)
@@ -66,7 +67,6 @@ class ScanPdfScreen(QWidget):
         root.addWidget(lw, 1)
 
         c2, l2 = T.card(title="Make PDF")
-        c2.setFixedWidth(300)
         self.kb = QSpinBox()
         self.kb.setRange(0, 50000)
         self.kb.setValue(0)
@@ -85,7 +85,7 @@ class ScanPdfScreen(QWidget):
         l2.addWidget(T.button("Save PDF to token folder", "primary", self._save))
         l2.addWidget(T.button("Print pages", "", self._print))
         l2.addStretch(1)
-        root.addWidget(c2)
+        root.addWidget(c2, 0, 300)
 
     def _thumb(self, img):
         return QIcon(T.bgr_to_pixmap(img, 150, 210))

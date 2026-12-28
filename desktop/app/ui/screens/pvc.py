@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QSpinBox, QVBoxLayout, QWidget)
 
 from ...devices import printers
 from ...modules.bills import counter as C
 from ...modules.cnic_copy import detect
 from ...modules.pvc_copy import pvc
 from .. import theme as T
+from ..responsive import PicLabel, WrapRow
 from ..capture import CaptureBar
 from ..dialogs import PrintOptions
 
@@ -42,9 +42,8 @@ class PvcScreen(QWidget):
         super().__init__()
         self.ctx, self.go = ctx, go
         self.cards = {"front": None, "back": None}
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
         left = QVBoxLayout()
         left.addWidget(T.page_header("PVC card copy", "For school, staff, club, business and event cards only. "
                                      "Scan at 600 dpi on the flatbed."))
@@ -62,12 +61,10 @@ class PvcScreen(QWidget):
         self.bar = CaptureBar(ctx)
         self.bar.captured.connect(self._captured)
         l1.addWidget(self.bar)
-        pics = QHBoxLayout()
+        pics = WrapRow(spacing=12, fill=True)
         self.pic = {}
         for s in ("front", "back"):
-            lab = QLabel(s.title())
-            lab.setFixedSize(300, 190)
-            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lab = PicLabel(300, 190, s.title())
             lab.setStyleSheet(f"background: {T.BG}; border: 1px dashed #AEB8D6; border-radius: 8px;")
             self.pic[s] = lab
             pics.addWidget(lab)
@@ -79,7 +76,6 @@ class PvcScreen(QWidget):
         root.addWidget(lw, 1)
 
         c2, l2 = T.card(title="PVC print")
-        c2.setFixedWidth(300)
         self.bleed = QCheckBox("1 mm bleed")
         self.copies = QSpinBox()
         self.copies.setRange(1, 200)
@@ -93,7 +89,7 @@ class PvcScreen(QWidget):
         self.result = T.label("", "Muted", wrap=True)
         l2.addWidget(self.result)
         l2.addStretch(1)
-        root.addWidget(c2)
+        root.addWidget(c2, 0, 300)
 
     def _side(self, s):
         self.bar.side = s

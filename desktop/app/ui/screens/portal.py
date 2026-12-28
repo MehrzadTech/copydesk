@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QListWidget, QSpinBox,
+from PySide6.QtWidgets import (QComboBox, QHeaderView, QListWidget, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ...modules.bills import counter as C
 from ...modules.portal_resize import resize as R
 from ...modules.scan_pdf.pages import build_pdf, clean_page
 from .. import theme as T
+from ..responsive import AutoGrid, WrapRow
 from ..capture import CaptureBar
 
 
@@ -20,18 +21,16 @@ class PortalScreen(QWidget):
         self.presets = []
         self.done: dict[int, str] = {}
         self.charged = set()
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
 
         c1, l1 = T.card(title="Portal")
-        c1.setFixedWidth(260)
         self.portals = QListWidget()
         self.portals.currentTextChanged.connect(self._load_presets)
         l1.addWidget(self.portals, 1)
         l1.addWidget(T.label("Limits marked 'check' are examples until Mehrzad Technologies confirms them in an "
                              "update pack. Always compare with the portal's own instructions.", "Muted", wrap=True))
-        root.addWidget(c1)
+        root.addWidget(c1, 0, 240)
 
         mid = QVBoxLayout()
         mid.addWidget(T.page_header("Portal upload pack", "Each item is sized to the portal's pixel and KB limit and "
@@ -51,7 +50,7 @@ class PortalScreen(QWidget):
         mid.addWidget(c2, 1)
 
         c3, l3 = T.card(title="Custom size")
-        f = QFormLayout()
+        l3.addWidget(T.label("W · H · min · max · kind", "Muted"))
         self.cw, self.chh, self.cmin, self.cmax = QSpinBox(), QSpinBox(), QSpinBox(), QSpinBox()
         for s, v, suf in ((self.cw, 350, " px"), (self.chh, 450, " px"), (self.cmin, 10, " KB"), (self.cmax, 100, " KB")):
             s.setRange(0, 20000)
@@ -59,17 +58,16 @@ class PortalScreen(QWidget):
             s.setSuffix(suf)
         self.ctype = QComboBox()
         self.ctype.addItems(["photo", "signature", "thumb", "document"])
-        row = QHBoxLayout()
+        row = AutoGrid(cell=110)
         for w in (self.cw, self.chh, self.cmin, self.cmax, self.ctype):
             row.addWidget(w)
-        f.addRow("W · H · min · max · kind", row)
-        l3.addLayout(f)
+        l3.addLayout(row)
         l3.addWidget(T.label("Choose 'Custom size' in the checklist to use these numbers. 0 px keeps that side free.",
                              "Muted", wrap=True))
         mid.addWidget(c3)
-        acts = QHBoxLayout()
+        acts = WrapRow()
         self.status = T.label("", "Muted")
-        acts.addWidget(self.status, 1)
+        acts.addWidget(self.status, 1, 200)
         acts.addWidget(T.button("Open token folder", "primary", self._open_folder))
         mid.addLayout(acts)
         mw = QWidget()

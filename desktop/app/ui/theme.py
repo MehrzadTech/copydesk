@@ -6,10 +6,11 @@ import cv2
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontDatabase, QImage, QPixmap
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QVBoxLayout,
+from PySide6.QtWidgets import (QFrame, QLabel, QMessageBox, QPushButton, QSizePolicy, QVBoxLayout,
                                QWidget)
 
 from .. import config
+from .responsive import WrapRow
 
 PRI = "#2447A8"
 PRI_LIGHT = "#E6EEFF"
@@ -29,13 +30,14 @@ QSS = f"""
 QMainWindow, QDialog, #Canvas {{ background: {BG}; }}
 #Sidebar {{ background: {DARK}; }}
 #Sidebar QPushButton {{ color: #C9D1E0; background: transparent; border: none; text-align: left;
-    padding: 9px 16px; border-radius: 8px; font-size: 13px; }}
+    padding: 7px 14px; border-radius: 8px; font-size: 13px; }}
 #Sidebar QPushButton:hover {{ background: #1E2C57; color: white; }}
 #Sidebar QPushButton:checked {{ background: {PRI}; color: white; font-weight: 600; }}
 #Sidebar QPushButton:disabled {{ color: #4A5577; }}
 #Brand {{ color: white; font-size: 18px; font-weight: 700; padding: 18px 16px 4px 16px; }}
 #BrandSub {{ color: #AEB8D6; font-size: 11px; padding: 0 16px 14px 16px; }}
 #Card {{ background: white; border: 1px solid {LINE}; border-radius: 12px; }}
+#TopBar {{ background: white; border-bottom: 1px solid {LINE}; }}
 #Banner {{ background: #FFF2D9; border-bottom: 1px solid {AMBER}; }}
 #Banner QLabel {{ color: #7A4A00; }}
 #BannerBad {{ background: #FDE8E6; border-bottom: 1px solid {BAD}; }}
@@ -66,6 +68,17 @@ QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 8px; background: wh
 QTabBar::tab {{ padding: 8px 14px; background: transparent; }}
 QTabBar::tab:selected {{ color: {PRI}; border-bottom: 2px solid {PRI}; font-weight: 600; }}
 QCheckBox, QRadioButton {{ spacing: 6px; }}
+#PageScroll, #PageScroll > QWidget > QWidget {{ background: transparent; }}
+QScrollBar:vertical {{ background: #E9EDF5; width: 12px; margin: 0; border: none; }}
+QScrollBar:horizontal {{ background: #E9EDF5; height: 12px; margin: 0; border: none; }}
+QScrollBar::handle {{ background: #A3AEC6; border-radius: 4px; margin: 2px; }}
+QScrollBar::handle:vertical {{ min-height: 36px; }}
+QScrollBar::handle:horizontal {{ min-width: 36px; }}
+QScrollBar::handle:hover {{ background: {PRI}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+#Sidebar QScrollBar:vertical {{ background: #1A2850; width: 10px; }}
+#Sidebar QScrollBar::handle {{ background: #5A6A9A; }}
 QToolTip {{ background: {DARK}; color: white; border: none; padding: 4px; }}
 """
 
@@ -95,7 +108,7 @@ def card(parent: QWidget | None = None, title: str | None = None, sub: str | Non
     lay.setContentsMargins(margins, margins, margins, margins)
     lay.setSpacing(10)
     if title:
-        h = QHBoxLayout()
+        h = WrapRow(spacing=6)
         t = QLabel(_tr(title))
         t.setObjectName("H2")
         h.addWidget(t)
@@ -103,7 +116,6 @@ def card(parent: QWidget | None = None, title: str | None = None, sub: str | Non
             s = QLabel(_tr(sub))
             s.setObjectName("Muted")
             h.addWidget(s)
-        h.addStretch(1)
         lay.addLayout(h)
     return f, lay
 
