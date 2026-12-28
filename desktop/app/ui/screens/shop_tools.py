@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QComboBox, QDateEdit, QDialog, QDialogButtonBox, 
 from ...modules.bills import counter as C
 from ...storage import archive
 from .. import theme as T
+from ..responsive import AutoGrid, WrapRow
 from .extra import _row, _rows_of, _table
 
 KINDS = [("", "All customers"), ("regular", "Regular customers"), ("school", "Schools and colleges"), ("office", "Offices and courts")]
@@ -36,9 +37,9 @@ class CustomersScreen(QWidget):
         self.ctx, self.go = ctx, go
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
+        top = WrapRow()
         top.addWidget(T.page_header("Customers and orders", "Regulars, schools, colleges and offices. Every job a customer "
-                                    "had, its files and bills; print a job again in one tap."), 1)
+                                    "had, its files and bills; print a job again in one tap."), 1, 420)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search name or phone")
         self.search.textChanged.connect(self.refresh)
@@ -46,28 +47,28 @@ class CustomersScreen(QWidget):
         for k, v in KINDS:
             self.kind.addItem(v, k)
         self.kind.currentIndexChanged.connect(self.refresh)
-        top.addWidget(self.search)
+        top.addWidget(self.search, 0, 190)
         top.addWidget(self.kind)
         top.addWidget(T.button("New customer", "", self._new))
         top.addWidget(T.button("New bulk order", "primary", self._bulk, "School or office order with pickup date and advance"))
         root.addLayout(top)
-        body = QHBoxLayout()
+        body = WrapRow(spacing=14, fill=True)
         c1, l1 = T.card(title="Customers")
         self.cust = _table(["Name", "Kind", "Phone", "Jobs", "Balance"])
         self.cust.itemSelectionChanged.connect(self._jobs)
         l1.addWidget(self.cust, 1)
-        body.addWidget(c1, 3)
+        body.addWidget(c1, 3, 320)
         c2, l2 = T.card(title="Jobs")
         self.jobs = _table(["Date", "Token", "Work", "Total", "Paid", "Pickup", "Files"], 2)
         self.jobs.itemSelectionChanged.connect(self._files)
         l2.addWidget(self.jobs, 1)
-        r2 = QHBoxLayout()
+        r2 = WrapRow()
         r2.addWidget(T.button("Repeat this job", "", self._repeat, "New token for the same work and customer"))
         r2.addWidget(T.button("Open token", "ghost", self._open_token))
         r2.addWidget(T.button("Save list…", "ghost", self._export, "Excel, Word or PDF"))
         r2.addStretch(1)
         l2.addLayout(r2)
-        body.addWidget(c2, 4)
+        body.addWidget(c2, 4, 400)
         c3, l3 = T.card(title="Files of the job")
         self.files = _table(["File", "Kept until"], 0)
         l3.addWidget(self.files, 1)
@@ -78,7 +79,7 @@ class CustomersScreen(QWidget):
             b.setMinimumHeight(36)
             r3.addWidget(b, i // 2, i % 2)
         l3.addLayout(r3)
-        body.addWidget(c3, 3)
+        body.addWidget(c3, 3, 280)
         root.addLayout(body, 1)
 
     def showEvent(self, e):
@@ -398,7 +399,7 @@ class CopierCard(QWidget):
         top.addWidget(self.base)
         top.addWidget(self.paper, 1)
         lay.addLayout(top)
-        g = QHBoxLayout()
+        g = AutoGrid(cell=60, spacing=6)
         for n in (1, 2, 5, 10, 20, 50, 100):
             b = T.button(f"+{n}", "", lambda _=False, n=n: self._add(n))
             b.setMinimumHeight(44)
@@ -435,15 +436,15 @@ class ExpensesScreen(QWidget):
         self.ctx = ctx
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
+        top = WrapRow()
         top.addWidget(T.page_header("Expenses and profit", "Rent, electricity, paper, toner and salaries against the work billed. "
-                                    "Only on this PC; the owner turns it on in Settings > Shop."), 1)
+                                    "Only on this PC; the owner turns it on in Settings > Shop."), 1, 420)
         self.month = QDateEdit(QDate.currentDate())
         self.month.setDisplayFormat("MMMM yyyy")
         self.month.dateChanged.connect(self.refresh)
         top.addWidget(self.month)
         root.addLayout(top)
-        body = QHBoxLayout()
+        body = WrapRow(spacing=14, fill=True)
         c1, l1 = T.card(title="Add an expense")
         f = QFormLayout()
         self.day = QDateEdit(QDate.currentDate())
@@ -464,19 +465,18 @@ class ExpensesScreen(QWidget):
         l1.addLayout(f)
         l1.addWidget(T.button("Add expense", "primary", self._add))
         l1.addStretch(1)
-        c1.setFixedWidth(360)
-        body.addWidget(c1)
+        body.addWidget(c1, 0, 340)
         c2, l2 = T.card(title="This month")
         self.sum = T.label("", "H2", wrap=True)
         l2.addWidget(self.sum)
         self.t = _table(["Date", "For", "Amount", "Note"], 3)
         l2.addWidget(self.t, 1)
-        r = QHBoxLayout()
+        r = WrapRow()
         r.addWidget(T.button("Delete selected", "ghost", self._delete))
         r.addStretch(1)
         r.addWidget(T.button("Save…", "ghost", self._export, "Excel, Word or PDF"))
         l2.addLayout(r)
-        body.addWidget(c2, 1)
+        body.addWidget(c2, 1, 380)
         root.addLayout(body, 1)
 
     def showEvent(self, e):

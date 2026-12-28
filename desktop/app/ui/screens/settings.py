@@ -18,6 +18,7 @@ from ...storage.db import valid_pin_format
 from ...sync import cloud as CL
 from ...sync import packs
 from .. import theme as T
+from ..responsive import PageScroll, WrapRow
 
 AREA = [("urban", "Urban (city, volume shop)"), ("town", "Small town"), ("village", "Village point")]
 from ...i18n import LANGUAGES as LANGS
@@ -32,14 +33,14 @@ class SettingsScreen(QWidget):
         root.addWidget(T.page_header("Settings", "Owner only. Changes are written to the audit log."))
         self.tabs = QTabWidget()
         root.addWidget(self.tabs, 1)
-        self.tabs.addTab(self._shop_tab(), "Shop")
-        self.tabs.addTab(self._prices_tab(), "Prices")
-        self.tabs.addTab(self._staff_tab(), "Staff and PINs")
-        self.tabs.addTab(self._devices_tab(), "Devices and printers")
-        self.tabs.addTab(self._privacy_tab(), "Privacy")
-        self.tabs.addTab(self._backup_tab(), "Backup")
-        self.tabs.addTab(self._licence_tab(), "Licence and updates")
-        self.tabs.addTab(self._audit_tab(), "Audit log")
+        self.tabs.addTab(PageScroll(self._shop_tab()), "Shop")
+        self.tabs.addTab(PageScroll(self._prices_tab()), "Prices")
+        self.tabs.addTab(PageScroll(self._staff_tab()), "Staff and PINs")
+        self.tabs.addTab(PageScroll(self._devices_tab()), "Devices and printers")
+        self.tabs.addTab(PageScroll(self._privacy_tab()), "Privacy")
+        self.tabs.addTab(PageScroll(self._backup_tab()), "Backup")
+        self.tabs.addTab(PageScroll(self._licence_tab()), "Licence and updates")
+        self.tabs.addTab(PageScroll(self._audit_tab()), "Audit log")
         self.tabs.currentChanged.connect(lambda _: self.refresh())
 
     def showEvent(self, e):
@@ -69,7 +70,7 @@ class SettingsScreen(QWidget):
         self.s_exp = QCheckBox("Expenses and profit page (this PC, owner only)")
         f.addRow(self.s_copier)
         f.addRow(self.s_exp)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Save", "primary", self._save_shop))
         row.addWidget(T.button("Reset prices to area defaults", "", self._reset_prices))
         row.addStretch(1)
@@ -225,7 +226,7 @@ class SettingsScreen(QWidget):
         lay = QVBoxLayout(w)
         self.st_list = QListWidget()
         lay.addWidget(self.st_list, 1)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Add operator", "", lambda: self._add_staff("operator")))
         row.addWidget(T.button("Add owner", "", lambda: self._add_staff("owner")))
         row.addWidget(T.button("Change PIN", "", self._change_pin))
@@ -316,7 +317,7 @@ class SettingsScreen(QWidget):
         self.wf = QListWidget()
         self.wf.setMaximumHeight(110)
         lay.addWidget(self.wf)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Add folder", "", self._add_folder))
         row.addWidget(T.button("Remove folder", "", self._rm_folder))
         row.addStretch(1)
@@ -384,7 +385,7 @@ class SettingsScreen(QWidget):
         self.pv_lock.setRange(1, 60)
         self.pv_lock.setSuffix(" minutes")
         f.addRow("Lock the screen when idle for", self.pv_lock)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Save", "primary", self._save_privacy))
         row.addWidget(T.button("Delete all job files now", "danger", self._purge_all))
         row.addStretch(1)
@@ -426,7 +427,7 @@ class SettingsScreen(QWidget):
         row.addWidget(self.bk_dir, 1)
         row.addWidget(T.button("Choose…", "", self._pick_backup))
         f.addRow("Backup folder (second drive or USB)", row)
-        b = QHBoxLayout()
+        b = WrapRow()
         b.addWidget(T.button("Save folder", "", self._save_backup_dir))
         b.addWidget(T.button("Back up now", "primary", self._backup_now))
         b.addWidget(T.button("Show recovery code", "", self._show_code))
@@ -510,7 +511,7 @@ class SettingsScreen(QWidget):
         self.lc_code.setPlaceholderText("Paste the licence code from WhatsApp (starts with CDL1-)")
         self.lc_code.setMaximumHeight(90)
         lay.addWidget(self.lc_code)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Activate pasted code", "primary", self._activate_code))
         row.addWidget(T.button("Load licence file…", "", self._activate_file))
         row.addWidget(T.button("Apply update pack…", "", self._apply_pack))

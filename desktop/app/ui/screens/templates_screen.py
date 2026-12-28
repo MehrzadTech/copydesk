@@ -12,13 +12,14 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QTextCharFormat
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
-                               QScrollArea, QSpinBox, QTextEdit, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QSpinBox, QTextEdit, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from ... import config
 from ...modules import doc_presets as DP
 from ...modules import templates as TP
 from .. import theme as T
+from ..responsive import AutoGrid, PageScroll, WrapRow
 
 
 def open_with_system(path: Path) -> None:
@@ -35,9 +36,8 @@ class TemplatesScreen(QWidget):
         self.items: list[TP.Template] = []
         self.cur: TP.Template | None = None
         self.boxes: dict[str, QLineEdit] = {}
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
 
         left = QVBoxLayout()
         left.addWidget(T.page_header("Word and Excel templates", "CVs, affidavits, court papers, agreements, applications, "
@@ -50,7 +50,7 @@ class TemplatesScreen(QWidget):
         self.tree.setHeaderHidden(True)
         self.tree.itemSelectionChanged.connect(self._picked)
         left.addWidget(self.tree, 1)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Refresh online", "ghost", self._refresh, "Get new and updated templates and forms"))
         row.addWidget(T.button("Add my own file…", "ghost", self._add_own, "Keep a Word or Excel file of yours as a template"))
         left.addLayout(row)
@@ -58,8 +58,7 @@ class TemplatesScreen(QWidget):
         left.addWidget(self.src)
         lw = QWidget()
         lw.setLayout(left)
-        lw.setMaximumWidth(380)
-        root.addWidget(lw)
+        root.addWidget(lw, 0, 320)
 
         mid, ml = T.card(title="Fill the blanks", sub="Empty blanks print as a line to write on")
         self.title = T.label("Pick a template", "H2", wrap=True)
@@ -68,14 +67,11 @@ class TemplatesScreen(QWidget):
         ml.addWidget(self.desc)
         self.form_host = QWidget()
         self.form = QFormLayout(self.form_host)
-        sc = QScrollArea()
-        sc.setWidgetResizable(True)
-        sc.setWidget(self.form_host)
+        sc = PageScroll(self.form_host)
         ml.addWidget(sc, 1)
-        root.addWidget(mid, 1)
+        root.addWidget(mid, 1, 320)
 
         right, rl = T.card(title="Header and paper")
-        right.setFixedWidth(330)
         self.h_on = QCheckBox("Header on top")
         rl.addWidget(self.h_on)
         f = QFormLayout()
@@ -89,13 +85,14 @@ class TemplatesScreen(QWidget):
         self.stamp.setRange(0, 200)
         self.stamp.setSuffix(" mm")
         self.stamp_row = QWidget()
-        sr = QHBoxLayout(self.stamp_row)
-        sr.setContentsMargins(0, 0, 0, 0)
+        sr = WrapRow(self.stamp_row)
         sr.addWidget(T.label("Blank at top for the stamp"))
         sr.addWidget(self.stamp)
         sr.addWidget(T.button("Test page", "ghost", self._stamp_test, "Print a Legal page with lines at these distances to check your stamp paper"))
         rl.addWidget(self.stamp_row)
         rl.addSpacing(8)
+        bg = AutoGrid(cell=130, most=2)
+        rl.addLayout(bg)
         for text, kind, slot, tip in (
                 ("Open in Word / Excel", "primary", self._open_office, "Fills the blanks and opens the file in Microsoft Word or Excel"),
                 ("Edit here", "", self._edit_here, "A simple editor inside CopyDesk, no Word needed"),
@@ -105,11 +102,11 @@ class TemplatesScreen(QWidget):
                 ("Delete my copy", "ghost", self._delete_mine, "")):
             b = T.button(text, kind, slot, tip)
             b.setMinimumHeight(40)
-            rl.addWidget(b)
+            bg.addWidget(b)
             if text == "Delete my copy":
                 self.del_btn = b
         rl.addStretch(1)
-        root.addWidget(right)
+        root.addWidget(right, 0, 320)
 
     def _pic_row(self, lay, label):
         w = QWidget()

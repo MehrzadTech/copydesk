@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QDialog, QSlider
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -15,6 +16,7 @@ from ..storage import backup as B
 from ..storage import workspace as ws
 from . import theme as T
 from .dialogs import PinPad
+from .responsive import PageScroll, PageStack, WrapRow, fit_window
 from .screens.counter import CounterScreen
 from .screens.forms_screen import FormsScreen, UrduPadScreen
 from .screens.id_copy import IdCopyScreen
@@ -32,7 +34,7 @@ from .screens.extra import CustomerFormsScreen, IdBatchScreen, JobsScreen, ShopT
 # key, sidebar label, screen class, licence module (None = always), owner only
 NAV = [
     ("counter", "🏠  Counter", CounterScreen, None, False),
-    ("id_copy", "🪪  ID copy", IdCopyScreen, "id_copy", False),
+    ("id_copy", "🆔  ID copy", IdCopyScreen, "id_copy", False),
     ("passport", "🧑  Passport photo", PassportScreen, "passport", False),
     ("portal", "🌐  Portal presets", PortalScreen, "portal", False),
     ("scan_pdf", "📄  Scan to PDF", ScanPdfScreen, "scan_pdf", False),
@@ -63,6 +65,11 @@ class IdleFilter(QObject):
     def eventFilter(self, obj, ev):
         if ev.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress, QEvent.Type.MouseMove):
             self.last = time.time()
+        elif ev.type() == QEvent.Type.Wheel and isinstance(obj, (QComboBox, QAbstractSpinBox, QSlider)):
+            ev.ignore()   # the wheel scrolls the page; it must never change a price, size or count on the way
+            return True
+        elif ev.type() == QEvent.Type.Show and isinstance(obj, QDialog):
+            QTimer.singleShot(0, obj, lambda: fit_window(obj))
         return False
 
 
@@ -145,10 +152,14 @@ class MainWindow(QMainWindow):
         self.ctx = ctx
         self.setWindowTitle(f"{config.APP_NAME} · {config.PUBLISHER}")
         self.resize(1366, 800)
+        room = self.screen().availableGeometry()
+        if room.width() <= 1366 or room.height() <= 830:   # small counter screens: use all of it
+            self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
         self.root = QStackedWidget()
         self.setCentralWidget(self.root)
         self.signin = SignInPage(ctx, self._after_signin)
-        self.root.addWidget(self.signin)
+        self.signin_page = PageScroll(self.signin)
+        self.root.addWidget(self.signin_page)
 
         app = QWidget()
         h = QHBoxLayout(app)
@@ -185,6 +196,7 @@ class MainWindow(QMainWindow):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }")
+        self.nav_scroll = scroll
         sl.addWidget(scroll, 1)
         fb = QPushButton("💬  Send feedback")
         fb.clicked.connect(self._feedback)
@@ -209,8 +221,8 @@ class MainWindow(QMainWindow):
         bl.addWidget(T.button("Licence…", "", lambda: self.go("settings", tab=6)))
         right.addWidget(self.banner)
         top = QFrame()
-        top.setStyleSheet(f"background: white; border-bottom: 1px solid {T.LINE};")
-        tl = QHBoxLayout(top)
+        top.setObjectName("TopBar")
+        tl = WrapRow(top, spacing=6)
         tl.setContentsMargins(20, 8, 20, 8)
         self.token_lbl = T.label("No active token", "H2")
         tl.addWidget(self.token_lbl)
@@ -231,7 +243,7 @@ class MainWindow(QMainWindow):
         self.clock = T.label("", "Muted")
         tl.addWidget(self.clock)
         right.addWidget(top)
-        self.stack = QStackedWidget()
+        self.stack = PageStack()
         self.stack.setObjectName("Canvas")
         self.screens: dict[str, QWidget] = {}
         for key, _, cls, *_ in NAV:
@@ -395,7 +407,7 @@ class MainWindow(QMainWindow):
         if self.ctx.staff:
             self.ctx.sign_out()
         self.signin.reload()
-        self.root.setCurrentWidget(self.signin)
+        self.root.setCurrentWidget(self.signin_page)
 
     def refresh_nav(self):
         from ..modules import rates as R  # noqa: PLC0415
@@ -461,6 +473,7 @@ class MainWindow(QMainWindow):
             scr.receive(**kwargs)
         self.stack.setCurrentWidget(scr)
         self.nav_btns[key].setChecked(True)
+        self.nav_scroll.ensureWidgetVisible(self.nav_btns[key], 0, 40)
 
     def _new_token(self):
         try:

@@ -79,9 +79,13 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
 * **Counter** — token queue, job tiles, today's cash, and the job ticket (add items, take
   cash/JazzCash/Easypaisa/Raast/bank payment, move the rest to udhaar, ready, delivered,
   print ticket with the consent line, delete files now).
-* **ID copy** — capture front and back (phone QR, scanner, webcam or file); edges are found,
-  perspective fixed and the card cropped to 85.6 × 54 mm (ID-1), 105 × 74 or 125 × 88 mm.
-  Up to 10 cards per side; backs are placed at 210 − x − w so they land behind the fronts;
+* **ID copy** — capture front and back (phone QR, scanner, webcam or file); the card is
+  found in a scan or an ordinary phone photo (in a hand, on a busy table), perspective fixed,
+  turned upright by its portrait and cropped to its true size: 85.6 × 54 mm (ID-1), 105 × 74,
+  125 × 88 mm, or its own proportions. **Set corners by hand** covers the photos it can't read.
+  Up to 10 copies per sheet; each row shows front and back, and the other face carries the
+  matching sides exactly behind them. A printer that can't turn the paper prints one side,
+  waits for the paper to be turned, then prints the other;
   optional "For … only, date" stamp; Print, PDF or editable .docx. Print the calibration
   sheet once per printer and enter the offsets in Settings.
 * **Passport photo** — face guide with checks (no face, tilt, shadow, eyes), white

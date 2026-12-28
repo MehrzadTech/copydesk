@@ -25,6 +25,7 @@ from ...sync import content as CT
 from ...sync.cloud import K_DEVICE_KEY, CloudClient, CloudError, Offline
 from .. import theme as T
 from ..dialogs import print_two_sided
+from ..responsive import WrapRow
 
 
 class _Bridge(QObject):
@@ -91,14 +92,14 @@ class JobsScreen(QWidget):
         self.jobs: list[dict] = []
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
+        top = WrapRow()
         top.addWidget(T.page_header("Govt jobs and results", "New government jobs with forms to print, results, admit cards, "
-                                    "admissions and scholarships. Updated by Mehrzad Technologies; no app update needed."), 1)
+                                    "admissions and scholarships. Updated by Mehrzad Technologies; no app update needed."), 1, 420)
         self.when = T.label("", "Muted")
         top.addWidget(self.when)
         top.addWidget(T.button("Refresh", "", self.refresh_online))
         root.addLayout(top)
-        bar = QHBoxLayout()
+        bar = WrapRow()
         self.q = QLineEdit()
         self.q.setPlaceholderText("Search post, department, city…")
         self.q.textChanged.connect(self._fill)
@@ -112,7 +113,7 @@ class JobsScreen(QWidget):
         self.prov.currentIndexChanged.connect(self._fill)
         self.soon = QCheckBox("Closing in 7 days")
         self.soon.toggled.connect(self._fill)
-        bar.addWidget(self.q, 1)
+        bar.addWidget(self.q, 1, 220)
         bar.addWidget(self.kind)
         bar.addWidget(self.prov)
         bar.addWidget(self.soon)
@@ -131,12 +132,12 @@ class JobsScreen(QWidget):
         self.files.setMaximumHeight(110)
         rl.addWidget(T.label("Forms and adverts", "Muted"))
         rl.addWidget(self.files)
-        b1 = QHBoxLayout()
+        b1 = WrapRow()
         b1.addWidget(T.button("Open", "", self._open_file))
         b1.addWidget(T.button("Print (Print inbox)", "primary", self._to_inbox, "Puts the form in the Print inbox with its page count and price"))
         b1.addWidget(T.button("Save as…", "", self._save_as))
         rl.addLayout(b1)
-        b2 = QHBoxLayout()
+        b2 = WrapRow()
         b2.addWidget(T.button("Official page", "ghost", self._official))
         b2.addWidget(T.button("Copy for WhatsApp", "ghost", self._copy_text, "Copies the post's details to send to a customer"))
         b2.addWidget(T.button("Send on WhatsApp…", "ghost", self._send_wa))
@@ -339,9 +340,9 @@ class ShopTodayScreen(QWidget):
         self.client = CloudClient()
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
+        top = WrapRow()
         top.addWidget(T.page_header("Shop today (all PCs)", "Jobs and money from every PC of this shop. Each PC sends its "
-                                    "jobs every few minutes when online; scans and ID images never leave the PC."), 1)
+                                    "jobs every few minutes when online; scans and ID images never leave the PC."), 1, 420)
         self.when = T.label("", "Muted")
         top.addWidget(self.when)
         top.addWidget(T.button("Refresh", "", self.refresh))
@@ -407,16 +408,16 @@ class IdBatchScreen(QWidget):
         self.batch = B.IdBatch()
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
+        top = WrapRow()
         top.addWidget(T.page_header("ID batch", "Many customers at once: on the phone choose ID batch and scan each "
                                     "customer's front and back, or put several cards on the scanner glass. Each card is cut to "
-                                    "true size with the background removed; each customer gets a token and their copies."), 1)
+                                    "true size with the background removed; each customer gets a token and their copies."), 1, 420)
         top.addWidget(T.button("Open scan or photos…", "", self._open_scan, "One scan with several cards, or photos of cards"))
         root.addLayout(top)
         self.table = _table(["#", "Customer", "Front", "Back", "Copies", "Status"], 1)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         root.addWidget(self.table, 1)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.label("Copies for the selected customer", "Muted"))
         self.copies = QSpinBox()
         self.copies.setRange(1, 50)
@@ -548,11 +549,11 @@ class CustomerFormsScreen(QWidget):
                                      "only (not in the cloud, not on other PCs), deleted after 90 days unused."))
         self.off = T.label("", "Muted", wrap=True)
         root.addWidget(self.off)
-        bar = QHBoxLayout()
+        bar = WrapRow()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search name, mobile or CNIC")
         self.search.textChanged.connect(self.refresh)
-        bar.addWidget(self.search, 1)
+        bar.addWidget(self.search, 1, 220)
         bar.addWidget(T.button("＋  New customer", "primary", lambda: self._edit(None)))
         bar.addWidget(T.button("Edit", "", lambda: self._edit(self._cur())))
         bar.addWidget(T.button("Delete", "danger", self._delete))
@@ -654,14 +655,14 @@ class StockScreen(QWidget):
         self.ctx, self.go = ctx, go
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
+        top = WrapRow()
         top.addWidget(T.page_header("Stock", "Count what you have after buying (for example 4 reams). CopyDesk counts down "
-                                    "from the jobs billed and warns when an item runs low; the owner's phone sees it too."), 1)
+                                    "from the jobs billed and warns when an item runs low; the owner's phone sees it too."), 1, 420)
         top.addWidget(T.button("Save as…", "", self._export))
         root.addLayout(top)
         self.table = _table(["Item", "Left", "Used since count", "Counted", "Warn at", "Status"], 0)
         root.addWidget(self.table, 1)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Count now…", "primary", self._count))
         row.addWidget(T.button("Edit item…", "", lambda: self._edit(self._cur())))
         row.addWidget(T.button("Add item…", "", lambda: self._edit(None)))

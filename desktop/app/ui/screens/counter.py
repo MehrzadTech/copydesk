@@ -3,17 +3,18 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit,
+from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLineEdit,
                                QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ...modules.bills import counter as C
 from ...modules.bills import reports
 from ...storage import workspace as ws
 from .. import theme as T
+from ..responsive import AutoGrid, ScrollColumn, WrapRow, shrinkable
 from ..dialogs import CustomerPicker, PaymentDialog, text_prompt
 
 TILES = [
-    ("id_copy", "🪪  ID copy", "Front + back, true size"),
+    ("id_copy", "🆔  ID copy", "Front + back, true size"),
     ("passport", "🧑  Passport photo", "White background, sheets"),
     ("portal", "🌐  Portal presets", "Pixel and KB limits"),
     ("scan_pdf", "📄  Scan to PDF", "Clean pages, merge"),
@@ -28,39 +29,37 @@ class CounterScreen(QWidget):
     def __init__(self, ctx, go):
         super().__init__()
         self.ctx, self.go = ctx, go
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
 
         # ---- queue
         qcard, ql = T.card(title="Today's tokens")
-        qcard.setFixedWidth(280)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search token or name")
         self.search.textChanged.connect(self.refresh)
         ql.addWidget(self.search)
         self.queue = QListWidget()
         self.queue.itemClicked.connect(self._pick_job)
-        ql.addWidget(self.queue, 1)
+        self.queue.setWordWrap(True)
+        self.queue.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        ql.addWidget(shrinkable(self.queue, 160), 1)
         self.new_btn = T.button("＋  New token", "primary", self._new_token)
         ql.addWidget(self.new_btn)
-        root.addWidget(qcard)
+        root.addWidget(qcard, 0, 240)
 
         # ---- middle
         mid = QVBoxLayout()
         mid.addWidget(T.page_header("Counter", "Pick a job. It is added to the active token's ticket."))
-        grid = QGridLayout()
-        grid.setSpacing(10)
+        grid = AutoGrid(cell=190, most=4, spacing=10)
         self.tiles = {}
-        for i, (key, title, sub) in enumerate(TILES):
+        for key, title, sub in TILES:
             b = T.button(f"{title}\n{sub}", "tile", lambda _=False, k=key: self.go(k))
             b.setMinimumHeight(78)
-            grid.addWidget(b, i // 2, i % 2)
+            grid.addWidget(b)
             self.tiles[key] = b
         mid.addLayout(grid)
         qcard2, ql2 = T.card(title="Quick rates", sub="Set the quantity on the ticket, then tap")
-        self.quick = QGridLayout()
-        self.quick.setSpacing(6)
+        self.quick = AutoGrid(cell=130, most=6, spacing=6)
         ql2.addLayout(self.quick)
         mid.addWidget(qcard2)
         from .shop_tools import CopierCard  # noqa: PLC0415
@@ -68,27 +67,29 @@ class CounterScreen(QWidget):
         self.copier.hide()
         mid.addWidget(self.copier)
         ccard, cl = T.card(title="Today")
-        row = QHBoxLayout()
+        row = AutoGrid(cell=100, most=4)
         self.k_tokens = T.label("0", "Big")
         self.k_cash = T.label("Rs 0", "Big")
         self.k_digital = T.label("Rs 0", "Big")
         self.k_udhaar = T.label("Rs 0", "Big")
         for cap, w in (("Tokens", self.k_tokens), ("Cash in", self.k_cash), ("Digital", self.k_digital),
                        ("New udhaar", self.k_udhaar)):
-            col = QVBoxLayout()
+            cw = QWidget()
+            col = QVBoxLayout(cw)
+            col.setContentsMargins(0, 0, 0, 0)
             col.addWidget(T.label(cap, "Muted"))
             col.addWidget(w)
-            row.addLayout(col)
+            row.addWidget(cw)
         cl.addLayout(row)
         mid.addWidget(ccard)
         mid.addStretch(1)
         mw = QWidget()
         mw.setLayout(mid)
-        root.addWidget(mw, 1)
+        self.middle = ScrollColumn(mw)
+        root.addWidget(self.middle, 1, 420)
 
         # ---- ticket
         tcard, tl = T.card()
-        tcard.setFixedWidth(400)
         head = QHBoxLayout()
         self.t_title = T.label("No active token", "H2")
         self.t_status = T.chip("—", T.MUTED)
@@ -106,17 +107,17 @@ class CounterScreen(QWidget):
         self.items.verticalHeader().hide()
         self.items.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.items.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        tl.addWidget(self.items, 1)
-        add = QHBoxLayout()
+        tl.addWidget(shrinkable(self.items), 1)
+        add = WrapRow()
         self.svc = QComboBox()
         self.qty = QDoubleSpinBox()
         self.qty.setRange(1, 10000)
         self.qty.setDecimals(0)
-        add.addWidget(self.svc, 1)
+        add.addWidget(self.svc, 1, 170)
         add.addWidget(self.qty)
         add.addWidget(T.button("Add", "", self._add_item))
         tl.addLayout(add)
-        rm = QHBoxLayout()
+        rm = WrapRow()
         rm.addWidget(T.button("Remove line", "ghost", self._remove))
         rm.addStretch(1)
         rm.addWidget(T.button("Customer…", "ghost", self._customer))
@@ -126,13 +127,11 @@ class CounterScreen(QWidget):
         self.t_due = T.label("", "Muted")
         tl.addWidget(self.t_total)
         tl.addWidget(self.t_due)
-        b1 = QHBoxLayout()
-        b1.addWidget(T.button("Take payment", "success", self._pay))
-        b1.addWidget(T.button("Ready", "", lambda: self._status("ready")))
-        b1.addWidget(T.button("Delivered", "", lambda: self._status("delivered")))
+        b1 = WrapRow()
+        b1.addWidget(T.button("Take payment", "success", self._pay), 2)
+        b1.addWidget(T.button("Ready", "", lambda: self._status("ready")), 1)
+        b1.addWidget(T.button("Delivered", "", lambda: self._status("delivered")), 1)
         tl.addLayout(b1)
-        b2 = QGridLayout()
-        b2.setSpacing(6)
         self.keep_btn = T.button("Keep files", "", self._keep, "The customer will need this again: the job's files are not deleted by date")
         acts = [T.button("WhatsApp bill", "", self._wa_receipt, "Send the bill to the customer's WhatsApp"),
                 T.button("Save customer", "", self._to_customers, "Save the customer with this job, to find it later by name or phone"),
@@ -140,11 +139,12 @@ class CounterScreen(QWidget):
                 T.button("Print ticket", "ghost", self._ticket),
                 T.button("Delete files now", "ghost", self._purge, "When the customer asks: delete this job's scans and files from the PC"),
                 T.button("Cancel token", "danger", self._cancel)]
-        for i, btn in enumerate(acts):
+        b2 = AutoGrid(cell=110, most=3, spacing=6)
+        for btn in acts:
             btn.setMinimumHeight(34)
-            b2.addWidget(btn, i // 3, i % 3)
+            b2.addWidget(btn)
         tl.addLayout(b2)
-        root.addWidget(tcard)
+        root.addWidget(tcard, 0, 380)
 
         ctx.jobs_updated.connect(self.refresh)
         ctx.job_changed.connect(lambda _: self.refresh())
@@ -165,13 +165,13 @@ class CounterScreen(QWidget):
                 w.deleteLater()
         rows = {r["service_code"]: r for r in self.ctx.db.q("SELECT * FROM price_item WHERE active=1")}
         codes = [c for c in self.QUICK_ORDER if c in rows] + sorted(c for c in rows if c not in self.QUICK_ORDER)
-        for i, code in enumerate(codes[:12]):
+        for code in codes[:12]:
             r = rows[code]
             from ... import i18n  # noqa: PLC0415
             name = i18n.label_of(r)
             b = T.button(f"{name[:24]}\n{C.money(r['unit_price'])}", "", lambda _=False, c=code: self._quick_add(c), name)
             b.setMinimumHeight(46)
-            self.quick.addWidget(b, i // 4, i % 4)
+            self.quick.addWidget(b)
 
     def _quick_add(self, code):
         if self.ctx.jobs_locked:

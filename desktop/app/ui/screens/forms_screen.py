@@ -4,8 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
-                               QListWidgetItem, QPlainTextEdit, QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLineEdit, QListWidget,
+                               QListWidgetItem, QPlainTextEdit, QTextBrowser, QVBoxLayout, QWidget)
 
 from ...devices import printers
 from ...modules.bills import counter as C
@@ -13,6 +13,7 @@ from ...modules.forms import forms as F
 from ...modules.forms import render_qt
 from ...modules.urdu_typing.phonetic import map_char
 from .. import theme as T
+from ..responsive import PageScroll, WrapRow
 from ..dialogs import PrintOptions
 
 
@@ -43,17 +44,15 @@ class FormsScreen(QWidget):
         self.tpl: F.Template | None = None
         self.inputs: dict[str, QWidget] = {}
         self.phon = PhoneticFilter()
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
 
         c1, l1 = T.card(title="Forms library")
-        c1.setFixedWidth(330)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search: darkhwast, halaf nama, leave, رخصت")
         self.search.textChanged.connect(self._list)
         l1.addWidget(self.search)
-        row = QHBoxLayout()
+        row = WrapRow()
         self.cat = QComboBox()
         self.cat.addItem("All folders", None)
         for r in ctx.catalog.q("SELECT * FROM form_category ORDER BY name_en"):
@@ -64,8 +63,8 @@ class FormsScreen(QWidget):
             self.lang.addItem(v, k)
         self.cat.currentIndexChanged.connect(self._list)
         self.lang.currentIndexChanged.connect(self._list)
-        row.addWidget(self.cat, 1)
-        row.addWidget(self.lang)
+        row.addWidget(self.cat, 1, 130)
+        row.addWidget(self.lang, 1, 110)
         l1.addLayout(row)
         self.list = QListWidget()
         self.list.currentItemChanged.connect(self._pick)
@@ -73,10 +72,9 @@ class FormsScreen(QWidget):
         l1.addWidget(T.label("Plain templates written by Mehrzad Technologies. No official logos, letterheads or "
                              "certificate designs. Affidavits are text only: the customer signs before an oath "
                              "commissioner.", "Muted", wrap=True))
-        root.addWidget(c1)
+        root.addWidget(c1, 0, 290)
 
         c2, l2 = T.card(title="Fill the blanks")
-        c2.setFixedWidth(380)
         self.title = T.label("Pick a form", "H2")
         self.title.setWordWrap(True)
         l2.addWidget(self.title)
@@ -86,25 +84,22 @@ class FormsScreen(QWidget):
         l2.addWidget(self.phon_box)
         self.form_host = QWidget()
         self.form = QFormLayout(self.form_host)
-        sc = QScrollArea()
-        sc.setWidgetResizable(True)
-        sc.setWidget(self.form_host)
-        sc.setStyleSheet("QScrollArea { border: none; }")
+        sc = PageScroll(self.form_host)
         l2.addWidget(sc, 1)
         self.header = QCheckBox("Print shop name small at the top")
         l2.addWidget(self.header)
-        root.addWidget(c2)
+        root.addWidget(c2, 0, 360)
 
         c3, l3 = T.card(title="Preview")
         self.preview = QTextBrowser()
         l3.addWidget(self.preview, 1)
-        acts = QHBoxLayout()
+        acts = WrapRow()
         acts.addWidget(T.button("Save PDF", "", self._pdf))
         acts.addWidget(T.button("Save .docx", "", self._docx))
         acts.addStretch(1)
         acts.addWidget(T.button("Print", "primary", self._print))
         l3.addLayout(acts)
-        root.addWidget(c3, 1)
+        root.addWidget(c3, 1, 340)
 
     def showEvent(self, e):
         if self.list.count() == 0:
@@ -217,7 +212,7 @@ class UrduPadScreen(QWidget):
         root.setContentsMargins(20, 16, 20, 16)
         root.addWidget(T.page_header("Urdu / Sindhi typing", "Type with Roman keys: a→ا b→ب p→پ t→ت T→ٹ j→ج c→چ "
                                      "x→ش g→گ k→ک y→ی i→ے h→ہ N→ں. Turn phonetic off to use a Windows Urdu keyboard."))
-        row = QHBoxLayout()
+        row = WrapRow()
         self.lang = QComboBox()
         self.lang.addItem("اردو  Urdu", "ur")
         self.lang.addItem("سنڌي  Sindhi", "sd")
@@ -233,16 +228,17 @@ class UrduPadScreen(QWidget):
         self.title.installEventFilter(self.phon)
         row.addWidget(self.lang)
         row.addWidget(self.pbox)
-        row.addWidget(self.title, 1)
+        row.addWidget(self.title, 1, 240)
         root.addLayout(row)
         self.edit = QPlainTextEdit()
         self.edit.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.edit.setFont(T.urdu_font(18))
         self.edit.installEventFilter(self.phon)
         root.addWidget(self.edit, 1)
-        acts = QHBoxLayout()
+        acts = WrapRow()
         self.pages = T.label("", "Muted")
-        acts.addWidget(self.pages, 1)
+        acts.addWidget(self.pages)
+        acts.addStretch(1)
         acts.addWidget(T.button("Save PDF", "", self._pdf))
         acts.addWidget(T.button("Save .docx", "", self._docx))
         acts.addWidget(T.button("Print", "primary", self._print))
