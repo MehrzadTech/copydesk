@@ -53,10 +53,9 @@ MAX_PHONES = 8
 def local_ips() -> list[str]:
     ips: list[str] = []
     try:  # Finds the LAN address; a UDP connect sends no packets.
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("10.255.255.255", 1))
-        ips.append(s.getsockname()[0])
-        s.close()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:  # closed even when there is no network
+            s.connect(("10.255.255.255", 1))
+            ips.append(s.getsockname()[0])
     except OSError:
         pass
     try:

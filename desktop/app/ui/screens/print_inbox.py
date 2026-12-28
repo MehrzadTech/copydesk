@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -152,34 +152,35 @@ class PrintInboxScreen(QWidget):
         checked = {self.table.item(r, 2).data(Qt.ItemDataRole.UserRole) for r in range(self.table.rowCount())
                    if self.table.item(r, 0) and self.table.item(r, 0).checkState() == Qt.CheckState.Checked}
         self.files = files
-        self.table.setRowCount(0)
-        for gi, group in enumerate(FW.group_by_arrival(files)):
-            for f in group:
-                r = self.table.rowCount()
-                self.table.insertRow(r)
-                chk = QTableWidgetItem()
-                chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-                chk.setCheckState(Qt.CheckState.Checked if str(f.path) in checked else Qt.CheckState.Unchecked)
-                self.table.setItem(r, 0, chk)
-                arr = QTableWidgetItem(datetime.fromtimestamp(f.mtime).strftime("%H:%M") + f"  (group {gi + 1})")
-                self.table.setItem(r, 1, arr)
-                name = QTableWidgetItem(("✔ " if str(f.path) in self.done else "") + f.path.name)
-                name.setData(Qt.ItemDataRole.UserRole, str(f.path))
-                name.setToolTip(str(f.path))
-                self.table.setItem(r, 2, name)
-                self.table.setItem(r, 3, QTableWidgetItem(f.kind))
-                sp = QSpinBox()
-                sp.setRange(1, 999)
-                sp.setValue(f.pages or 1)
-                if f.pages is None:
-                    sp.setToolTip("Page count unknown for this type; set it before printing.")
-                    sp.setStyleSheet(f"border: 1px solid {T.WARN};")
-                sp.valueChanged.connect(self._totals)
-                self.table.setCellWidget(r, 4, sp)
-                col = QCheckBox()
-                col.toggled.connect(self._totals)
-                self.table.setCellWidget(r, 5, col)
-                self.table.setItem(r, 6, QTableWidgetItem(""))
+        with QSignalBlocker(self.table):  # itemChanged would total rows that are only half filled
+            self.table.setRowCount(0)
+            for gi, group in enumerate(FW.group_by_arrival(files)):
+                for f in group:
+                    r = self.table.rowCount()
+                    self.table.insertRow(r)
+                    chk = QTableWidgetItem()
+                    chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                    chk.setCheckState(Qt.CheckState.Checked if str(f.path) in checked else Qt.CheckState.Unchecked)
+                    self.table.setItem(r, 0, chk)
+                    arr = QTableWidgetItem(datetime.fromtimestamp(f.mtime).strftime("%H:%M") + f"  (group {gi + 1})")
+                    self.table.setItem(r, 1, arr)
+                    name = QTableWidgetItem(("✔ " if str(f.path) in self.done else "") + f.path.name)
+                    name.setData(Qt.ItemDataRole.UserRole, str(f.path))
+                    name.setToolTip(str(f.path))
+                    self.table.setItem(r, 2, name)
+                    self.table.setItem(r, 3, QTableWidgetItem(f.kind))
+                    sp = QSpinBox()
+                    sp.setRange(1, 999)
+                    sp.setValue(f.pages or 1)
+                    if f.pages is None:
+                        sp.setToolTip("Page count unknown for this type; set it before printing.")
+                        sp.setStyleSheet(f"border: 1px solid {T.WARN};")
+                    sp.valueChanged.connect(self._totals)
+                    self.table.setCellWidget(r, 4, sp)
+                    col = QCheckBox()
+                    col.toggled.connect(self._totals)
+                    self.table.setCellWidget(r, 5, col)
+                    self.table.setItem(r, 6, QTableWidgetItem(""))
         self._totals()
 
     def _rows(self, only_checked=True):
@@ -200,11 +201,12 @@ class PrintInboxScreen(QWidget):
 
     def _totals(self, *_):
         total = 0.0
-        for r, _, pages, colour in self._rows(False):
-            p = self._price(pages, colour)
-            it = self.table.item(r, 6)
-            if it:
-                it.setText(C.money(p))
+        with QSignalBlocker(self.table):  # writing a price must not start another total
+            for r, _, pages, colour in self._rows(False):
+                p = self._price(pages, colour)
+                it = self.table.item(r, 6)
+                if it:
+                    it.setText(C.money(p))
         for _, _, pages, colour in self._rows(True):
             total += self._price(pages, colour)
         self.total.setText(f"Selected: {C.money(total)}")
