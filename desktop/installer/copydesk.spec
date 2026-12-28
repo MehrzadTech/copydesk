@@ -9,6 +9,7 @@ datas = [
     (os.path.join(ROOT, "assets"), "assets"),
     (os.path.join(ROOT, "..", "shared"), "shared"),
     (os.path.join(ROOT, "app", "licence", "issuer_keys.json"), os.path.join("app", "licence")),
+    (os.path.join(ROOT, "app", "i18n", "*.json"), os.path.join("app", "i18n")),
 ]
 datas += collect_data_files("cv2", includes=["data/*.xml"])   # face-guide models
 

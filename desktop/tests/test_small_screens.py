@@ -2,42 +2,12 @@
 import pytest
 
 
-@pytest.fixture
-def window(home, issuer, qapp, monkeypatch):
-    from app.licence.licence import LicenceService
-    from app.storage.db import ShopDB
-    from app.ui import theme as T
-    from app.ui.context import AppContext
-    from app.ui.main_window import MainWindow
-    from app.ui.screens.shop_tools import K_COPIER, K_EXPENSES
-    monkeypatch.setattr(T, "warn", lambda *a, **k: None)
-    monkeypatch.setattr(T, "info", lambda *a, **k: None)
-    old = qapp.styleSheet()
-    qapp.setStyleSheet(T.QSS)
-    db = ShopDB()
-    db.save_shop("Test Photostate", "Jacobabad", "urban", "en")
-    db.seed_prices("urban")
-    db.add_staff("Owner", "owner", "1234")
-    db.set(K_COPIER, True)
-    db.set(K_EXPENSES, True)
-    lic = LicenceService(db, keys_path=issuer.keys_path)
-    assert lic.install(issuer.licence(lic.machine, plan="pro")).can_work
-    ctx = AppContext(db=db, licence=lic)
-    mw = MainWindow(ctx)
-    mw.showNormal()
-    mw.signin._check("1234")
-    yield mw
-    mw.hide()
-    ctx.shutdown()
-    qapp.setStyleSheet(old)
-
-
 @pytest.mark.parametrize("size", [(1366, 728), (1024, 560)])
 def test_every_option_can_be_reached(window, qapp, size):
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QLineEdit
     from app.ui.main_window import NAV
-    for key, *_ in NAV:
+    for key in ["home"] + [k for k, *_ in NAV]:
         window.go(key)
         window.resize(*size)
         for _ in range(4):
@@ -45,7 +15,7 @@ def test_every_option_can_be_reached(window, qapp, size):
         assert (window.width(), window.height()) == size, f"{key} forces a bigger window"
         area = window.stack.widget(window.stack.currentIndex())
         assert area.horizontalScrollBar().maximum() == 0, f"{key} is wider than the screen"
-        page = window.screens[key]
+        page = window.stack.currentWidget()
         for w in page.findChildren(QAbstractButton) + page.findChildren(QComboBox) \
                 + page.findChildren(QLineEdit) + page.findChildren(QAbstractSpinBox):
             if not w.isVisible() or w.width() == 0 or isinstance(w.parent(), (QAbstractSpinBox, QComboBox)):

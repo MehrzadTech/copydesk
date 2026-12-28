@@ -59,10 +59,10 @@ class PhoneNotice(QFrame):
             self.refresh()
 
     def _idle(self, key: str) -> bool:
-        """True when opening the screen cannot disturb anyone: signed in, plain Counter, no token, nothing half done."""
+        """True when opening the screen cannot disturb anyone: signed in, Home or plain Counter, no token, nothing half done."""
         w = self.win
         return bool(self.ctx.staff and w.root.currentWidget() is w.app_page
-                    and w.stack.currentWidget() is w.screens["counter"] and not w.screens["counter"].search.text()
+                    and w.stack.currentWidget() in (w.home, w.screens["counter"]) and not w.screens["counter"].search.text()
                     and not self.ctx.job_id and not self.ctx.jobs_locked and w._allowed(key)
                     and QApplication.activeModalWidget() is None and QApplication.activePopupWidget() is None
                     and not self._has_work(key))

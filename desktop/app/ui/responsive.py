@@ -194,9 +194,11 @@ class WrapRow(_FlowBase):
 class AutoGrid(_FlowBase):
     """Equal cells in as many columns as fit (at least `cell` wide each, at most `most` columns)."""
 
-    def __init__(self, parent: QWidget | None = None, cell: int = 140, most: int = 12, spacing: int = 8):
+    def __init__(self, parent: QWidget | None = None, cell: int = 140, most: int = 12, spacing: int = 8,
+                 even: bool = False):
         super().__init__(parent, spacing)
         self.cell, self.most = cell, most
+        self.even = even   # a short row keeps the cell width of a full one, so grids on one page line up
 
     def expandingDirections(self):  # noqa: N802
         return Qt.Orientation.Horizontal
@@ -212,7 +214,7 @@ class AutoGrid(_FlowBase):
         if not shown:
             return []
         cell = max(self.cell, max(it.minimumSize().width() for it in shown))
-        n = max(1, min(self.most, len(shown), (width + gap) // (cell + gap)))
+        n = max(1, min(self.most, self.most if self.even else len(shown), (width + gap) // (cell + gap)))
         w = (width - gap * (n - 1)) // n
         out = []
         for i in range(0, len(shown), n):
