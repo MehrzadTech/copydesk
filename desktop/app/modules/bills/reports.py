@@ -11,8 +11,8 @@ from reportlab.pdfgen import canvas
 from ...storage.db import ShopDB
 from . import counter as C
 
-CONSENT = ("Copied today: {kinds}. Soft copies of your documents are deleted from this PC within "
-           "{hours} hours. We do not keep ID numbers.")
+CONSENT = ("Copied today: {kinds}. ID card copies are deleted from this PC within {hours} hours. "
+           "We keep your ID number only if you agree.")
 
 
 def _wrap(c: canvas.Canvas, text: str, x: float, y: float, width: float, font="Helvetica", size=7.5,

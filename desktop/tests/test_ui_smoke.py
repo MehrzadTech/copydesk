@@ -1,4 +1,5 @@
 """Opens the setup wizard and every screen headless (QT_QPA_PLATFORM=offscreen)."""
+import cv2
 import numpy as np
 
 from test_layout import synthetic_card_photo
@@ -35,6 +36,25 @@ def test_every_screen_opens(home, issuer, monkeypatch, qapp):
         mw.go(key)
         app.processEvents()
         assert mw.stack.currentWidget() is mw.screens[key]
+    from app import i18n
+    from app.storage import archive
+    db.set(archive.K_ID_NOTICE, 3)          # older ID copies are about to go: told once, in the screen language
+    i18n.set_language("ru")
+    mw._after_signin()
+    i18n.set_language("en")
+    assert "waqt par" in mw.id_notice.text() and not db.get(archive.K_ID_NOTICE)
+    mw.id_notice.close()
+    from app.devices import printers
+    printed = []
+    photo = home / "card.jpg"
+    img, _ = synthetic_card_photo()
+    cv2.imwrite(str(photo), img)
+    batch = mw.screens["id_batch"]
+    batch.receive_photo(str(photo), "front", "Phone", "b1", 1, 1, "Ali")
+    with monkeypatch.context() as m:
+        m.setattr(printers, "print_pdf", lambda p, *a, **k: printed.append(p))
+        batch._print_all()
+    assert len(printed) == 1 and archive.files(db, ctx.job_id)[0]["kind"] == "id_scan"
     scr = mw.screens["id_copy"]
     mw.go("id_copy")
     img, _ = synthetic_card_photo()

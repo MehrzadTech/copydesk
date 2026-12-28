@@ -506,7 +506,7 @@ class IdBatchScreen(QWidget):
                 c.job_id = job
                 self.ctx.set_job(job)
                 pdf = self._render(c)
-                self.ctx.register(pdf, "id_copy")
+                self.ctx.register(pdf, "id_scan")
                 printers.print_pdf(pdf, printer, False, "none" if self.mode.currentData() == "same_page" else self.mode.currentData(), 1)
                 c.printed = True
                 done += 1

@@ -1,24 +1,26 @@
 """Daily job folders on the shop's own drive.
 
 Every file a job makes is also kept in <shop files>/Jobs/<day>/Token NNN <customer>/, so a customer
-can come back for a reprint. ID card copies there are deleted after id_keep_days (30 unless the shop
-changes it), other files after other_keep_days (0 = keep until deleted), unless the job is kept for
-the customer. The counter can delete a job's files at once when the customer asks.
-The working copies in the CopyDesk workspace are still deleted within hours, as before.
+can come back for a reprint. ID card copies there follow the published privacy policy: they are deleted
+with the working copies, purge_hours after they were made (24 unless the shop changes it, 72 at most),
+even when the job is kept for the customer. Other files go after other_keep_days (0 = keep until deleted)
+unless the job is kept. The counter can delete a job's files at once when the customer asks.
 """
 from __future__ import annotations
 
 import re
 import shutil
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import shopfiles
+from . import workspace as ws
 from .db import now_iso
 
 K_ON = "archive_on"
-K_ID_DAYS = "id_keep_days"
 K_OTHER_DAYS = "other_keep_days"
+K_ID_RULE = "id_copies_within_hours"      # set once copies made under the old rule (up to 365 days, or kept) have a new time
+K_ID_NOTICE = "id_copies_notice"          # how many of those there were, until the shop has been told
 ID_KINDS = {"id_scan"}
 
 
@@ -26,25 +28,35 @@ def enabled(db) -> bool:
     return bool(db.get(K_ON, True))
 
 
-def id_days(db) -> int:
-    return max(1, min(365, int(db.get(K_ID_DAYS) or 30)))
-
-
 def other_days(db) -> int:
     return max(0, min(3650, int(db.get(K_OTHER_DAYS) or 0)))
 
 
-def _is_id(db, job_id, path: Path, kind: str) -> bool:
-    if kind in ID_KINDS or path.name.lower().startswith(("id-", "id_", "cnic")):
-        return True
-    return bool(job_id and db.val("SELECT 1 FROM job_item WHERE job_id=? AND service_code LIKE 'id_copy%'", (job_id,), None)
-                and kind in ("pdf", "print", "scan"))
+def _is_id(path: Path, kind: str) -> bool:
+    """Made by the ID copy or ID batch screen."""
+    return kind in ID_KINDS or path.name.lower().startswith(("id-", "id_", "cnic"))
 
 
-def _delete_after(db, job_id, path: Path, kind: str) -> str | None:
+def _may_be_id(db, job_id, kind: str) -> bool:
+    """A scan or PDF on a token that also has an ID copy: treated as an ID copy unless the job is kept."""
+    return bool(job_id and kind in ("pdf", "print", "scan")
+                and db.val("SELECT 1 FROM job_item WHERE job_id=? AND service_code LIKE 'id_copy%'", (job_id,), None))
+
+
+def _id_delete_after(db, made: datetime) -> str:
+    return (made + timedelta(hours=ws.purge_hours(db))).replace(microsecond=0).isoformat(sep=" ")
+
+
+def _delete_after(db, job_id, path: Path, kind: str, created_at: str) -> str | None:
+    """A date and time for ID card copies, a date (or nothing) for other files."""
+    made = datetime.fromisoformat(created_at)
+    if _is_id(path, kind):
+        return _id_delete_after(db, made)
     if job_id and db.val("SELECT keep FROM job WHERE id=?", (job_id,), 0):
         return None
-    days = id_days(db) if _is_id(db, job_id, path, kind) else other_days(db)
+    if _may_be_id(db, job_id, kind):
+        return _id_delete_after(db, made)
+    days = other_days(db)
     return (date.today() + timedelta(days=days)).isoformat() if days else None
 
 
@@ -73,8 +85,9 @@ def copy_in(db, job_id: int | None, path: Path, kind: str) -> Path | None:
     except OSError:
         return None
     day = db.val("SELECT day FROM job WHERE id=?", (job_id,), date.today().isoformat()) if job_id else date.today().isoformat()
+    made = now_iso()
     db.exec("INSERT INTO archive_file(job_id, day, kind, path, created_at, delete_after) VALUES(?,?,?,?,?,?)",
-            (job_id, day, kind, str(dest), now_iso(), _delete_after(db, job_id, path, kind)))
+            (job_id, day, kind, str(dest), made, _delete_after(db, job_id, path, kind, made)))
     return dest
 
 
@@ -84,10 +97,14 @@ def files(db, job_id: int) -> list:
 
 
 def keep(db, job_id: int, on: bool = True) -> None:
-    """Keep this job's files for the customer (never deleted by date), or go back to the shop's rule."""
+    """Keep this job's files for the customer (never deleted by date), or go back to the shop's rule.
+    ID card copies are never kept: they go on time either way."""
     db.exec("UPDATE job SET keep=? WHERE id=?", (1 if on else 0, job_id))
-    for r in db.q("SELECT id, path, kind FROM archive_file WHERE job_id=? AND deleted_at IS NULL", (job_id,)):
-        db.exec("UPDATE archive_file SET delete_after=? WHERE id=?", (_delete_after(db, job_id, Path(r["path"]), r["kind"]), r["id"]))
+    for r in db.q("SELECT id, path, kind, created_at, delete_after FROM archive_file WHERE job_id=? AND deleted_at IS NULL", (job_id,)):
+        if _timed(r["delete_after"]) and _is_id(Path(r["path"]), r["kind"]):
+            continue
+        db.exec("UPDATE archive_file SET delete_after=? WHERE id=?",
+                (_delete_after(db, job_id, Path(r["path"]), r["kind"], r["created_at"]), r["id"]))
 
 
 def delete_now(db, job_id: int, staff_id=None) -> int:
@@ -109,17 +126,49 @@ def delete_now(db, job_id: int, staff_id=None) -> int:
     return n
 
 
-def purge_due(db, today: date | None = None) -> int:
-    today = (today or date.today()).isoformat()
+def _timed(delete_after: str | None) -> bool:
+    """True once a file has an ID copy's date and time (other files have only a date, or nothing)."""
+    return len(delete_after or "") > 10
+
+
+def _time_id_copies(db, now: datetime) -> None:
+    """Give every ID copy its delete time. Catches files saved before the token got its ID copy line, and, once
+    after the update, copies made under the old rule: those go purge_hours from now, so the shop can be told first."""
+    first = not db.get(K_ID_RULE)
     n = 0
-    for r in db.q("SELECT a.id, a.path FROM archive_file a LEFT JOIN job j ON j.id=a.job_id WHERE a.deleted_at IS NULL "
-                  "AND a.delete_after IS NOT NULL AND a.delete_after <= ? AND COALESCE(j.keep,0)=0", (today,)):
+    for r in db.q("SELECT a.id, a.job_id, a.kind, a.path, a.created_at, COALESCE(j.keep,0) AS keep FROM archive_file a "
+                  "LEFT JOIN job j ON j.id=a.job_id WHERE a.deleted_at IS NULL "
+                  "AND (a.delete_after IS NULL OR length(a.delete_after) <= 10)"):
+        if _is_id(Path(r["path"]), r["kind"]) or (not r["keep"] and _may_be_id(db, r["job_id"], r["kind"])):
+            db.exec("UPDATE archive_file SET delete_after=? WHERE id=?",
+                    (_id_delete_after(db, now if first else datetime.fromisoformat(r["created_at"])), r["id"]))
+            n += 1
+    if first:
+        db.set(K_ID_RULE, True)
+        if n:
+            db.set(K_ID_NOTICE, n)
+            db.audit("purge", None, f"job folders: {n} older ID card copies will be deleted within {ws.purge_hours(db)} hours")
+
+
+def purge_due(db, now: datetime | None = None) -> int:
+    now = now or datetime.now()
+    _time_id_copies(db, now)
+    n = 0
+    for r in db.q("SELECT id, path FROM archive_file WHERE deleted_at IS NULL AND delete_after IS NOT NULL AND delete_after <= ?",
+                  (now.replace(microsecond=0).isoformat(sep=" "),)):
+        p = Path(r["path"])
+        if p.anchor and not Path(p.anchor).exists():
+            continue  # the drive is not connected: try again on the next run
         try:
-            Path(r["path"]).unlink(missing_ok=True)
+            p.unlink(missing_ok=True)
         except OSError:
             continue
         db.exec("UPDATE archive_file SET deleted_at=? WHERE id=?", (now_iso(), r["id"]))
         n += 1
+        try:
+            p.parent.rmdir()
+        except OSError:
+            pass
     if n:
-        db.audit("purge", None, f"job folders: {n} files past their date")
+        db.audit("purge", None, f"job folders: {n} files past their time")
     return n

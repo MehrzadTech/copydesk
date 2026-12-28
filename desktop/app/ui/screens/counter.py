@@ -133,7 +133,7 @@ class CounterScreen(QWidget):
         tl.addLayout(b1)
         b2 = QGridLayout()
         b2.setSpacing(6)
-        self.keep_btn = T.button("Keep files", "", self._keep, "The customer will need this again: the job's files are not deleted by date")
+        self.keep_btn = T.button("Keep files", "", self._keep, "The customer will need this again: the job's files are not deleted by date (ID card copies still are)")
         acts = [T.button("WhatsApp bill", "", self._wa_receipt, "Send the bill to the customer's WhatsApp"),
                 T.button("Save customer", "", self._to_customers, "Save the customer with this job, to find it later by name or phone"),
                 self.keep_btn,
@@ -345,7 +345,7 @@ class CounterScreen(QWidget):
             return
         on = not bool(self.ctx.db.val("SELECT keep FROM job WHERE id=?", (self.ctx.job_id,), 0))
         archive.keep(self.ctx.db, self.ctx.job_id, on)
-        T.info(self, "Files kept for the customer; they won't be deleted by date." if on else "Files go back to the shop's normal rule.")
+        T.info(self, "Files kept for the customer; they won't be deleted by date. ID card copies still are." if on else "Files go back to the shop's normal rule.")
         self._show_ticket()
 
     def _to_customers(self):
@@ -356,7 +356,7 @@ class CounterScreen(QWidget):
         if d.exec() and d.customer_id:
             self._guard(C.set_customer, self.ctx.db, self.ctx.job_id, d.customer_id)
             archive.keep(self.ctx.db, self.ctx.job_id, True)
-            T.info(self, "Saved in the customer list with this job; its files are kept. Find it in Customers and orders.")
+            T.info(self, "Saved in the customer list with this job; its files are kept, except ID card copies. Find it in Customers and orders.")
 
     def _purge(self):
         if self._need_job() and T.ask(self, "Delete this token's scans and files from the PC now?"):

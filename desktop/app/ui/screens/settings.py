@@ -357,9 +357,9 @@ class SettingsScreen(QWidget):
         self.pv_hours = QSpinBox()
         self.pv_hours.setRange(config.PURGE_MIN_HOURS, config.PURGE_MAX_HOURS)
         self.pv_hours.setSuffix(" hours")
-        f.addRow("Delete working copies after", self.pv_hours)
-        f.addRow(T.label("CopyDesk's working copies of scans, photos and PDFs are deleted automatically after 1 to 72 hours.",
-                         "Muted", wrap=True))
+        f.addRow("Delete ID copies and working copies after", self.pv_hours)
+        f.addRow(T.label("ID card copies, and CopyDesk's working copies of scans, photos and PDFs, are deleted automatically "
+                         "after 1 to 72 hours. This cannot be switched off.", "Muted", wrap=True))
         self.pv_arch = QCheckBox("Keep each day's jobs in a dated folder on this PC")
         f.addRow(self.pv_arch)
         self.pv_root = QLineEdit()
@@ -368,18 +368,14 @@ class SettingsScreen(QWidget):
         rr.addWidget(self.pv_root, 1)
         rr.addWidget(T.button("Change…", "ghost", self._pick_root))
         f.addRow("Job folders", rr)
-        self.pv_id = QSpinBox()
-        self.pv_id.setRange(1, 365)
-        self.pv_id.setSuffix(" days")
-        f.addRow("Delete ID card copies after", self.pv_id)
         self.pv_other = QSpinBox()
         self.pv_other.setRange(0, 3650)
         self.pv_other.setSuffix(" days")
         self.pv_other.setSpecialValueText("Keep until deleted")
         f.addRow("Delete other job files after", self.pv_other)
-        f.addRow(T.label("A job marked Keep files (or saved with a customer) is never deleted by date. Delete files now on a "
-                         "job deletes it at once, for a customer who asks. The folder is on D: (or another drive) when the PC "
-                         "has one, else on the Desktop.", "Muted", wrap=True))
+        f.addRow(T.label("A job marked Keep files (or saved with a customer) is never deleted by date, except its ID card copies: "
+                         "those always go on time. Delete files now on a job deletes it at once, for a customer who asks. "
+                         "The folder is on D: (or another drive) when the PC has one, else on the Desktop.", "Muted", wrap=True))
         self.pv_lock = QSpinBox()
         self.pv_lock.setRange(1, 60)
         self.pv_lock.setSuffix(" minutes")
@@ -389,8 +385,8 @@ class SettingsScreen(QWidget):
         row.addWidget(T.button("Delete all job files now", "danger", self._purge_all))
         row.addStretch(1)
         f.addRow(row)
-        f.addRow(T.label("CopyDesk keeps no CNIC numbers, does no OCR of ID numbers and has no search by ID. "
-                         "Every scan, print, export and deletion is logged without the content.", "Muted", wrap=True))
+        f.addRow(T.label("CopyDesk does no OCR of ID numbers. It keeps a CNIC number only in Customer forms, if the owner "
+                         "switches that on and the customer agrees. Every scan, print, export and deletion is logged without the content.", "Muted", wrap=True))
         return w
 
     def _pick_root(self):
@@ -404,7 +400,6 @@ class SettingsScreen(QWidget):
         from ...storage import archive  # noqa: PLC0415
         db = self.ctx.db
         db.set(archive.K_ON, self.pv_arch.isChecked())
-        db.set(archive.K_ID_DAYS, self.pv_id.value())
         db.set(archive.K_OTHER_DAYS, self.pv_other.value())
         h = ws.set_purge_hours(self.ctx.db, self.pv_hours.value())
         self.ctx.db.set("lock_minutes", self.pv_lock.value())
@@ -733,7 +728,6 @@ class SettingsScreen(QWidget):
         from ...storage import archive, shopfiles  # noqa: PLC0415
         self.pv_arch.setChecked(archive.enabled(db))
         self.pv_root.setText(str(shopfiles.root(db)))
-        self.pv_id.setValue(archive.id_days(db))
         self.pv_other.setValue(archive.other_days(db))
         self.pv_lock.setValue(int(db.get("lock_minutes", 10)))
         self.bk_dir.setText(db.get("backup_dir") or str(config.backups_dir()))

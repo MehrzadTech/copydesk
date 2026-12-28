@@ -205,8 +205,9 @@ the back goes to `x` and `297 − y − h`. Each printer profile adds `offset_x_
 * Purge runs at start-up and every 5 minutes; files are overwritten, then deleted; the
   `job_file` row keeps `purged_at`.
 * Optional purpose stamp "For {purpose} only, {date}" printed across ID copies.
-* The job ticket prints the consent line: what was copied and that soft copies are deleted
-  within 24 hours.
+* The job ticket prints the consent line: what was copied and that ID card copies are deleted
+  within the purge window (24 hours by default). Copies in the dated job folders follow the same
+  window (`storage/archive.py`).
 * Exports outside the token folder ask for the owner PIN and are written to the audit log.
 * PVC output refuses CNIC-like scans; the attempt is logged.
 * No customer CNIC field, no OCR of ID numbers, no search by ID.
