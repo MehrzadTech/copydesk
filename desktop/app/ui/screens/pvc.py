@@ -41,6 +41,7 @@ class PvcScreen(QWidget):
     def __init__(self, ctx, go):
         super().__init__()
         self.ctx, self.go = ctx, go
+        self.turned = None  # how the front was turned upright
         self.cards = {"front": None, "back": None}
         root = QHBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -101,7 +102,9 @@ class PvcScreen(QWidget):
         self.b_back.setText("Capturing: BACK" if s == "back" else "Back")
 
     def _captured(self, img, side, source):
-        res = detect.process_card(img, "ID-1", 600)
+        res = detect.process_card(img, "ID-1", 600, turned=self.turned if side == "back" else None)
+        if side == "front":
+            self.turned = res.turned
         self.cards[side] = res.image
         self.pic[side].setPixmap(T.bgr_to_pixmap(res.image, 300, 190))
         if side == "front":

@@ -9,17 +9,19 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout
                                QVBoxLayout, QWidget)
 
 from ...devices import printers
+from ...i18n import tr
 from ...modules.bills import counter as C
 from ...modules.cnic_copy import detect, layout as L
 from .. import theme as T
 from ..capture import CaptureBar
-from ..dialogs import PrintOptions
+from ..corner_dialog import CornerDialog
+from ..dialogs import PrintOptions, print_two_sided
 from ..tone_picker import TonePicker
 
-KINDS = [("ID-1", "ID-1 card · CNIC, licence, student card (85.6 × 54 mm)"),
+KINDS = [("auto", "Any ID card · size found automatically"),
+         ("ID-1", "ID-1 card · CNIC, licence, student card (85.6 × 54 mm)"),
          ("ID-2", "ID-2 card (105 × 74 mm)"),
          ("ID-3", "ID-3 · passport data page (125 × 88 mm)"),
-         ("auto", "Detect size automatically"),
          ("custom", "Custom size…")]
 
 
@@ -33,7 +35,7 @@ def live_card_overlay(frame):
 
 
 class SideBox(QWidget):
-    def __init__(self, title: str):
+    def __init__(self, title: str, set_corners):
         super().__init__()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -46,6 +48,9 @@ class SideBox(QWidget):
         lay.addWidget(self.title)
         lay.addWidget(self.pic)
         lay.addWidget(self.note)
+        self.b_corners = T.button("Set corners by hand", "ghost", set_corners)
+        self.b_corners.setEnabled(False)
+        lay.addWidget(self.b_corners)
 
 
 class IdCopyScreen(QWidget):
@@ -56,14 +61,17 @@ class IdCopyScreen(QWidget):
         self.card = {"front": None, "back": None}
         self.flat = {"front": None, "back": None}
         self.kinds = {"front": None, "back": None}
+        self.corners = {"front": None, "back": None}    # set by hand, in photo pixels
+        self.flipped = {"front": False, "back": False}  # turned 180 degrees by the operator
+        self.done_key = {"front": None, "back": None}   # what the flattened card was made from
         self.charged_for = None
         root = QHBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
         root.setSpacing(14)
 
         left = QVBoxLayout()
-        left.addWidget(T.page_header("ID copy", "Card on a dark mat. Front first, then back. Copies land back-to-back "
-                                     "at true size."))
+        left.addWidget(T.page_header("ID copy", "Scan or phone photo, front first, then back. The card is cut out by "
+                                     "itself. Copies land back-to-back at true size."))
         c1, l1 = T.card(title="1. Card type")
         self.kind = QComboBox()
         for k, t in KINDS:
@@ -98,7 +106,8 @@ class IdCopyScreen(QWidget):
         self.bar.captured.connect(self._captured)
         l2.addWidget(self.bar)
         boxes = QHBoxLayout()
-        self.box = {"front": SideBox("Front"), "back": SideBox("Back")}
+        self.box = {"front": SideBox("Front", lambda: self._set_corners("front")),
+                    "back": SideBox("Back", lambda: self._set_corners("back"))}
         boxes.addWidget(self.box["front"])
         boxes.addWidget(self.box["back"])
         l2.addLayout(boxes)
@@ -127,10 +136,10 @@ class IdCopyScreen(QWidget):
         self.mode = QComboBox()
         self.mode.addItem("Double-sided (back behind front)", "duplex")
         self.mode.addItem("Both sides on one page", "same_page")
-        self.mode.currentIndexChanged.connect(self._preview)
+        self.mode.currentIndexChanged.connect(self._mode_changed)
         self.copies = QSpinBox()
         self.copies.setRange(1, 10)
-        self.copies.setPrefix("Cards per side: ")
+        self.copies.setPrefix(tr("Copies per sheet: "))
         self.copies.valueChanged.connect(self._preview)
         opts.addWidget(self.mode, 1)
         opts.addWidget(self.copies)
@@ -193,7 +202,10 @@ class IdCopyScreen(QWidget):
         detect.save_image(str(raw_path), img)
         self.ctx.register(raw_path, "id_scan")
         self.raw[side] = img
+        self.corners[side], self.flipped[side] = None, False
         self._process(side, new_picture=True)
+        if side == "front":  # the back is turned upright the same way as the front
+            self._process("back")
         if side == "front" and self.raw["back"] is None:
             self._set_side("back")
         self._preview()
@@ -208,17 +220,26 @@ class IdCopyScreen(QWidget):
         if img is None:
             return
         k, custom = self._kind_arg()
-        res = detect.process_card(img, k, 300, False, custom, clean=False)
-        self.kinds[side] = res
-        self.flat[side] = res.image
+        front = self.kinds["front"]
+        turned = front.turned if side == "back" and self.raw["front"] is not None and front else None
+        if k is None and turned is not None and front.found:  # both sides of one card are the same size
+            k, custom = front.kind, front.size_mm
+        by_hand = self.corners[side]
+        key = (id(img), k, custom, None if by_hand is None else by_hand.tobytes(), turned)
+        if self.done_key[side] != key:  # finding the card takes a moment: not again for a tone or stamp change
+            self.kinds[side] = detect.process_card(img, k, 300, False, custom, clean=False, corners=by_hand, turned=turned)
+            self.done_key[side] = key
+        res = self.kinds[side]
+        self.flat[side] = cv2.rotate(res.image, cv2.ROTATE_180) if self.flipped[side] else res.image
         if side == "front" or self.flat["front"] is None:
-            self.tone.set_source(res.image, new_picture=new_picture)
+            self.tone.set_source(self.flat[side], new_picture=new_picture)
         self._finish(side)
         box = self.box[side]
+        box.b_corners.setEnabled(True)
         if res.found:
             box.note.setText(f"Edges found · {res.kind} {res.size_mm[0]:g} × {res.size_mm[1]:g} mm")
         else:
-            box.note.setText("Edges not found: the whole picture is used. Retake on a darker mat for a clean crop.")
+            box.note.setText(tr("Edges not found: the whole picture is used. Press Set corners by hand, or take the photo again."))
 
     def _finish(self, side):
         """Tone preset, greyscale and stamp on the flattened card, at full resolution."""
@@ -244,13 +265,32 @@ class IdCopyScreen(QWidget):
             self._process(s)
         self._preview()
 
+    def _set_corners(self, side):
+        if self.raw[side] is None:
+            return
+        d = CornerDialog(self.raw[side], self.kinds[side].corners if self.kinds[side] else None, self)
+        if d.exec() and d.corners is not None:
+            self.corners[side] = d.corners
+            self._process(side)
+            if side == "front":
+                self._process("back")
+            self._preview()
+
     def _swap(self):
-        self.raw["front"], self.raw["back"] = self.raw["back"], self.raw["front"]
+        for d in (self.raw, self.corners, self.flipped, self.kinds, self.card, self.flat):
+            d["front"], d["back"] = d["back"], d["front"]
+        self.done_key = {"front": None, "back": None}
+        for s, b in self.box.items():
+            if self.raw[s] is None:
+                b.pic.clear()
+                b.pic.setText("Not captured yet")
+                b.note.setText("")
+                b.b_corners.setEnabled(False)
         self._reprocess()
 
     def _rotate(self, side):
         if self.raw[side] is not None:
-            self.raw[side] = cv2.rotate(self.raw[side], cv2.ROTATE_180)
+            self.flipped[side] = not self.flipped[side]
             self._process(side)
             self._preview()
 
@@ -258,12 +298,17 @@ class IdCopyScreen(QWidget):
         self.raw = {"front": None, "back": None}
         self.card = {"front": None, "back": None}
         self.flat = {"front": None, "back": None}
+        self.kinds = {"front": None, "back": None}
+        self.corners = {"front": None, "back": None}
+        self.flipped = {"front": False, "back": False}
+        self.done_key = {"front": None, "back": None}
         self.tone.set_source(None)
         self.tone.reset_choice()
         for b in self.box.values():
             b.pic.clear()
             b.pic.setText("Not captured yet")
             b.note.setText("")
+            b.b_corners.setEnabled(False)
         for lab in self.page_lbl:
             lab.clear()
         self._set_side("front")
@@ -277,13 +322,20 @@ class IdCopyScreen(QWidget):
     def _layout(self, opts=None):
         size = self._size()
         n = self.copies.value()
+        small = size[0] < 100
+        if self.card["back"] is None:
+            return L.fronts_layout(min(n, 10 if small else 3), size)
         if self.mode.currentData() == "same_page":
-            per = max(1, n // 2) if size[0] < 100 else 1
-            return L.same_page_layout(min(per, 5 if size[0] < 100 else 1), size)
+            return L.same_page_layout(min(n, 5 if small else 1), size)
         prof = opts or {}
         dmode = prof.get("duplex") if prof.get("duplex") in ("auto_long", "auto_short", "manual_flip") else "auto_long"
-        maxn = 10 if size[0] < 100 else 3
+        maxn = 10 if small else 3
         return L.duplex_layout(min(n, maxn), size, dmode, prof.get("offset_x", 0.0), prof.get("offset_y", 0.0))
+
+    def _mode_changed(self):
+        # ten cards fit back to back; side by side, five
+        self.copies.setMaximum(5 if self.mode.currentData() == "same_page" else 10)
+        self._preview()
 
     def _preview(self):
         if self.card["front"] is None:
@@ -299,8 +351,9 @@ class IdCopyScreen(QWidget):
                 lab.setPixmap(T.bgr_to_pixmap(img, 230, 326))
             else:
                 lab.clear()
-        self.page_cap.setText("Page 1: fronts · page 2: backs, mirrored for a long-edge flip"
-                              if lay.mode == "duplex" else "Front and back side by side on one page")
+        self.page_cap.setText(tr("Page 1 and page 2 are the two faces of one sheet: each back lands exactly behind its front")
+                              if lay.mode == "duplex" else tr("Front and back side by side on one page")
+                              if self.card["back"] is not None else tr("Only the front so far: capture the back too"))
 
     def _ready(self) -> bool:
         if self.card["front"] is None:
@@ -344,7 +397,8 @@ class IdCopyScreen(QWidget):
     def _print(self):
         if not self._ready():
             return
-        dlg = PrintOptions(self.ctx, self, duplex=self.mode.currentData() == "duplex", colour=not self.grey.isChecked(), service="id_copy")
+        two_sided = self.mode.currentData() == "duplex" and self.card["back"] is not None
+        dlg = PrintOptions(self.ctx, self, duplex=two_sided, colour=not self.grey.isChecked(), service="id_copy")
         if not dlg.exec():
             return
         o = dlg.opts
@@ -352,14 +406,9 @@ class IdCopyScreen(QWidget):
         if not pdf:
             return
         try:
-            if self.mode.currentData() == "duplex" and o["duplex"] == "manual_flip":
-                printers.print_pdf(pdf, o["printer"], o["colour"], "none", o["copies"], pages=[0])
-                T.info(self, "Fronts printed. Turn the sheet over along its LONG edge, put it back in the tray "
-                             "the same way, then press OK to print the backs.")
-                printers.print_pdf(pdf, o["printer"], o["colour"], "none", o["copies"], pages=[1])
-            else:
-                printers.print_pdf(pdf, o["printer"], o["colour"],
-                                   o["duplex"] if self.mode.currentData() == "duplex" else "none", o["copies"])
+            if not print_two_sided(self, pdf, o["printer"], o["colour"], o["duplex"] if two_sided else "none", o["copies"]):
+                T.warn(self, "Stopped before the second side. The PDF is saved in the token folder.")
+                return
             self.ctx.db.audit("print", self.ctx.staff_id, f"ID copy x{o['copies']} on {o['printer']}")
         except printers.PrintError as e:
             T.warn(self, f"{e}\n\nThe PDF is saved in the token folder.")
@@ -373,7 +422,8 @@ class IdCopyScreen(QWidget):
         out = config.data_dir() / "calibration.pdf"
         L.calibration_pdf(out, o["duplex"] if o["duplex"] in ("auto_long", "auto_short") else "auto_long")
         try:
-            printers.print_pdf(out, o["printer"], False, o["duplex"], 1)
+            if not print_two_sided(self, out, o["printer"], False, o["duplex"], 1):
+                return
             T.info(self, "Hold the printed sheet to the light and measure how far the back cross is from the "
                          "front cross. Enter the offsets in Settings > Devices and printers.")
         except printers.PrintError as e:

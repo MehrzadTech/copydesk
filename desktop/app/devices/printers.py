@@ -24,6 +24,12 @@ def default_printer() -> str:
     return QPrinterInfo.defaultPrinter().printerName()
 
 
+def can_duplex(name: str | None) -> bool:
+    """Whether the printer turns the paper over by itself, as its driver reports."""
+    info = QPrinterInfo.printerInfo(name) if name else QPrinterInfo.defaultPrinter()
+    return not info.isNull() and any(m != QPrinter.DuplexMode.DuplexNone for m in info.supportedDuplexModes())
+
+
 def _printer(name: str | None, colour: bool, duplex: str, copies: int) -> QPrinter:
     pr = QPrinter(QPrinterInfo.printerInfo(name) if name else QPrinterInfo.defaultPrinter(),
                   QPrinter.PrinterMode.HighResolution)
@@ -32,6 +38,7 @@ def _printer(name: str | None, colour: bool, duplex: str, copies: int) -> QPrint
     pr.setFullPage(True)  # no driver margins: we place everything ourselves
     pr.setColorMode(QPrinter.ColorMode.Color if colour else QPrinter.ColorMode.GrayScale)
     pr.setCopyCount(max(1, copies))
+    pr.setCollateCopies(True)  # 1-2, 1-2: otherwise page 1 of the next copy lands on the back of page 1
     pr.setDuplex({"auto_long": QPrinter.DuplexMode.DuplexLongSide,
                   "auto_short": QPrinter.DuplexMode.DuplexShortSide}.get(duplex, QPrinter.DuplexMode.DuplexNone))
     return pr
@@ -60,7 +67,9 @@ def print_pdf(path: Path, printer: str | None = None, colour: bool = True, duple
         for k, i in enumerate(idx):
             pt = doc.pagePointSize(i)
             if k:
-                pr.setPageSize(QPageSize(QSizeF(pt.width(), pt.height()), QPageSize.Unit.Point, "Doc"))
+                # Setting the size again makes Windows drivers start a new sheet, which breaks double-sided.
+                if pt != doc.pagePointSize(idx[k - 1]):
+                    pr.setPageSize(QPageSize(QSizeF(pt.width(), pt.height()), QPageSize.Unit.Point, "Doc"))
                 pr.newPage()
             img = doc.render(i, QSize(int(pt.width() / 72 * dpi), int(pt.height() / 72 * dpi)))
             if not colour:

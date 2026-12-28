@@ -96,3 +96,21 @@ def test_stamp_changes_image():
     card = detect.process_card(img).image
     st = L.apply_stamp(card, "For bank account only, 25-12-2026")
     assert st.shape == card.shape and np.abs(st.astype(int) - card.astype(int)).sum() > 0
+
+
+def test_rows_show_front_and_back_on_each_face():
+    lay = L.duplex_layout(8, (85.6, 54))
+    for page in lay.pages:
+        rows = {}
+        for p, side, _ in page:
+            rows.setdefault(p.y, {})[p.x] = side
+        # front on the left, back on the right, in all four rows of both faces
+        assert len(rows) == 4 and all([r[x] for x in sorted(r)] == ["front", "back"] for r in rows.values())
+    for (f, s1, _), (b, s2, _) in zip(*lay.pages):
+        assert {s1, s2} == {"front", "back"} and 210 - (b.x + b.w) == pytest.approx(f.x, abs=0.01)
+
+
+def test_four_sets_on_one_page_and_fronts_only():
+    page = L.same_page_layout(4, (85.6, 54)).pages[0]
+    assert [s for _, s, _ in page] == ["front", "back"] * 4
+    assert all(s == "front" for _, s, _ in L.fronts_layout(4, (85.6, 54)).pages[0])

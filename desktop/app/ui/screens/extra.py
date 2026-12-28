@@ -24,6 +24,7 @@ from ...modules.cnic_copy import batch as B
 from ...sync import content as CT
 from ...sync.cloud import K_DEVICE_KEY, CloudClient, CloudError, Offline
 from .. import theme as T
+from ..dialogs import print_two_sided
 
 
 class _Bridge(QObject):
@@ -423,7 +424,7 @@ class IdBatchScreen(QWidget):
         row.addWidget(self.copies)
         self.mode = QComboBox()
         self.mode.addItem("Front and back on one side", "same_page")
-        self.mode.addItem("Two-sided (long edge)", "auto_long")
+        self.mode.addItem("Double-sided (back behind front)", "duplex")
         row.addWidget(self.mode)
         row.addStretch(1)
         row.addWidget(T.button("Remove", "ghost", self._remove))
@@ -483,7 +484,16 @@ class IdBatchScreen(QWidget):
 
     def _render(self, c) -> Path:
         out_dir = self.ctx.token_folder() if self.ctx.job_id else config.workspace_dir() / "id-batch"
-        return B.render(c, Path(out_dir), self.mode.currentData())
+        prof = self.ctx.db.printer_profile(self.ctx.db.get("default_printer") or "")
+        mode = self._sides(prof)
+        return B.render(c, Path(out_dir), mode, "", prof["offset_x_mm"], prof["offset_y_mm"])
+
+    def _sides(self, prof) -> str:
+        """One side, or two sides the way the shop's printer does them."""
+        if self.mode.currentData() == "same_page":
+            return "same_page"
+        name = prof["printer_name"]
+        return prof["duplex_mode"] if not name or printers.can_duplex(name) else "manual_flip"
 
     def _preview(self):
         c = self._cur()
@@ -507,7 +517,12 @@ class IdBatchScreen(QWidget):
                 self.ctx.set_job(job)
                 pdf = self._render(c)
                 self.ctx.register(pdf, "id_copy")
-                printers.print_pdf(pdf, printer, False, "none" if self.mode.currentData() == "same_page" else self.mode.currentData(), 1)
+                mode = self._sides(self.ctx.db.printer_profile(printer))
+                if mode == "same_page" or c.back_img is None:
+                    printers.print_pdf(pdf, printer, False, "none", 1)
+                elif not print_two_sided(self, pdf, printer, False, mode):
+                    T.warn(self, f"{c.label}: stopped before the second side. The PDF is saved in the token folder.")
+                    break
                 c.printed = True
                 done += 1
             except printers.PrintError as e:
