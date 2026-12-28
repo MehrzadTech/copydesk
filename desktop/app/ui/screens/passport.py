@@ -7,6 +7,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QVBoxLayout, QWidget
 
 from ...devices import printers
+from ...i18n import tr
+from ...modules import rates as R
 from ...modules.bills import counter as C
 from ...modules.cnic_copy.detect import save_image
 from ...modules.passport_photo import photo as P
@@ -23,6 +25,8 @@ class PassportScreen(QWidget):
         self.src = None
         self.info = None
         self.final = None
+        self._mask = None
+        self._saved_line = None   # (token, photo, ticket line) of a sheet saved but not printed yet
         self.nx = self.ny = 0.0
         self.zoom = 1.0
         self._spec = P.PASSPORT
@@ -50,6 +54,7 @@ class PassportScreen(QWidget):
         l1.addWidget(self.view)
         self.warns = T.label("", wrap=True)
         l1.addWidget(self.warns)
+        l1.addWidget(T.button("Clear", "ghost", self._clear, "Remove this photo, ready for the next customer"))
         left.addWidget(c1)
         left.addStretch(1)
         lw = QWidget()
@@ -65,16 +70,16 @@ class PassportScreen(QWidget):
         for name, col in P.BACKGROUNDS.items():
             self.white.addItem(f"{name} background", col)
         self.white.setCurrentIndex(1)
-        self.white.currentIndexChanged.connect(lambda _: self._render(False))
+        self.white.currentIndexChanged.connect(lambda _: self._render())
         self.dress = QComboBox()
         for d in P.DRESSES:
             self.dress.addItem("No dress change" if d == "None" else d, d)
         self.dress.setToolTip("Draws a formal coat or waistcoat with a tie. Fine for school and job forms; "
                               "passport and visa offices may refuse an edited photo.")
-        self.dress.currentIndexChanged.connect(lambda _: self._render(False))
+        self.dress.currentIndexChanged.connect(lambda _: self._render())
         self.straight = QCheckBox("Straighten head")
         self.straight.setChecked(True)
-        self.straight.toggled.connect(self._render)
+        self.straight.toggled.connect(lambda _: self._render(redetect=True))
         l2.addWidget(self.white)
         l2.addWidget(self.dress)
         l2.addWidget(self.straight)
@@ -96,9 +101,14 @@ class PassportScreen(QWidget):
         self.paper.addItems(list(P.PAPERS))
         self.paper.setCurrentText("A4")
         self.paper.currentIndexChanged.connect(self._counts)
+        self.count.currentIndexChanged.connect(self._show_sheet)
         sh.addWidget(self.count, 1)
         sh.addWidget(self.paper, 1)
         l3.addLayout(sh)
+        self.sheet = PicLabel(250, 300, "The sheet shows here before you print it")
+        self.sheet.setWordWrap(True)
+        self.sheet.setStyleSheet(f"background: {T.BG}; border-radius: 8px; color: {T.MUTED}; padding: 6px;")
+        l3.addWidget(self.sheet, alignment=Qt.AlignmentFlag.AlignHCenter)
         acts = WrapRow()
         acts.addWidget(T.button("Save sheet PDF", "", self._save_sheet))
         acts.addWidget(T.button("Print sheet", "primary", self._print))
@@ -120,20 +130,26 @@ class PassportScreen(QWidget):
 
     def _counts(self):
         keep = self.count.currentData()
+        self.count.blockSignals(True)
         self.count.clear()
         for n in P.counts_that_fit(self._spec, P.PAPERS[self.paper.currentText()]):
             self.count.addItem(f"{n} photos", n)
         if keep is not None and self.count.findData(keep) >= 0:
             self.count.setCurrentIndex(self.count.findData(keep))
+        self.count.blockSignals(False)
+        self._show_sheet()
+
+    def _show_sheet(self, *_):
+        """The sheet as it will print, on the chosen paper."""
+        if self.final is not None:
+            img = P.sheet_image(self.final, self._spec, self.count.currentData(), P.PAPERS[self.paper.currentText()], 100)
+            self.sheet.setPixmap(T.bgr_to_pixmap(img, 238, 288))
 
     def _overlay(self, frame):
         info = P.detect_face(frame)
         return P.guide_overlay(frame, info, self._spec)
 
     def _captured(self, img, side, source):
-        self.src = img
-        self.nx = self.ny = 0.0
-        self.zoom = 1.0
         try:
             folder = self.ctx.token_folder()
             p = folder / f"photo-raw-{datetime.now():%H%M%S}.jpg"
@@ -142,7 +158,20 @@ class PassportScreen(QWidget):
         except C.CounterError as e:
             T.warn(self, str(e))
             return
-        self._render()
+        self.src = img
+        self.nx = self.ny = 0.0
+        self.zoom = 1.0
+        self._render(redetect=True)
+
+    def _clear(self):
+        self.src = self.info = self.final = self._mask = self._saved_line = None
+        self.nx = self.ny = 0.0
+        self.zoom = 1.0
+        self.view.setText(tr("No photo yet"))
+        self.out.clear()
+        self.sheet.setText(tr("The sheet shows here before you print it"))
+        self.warns.setText("")
+        self.ratio.setText("")
 
     def _nudge(self, dx, dy, dz):
         if dx is None:
@@ -152,38 +181,29 @@ class PassportScreen(QWidget):
             self.nx += dx
             self.ny += dy
             self.zoom = max(0.6, min(1.6, self.zoom + dz))
-        self._render(redetect=False)
+        self._render()
 
-    def _render(self, redetect: bool = True):
+    def _render(self, redetect: bool = False):
         if self.src is None:
             return
-        img = self.src
         if redetect or self.info is None:
-            self.info = P.detect_face(img)
-            self._work = img
-            if self.straight.isChecked() and self.info.box:
-                self._work, self.info = P.straighten(img, self.info)
-            self._mask = P.person_mask(self._work, self.info) if self.info.box else None
-            self._bgs = {}
-        col = self.white.currentData()
-        if col is None or self._mask is None:
-            base = self._work
-        else:
-            if col not in self._bgs:
-                self._bgs[col] = P.replace_background(self._work, self.info, col, self._mask)
-            base = self._bgs[col]
-        dress = self.dress.currentData()
-        if dress and dress != "None" and self.info.box:
-            base = P.add_dress(base, self.info, dress, self._mask)
+            self._work, self.info = self.src, P.detect_face(self.src)
+            if self.straight.isChecked():
+                self._work, self.info = P.straighten(self.src, self.info)
+            self._mask = P.person_mask(self._work, self.info)
         self.view.setPixmap(T.bgr_to_pixmap(P.guide_overlay(self._work, self.info, self._spec), 520, 390))
-        self.final = P.crop_to_spec(base, self.info, self._spec, 300, self.nx, self.ny, self.zoom)
+        self.final = P.crop_to_spec(self._work, self.info, self._spec, 300, self.nx, self.ny, self.zoom, self._mask,
+                                    self.white.currentData(), self.dress.currentData())
         self.out.setPixmap(T.bgr_to_pixmap(self.final, 210, 270))
+        self._show_sheet()
         w = self.info.warnings
         self.warns.setText("✔ Face found. Looks good." if not w else "⚠ " + "\n⚠ ".join(w))
         self.warns.setStyleSheet(f"color: {T.OK if not w else T.WARN};")
-        r = P.face_ratio_in(self.final)
+        r = P.head_ratio(self.info, self._spec, self.zoom)
         self.ratio.setText(f"Head fills {r:.0%} of the height (target {self._spec.face_min:.0%}–"
                            f"{self._spec.face_max:.0%})" if r else "")
+        good = r is None or self._spec.face_min <= round(r, 2) <= self._spec.face_max
+        self.ratio.setStyleSheet("" if good else f"color: {T.WARN};")
 
     def _sheet_pdf(self):
         if self.final is None:
@@ -192,14 +212,30 @@ class PassportScreen(QWidget):
         out = self.ctx.token_folder() / f"photo-sheet-{datetime.now():%H%M%S}.pdf"
         P.sheet_pdf(self.final, self._spec, self.count.currentData(), out, P.PAPERS[self.paper.currentText()])
         self.ctx.register(out, "photo")
-        self.ctx.add_line("passport_set", 1, f"Photo sheet {self.count.currentData()} × "
-                                             f"{self._spec.width_mm:g}×{self._spec.height_mm:g} mm", "webcam")
         return out
 
+    def _charge(self, sheets: int = 0, paper: str = ""):
+        """Saving puts one sheet on the ticket, once per photo. Printing puts every sheet printed there, in
+        place of the saved one."""
+        now = (self.ctx.job_id, id(self.src))
+        saved = self._saved_line if self._saved_line and self._saved_line[:2] == now else None
+        if saved and not sheets:
+            return
+        if saved:
+            C.remove_item(self.ctx.db, saved[2])
+        line = self.ctx.add_line(R.code_for(self.ctx.db, "passport_set", paper), sheets or 1,
+                                 f"Photo sheet {self.count.currentData()} × {self._spec.width_mm:g}×"
+                                 f"{self._spec.height_mm:g} mm", "webcam")
+        self._saved_line = None if sheets else (*now, line)
+
     def _save_sheet(self):
-        out = self._sheet_pdf()
-        if out:
-            T.info(self, f"Saved to the token folder:\n{out}")
+        try:
+            out = self._sheet_pdf()
+            if out:
+                self._charge()
+                T.info(self, f"Saved to the token folder:\n{out}")
+        except C.CounterError as e:
+            T.warn(self, str(e))
 
     def _print(self):
         if self.final is None:
@@ -208,13 +244,19 @@ class PassportScreen(QWidget):
         dlg = PrintOptions(self.ctx, self, colour=True, service="passport_set")
         if not dlg.exec():
             return
-        out = self._sheet_pdf()
         o = dlg.opts
         try:
-            printers.print_pdf(out, o["printer"], True, "none", o["copies"])
-            self.ctx.db.audit("print", self.ctx.staff_id, "passport sheet")
-        except printers.PrintError as e:
-            T.warn(self, f"{e}\n\nThe sheet PDF is saved in the token folder.")
+            out = self._sheet_pdf()
+            try:
+                printers.print_pdf(out, o["printer"], o["colour"], "none", o["copies"])
+            except printers.PrintError as e:
+                self._charge()   # the sheet is saved: printing it again does not bill it twice
+                T.warn(self, f"{e}\n\nThe sheet PDF is saved in the token folder.")
+                return
+            self._charge(o["copies"], o["paper"])
+            self.ctx.db.audit("print", self.ctx.staff_id, f"passport sheet x{o['copies']}")
+        except C.CounterError as e:
+            T.warn(self, str(e))
 
     def _photo_file(self, suffix=".jpg"):
         if self.final is None:
@@ -228,6 +270,9 @@ class PassportScreen(QWidget):
     def _whatsapp(self):
         from ... import whatsapp as WA  # noqa: PLC0415
         from .extra import _ask_number  # noqa: PLC0415
+        if self.final is None:
+            T.warn(self, "Take or import a photo first.")
+            return
         num = _ask_number(self, "Send the photo on WhatsApp")
         if not num:
             return
@@ -247,10 +292,12 @@ class PassportScreen(QWidget):
         if self.final is None:
             T.warn(self, "Take or import a photo first.")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Save the photo", f"Photo {datetime.now():%Y-%m-%d %H%M}",
+        path, kind = QFileDialog.getSaveFileName(self, "Save the photo", f"Photo {datetime.now():%Y-%m-%d %H%M}",
                                               "JPG picture (*.jpg);;PDF sheet (*.pdf);;Word document (*.docx)")
         if not path:
             return
+        if not path.lower().endswith((".jpg", ".jpeg", ".pdf", ".docx")):   # the name was typed without an ending
+            path += ".pdf" if "PDF" in kind else ".docx" if "Word" in kind else ".jpg"
         try:
             if path.lower().endswith(".pdf") or path.lower().endswith(".docx"):
                 pdf = self._sheet_pdf()
@@ -261,9 +308,8 @@ class PassportScreen(QWidget):
                 else:
                     import shutil  # noqa: PLC0415
                     shutil.copyfile(pdf, path)
+                self._charge()
             else:
-                if not path.lower().endswith((".jpg", ".jpeg")):
-                    path += ".jpg"
                 save_image(path, self.final, 95)
         except Exception as e:  # noqa: BLE001
             T.warn(self, f"Could not save: {e}")
