@@ -38,6 +38,15 @@ QMainWindow, QDialog, #Canvas {{ background: {BG}; }}
 #BrandSub {{ color: #AEB8D6; font-size: 11px; padding: 0 16px 14px 16px; }}
 #Card {{ background: white; border: 1px solid {LINE}; border-radius: 12px; }}
 #TopBar {{ background: white; border-bottom: 1px solid {LINE}; }}
+#BrandTop {{ font-size: 18px; font-weight: 700; color: {DARK}; }}
+#ShopTop {{ font-size: 13px; font-weight: 600; color: {PRI}; }}
+#HomeTile {{ background: white; border: 1px solid {LINE}; border-radius: 14px; padding: 0; }}
+#HomeTile:hover, #HomeTile:focus {{ border: 2px solid {PRI}; background: #F7F9FF; }}
+#HomeTile:pressed {{ background: {PRI_LIGHT}; }}
+#HomeTile:disabled {{ background: #F7F8FB; }}
+#TileName {{ font-size: 13px; font-weight: 600; }}
+#TileName:disabled {{ color: #A9B2C4; }}
+QPushButton[kind="token"] {{ background: {PRI_LIGHT}; border: none; color: {PRI}; font-weight: 600; }}
 #Banner {{ background: #FFF2D9; border-bottom: 1px solid {AMBER}; }}
 #Banner QLabel {{ color: #7A4A00; }}
 #BannerBad {{ background: #FDE8E6; border-bottom: 1px solid {BAD}; }}
@@ -137,6 +146,17 @@ def label(text: str, name: str = "", wrap: bool = False) -> QLabel:
     if name:
         lab.setObjectName(name)
     lab.setWordWrap(wrap)
+    return lab
+
+
+def logo(size: int) -> QLabel:
+    lab = QLabel()
+    pm = QPixmap(str(config.assets_dir() / "icons" / "copydesk.png"))
+    if not pm.isNull():
+        pm = pm.scaled(size * 2, size * 2, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        pm.setDevicePixelRatio(2)
+        lab.setPixmap(pm)
+    lab.setFixedSize(size, size)
     return lab
 
 

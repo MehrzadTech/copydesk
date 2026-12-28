@@ -51,16 +51,22 @@ def send(shop, qapp):
 
 
 def showing(win):
-    return next(k for k, s in win.screens.items() if s is win.stack.currentWidget())
+    return win._current()
 
 
 @pytest.mark.parametrize("side,key", [("front", "id_copy"), ("photo", "passport"), ("page", "scan_pdf")])
-def test_idle_counter_opens_the_right_screen(shop, send, side, key):
+def test_idle_home_opens_the_right_screen(shop, send, side, key):
     send(side)
     assert showing(shop) == key
     assert shop.phone_notice._has_work(key)
     assert not shop.phone_notice.isVisible()
     assert shop.ctx.job_id
+
+
+def test_idle_counter_opens_the_right_screen_too(shop, send):
+    shop.go("counter")
+    send("front")
+    assert showing(shop) == "id_copy" and shop.ctx.job_id
 
 
 def test_front_then_back_land_on_one_token(shop, send):
@@ -79,7 +85,7 @@ def test_open_work_is_left_alone_until_the_button_is_pressed(shop, send):
     send("front")
     send("back")
     scr = shop.screens["id_copy"]
-    assert showing(shop) == "counter" and shop.ctx.job_id == job
+    assert showing(shop) == "home" and shop.ctx.job_id == job
     assert scr.raw["front"] is None
     assert shop.phone_notice.isVisible() and "(2)" in shop.phone_notice.text.text()
     shop.phone_notice.open_btn.click()
@@ -143,9 +149,9 @@ def test_locked_licence_says_why_and_keeps_the_photo(shop, send, monkeypatch):
     from app.ui.context import AppContext
     monkeypatch.setattr(AppContext, "jobs_locked", property(lambda self: True))
     send("front")
-    assert showing(shop) == "counter"
+    assert showing(shop) == "home"
     shop.phone_notice.open_btn.click()
-    assert showing(shop) == "counter" and shop.said
+    assert showing(shop) == "home" and shop.said
     assert len(shop.phone_notice.waiting) == 1 and shop.phone_notice.isVisible()
 
 
@@ -153,7 +159,7 @@ def test_purged_photo_drops_out(shop, send):
     shop._new_token()
     send("front").unlink()
     shop.phone_notice.open_btn.click()
-    assert showing(shop) == "counter" and not shop.phone_notice.isVisible()
+    assert showing(shop) == "home" and not shop.phone_notice.isVisible()
 
 
 def test_file_from_the_phone_offers_print_inbox(shop, qapp):
@@ -164,7 +170,7 @@ def test_file_from_the_phone_offers_print_inbox(shop, qapp):
     shop._new_token()
     shop.ctx.phone_doc.emit(str(p), "Phone")
     qapp.processEvents()
-    assert showing(shop) == "counter" and shop.phone_notice.isVisible()
+    assert showing(shop) == "home" and shop.phone_notice.isVisible()
     shop.phone_notice.open_btn.click()
     assert showing(shop) == "print_inbox" and not shop.phone_notice.isVisible()
 

@@ -1,4 +1,4 @@
-"""Main window: PIN sign-in, sidebar, licence banner, stacked screens, purge and idle-lock timers."""
+"""Main window: PIN sign-in, home grid, top bar with Back, licence banner, stacked screens, purge and idle-lock timers."""
 from __future__ import annotations
 
 import time
@@ -10,12 +10,14 @@ from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QDialog, QSlider
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from .. import config
+from .. import config, i18n
 from ..modules.bills import counter as C
 from ..storage import backup as B
 from ..storage import workspace as ws
+from . import icons
 from . import theme as T
 from .dialogs import PinPad
+from .home import HomeScreen
 from .phone_notice import PhoneNotice
 from .responsive import PageScroll, PageStack, WrapRow, fit_window
 from .screens.counter import CounterScreen
@@ -32,28 +34,28 @@ from .screens.shop_tools import CustomersScreen, ExpensesScreen
 from .screens.templates_screen import TemplatesScreen
 from .screens.extra import CustomerFormsScreen, IdBatchScreen, JobsScreen, ShopTodayScreen, StockScreen
 
-# key, sidebar label, screen class, licence module (None = always), owner only
+# key, name, screen class, licence module (None = always), owner only
 NAV = [
-    ("counter", "🏠  Counter", CounterScreen, None, False),
-    ("id_copy", "🆔  ID copy", IdCopyScreen, "id_copy", False),
-    ("passport", "🧑  Passport photo", PassportScreen, "passport", False),
-    ("portal", "🌐  Portal presets", PortalScreen, "portal", False),
-    ("scan_pdf", "📄  Scan to PDF", ScanPdfScreen, "scan_pdf", False),
-    ("pvc", "💳  PVC copy", PvcScreen, "pvc_copy", False),
-    ("id_batch", "🗂  ID batch", IdBatchScreen, "id_copy", False),
-    ("print_inbox", "📥  Print inbox", PrintInboxScreen, "print_inbox", False),
-    ("forms", "📝  Forms", FormsScreen, "forms", False),
-    ("templates", "📁  Word & Excel templates", TemplatesScreen, "forms", False),
-    ("urdu", "✍  Urdu typing", UrduPadScreen, "urdu", False),
-    ("customers", "👤  Customer forms", CustomerFormsScreen, "forms", False),
-    ("jobs", "🏛  Govt jobs", JobsScreen, None, False),
-    ("shop_today", "🖥  Shop today (all PCs)", ShopTodayScreen, None, False),
-    ("customers_book", "👥  Customers and orders", CustomersScreen, None, False),
-    ("ledger", "📒  Ledger", LedgerScreen, "ledger_read", False),
-    ("cash", "💵  Cash close", CashCloseScreen, "ledger_read", False),
-    ("stock", "📦  Stock", StockScreen, None, False),
-    ("expenses", "🧾  Expenses and profit", ExpensesScreen, None, True),
-    ("settings", "⚙  Settings", SettingsScreen, None, True),
+    ("counter", "Counter", CounterScreen, None, False),
+    ("id_copy", "ID copy", IdCopyScreen, "id_copy", False),
+    ("passport", "Passport photo", PassportScreen, "passport", False),
+    ("portal", "Portal presets", PortalScreen, "portal", False),
+    ("scan_pdf", "Scan to PDF", ScanPdfScreen, "scan_pdf", False),
+    ("pvc", "PVC copy", PvcScreen, "pvc_copy", False),
+    ("id_batch", "ID batch", IdBatchScreen, "id_copy", False),
+    ("print_inbox", "Print inbox", PrintInboxScreen, "print_inbox", False),
+    ("forms", "Forms", FormsScreen, "forms", False),
+    ("templates", "Word & Excel templates", TemplatesScreen, "forms", False),
+    ("urdu", "Urdu typing", UrduPadScreen, "urdu", False),
+    ("customers", "Customer forms", CustomerFormsScreen, "forms", False),
+    ("jobs", "Govt jobs", JobsScreen, None, False),
+    ("shop_today", "Shop today (all PCs)", ShopTodayScreen, None, False),
+    ("customers_book", "Customers and orders", CustomersScreen, None, False),
+    ("ledger", "Ledger", LedgerScreen, "ledger_read", False),
+    ("cash", "Cash close", CashCloseScreen, "ledger_read", False),
+    ("stock", "Stock", StockScreen, None, False),
+    ("expenses", "Expenses and profit", ExpensesScreen, None, True),
+    ("settings", "Settings", SettingsScreen, None, True),
 ]
 JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch"}
 
@@ -85,7 +87,11 @@ class SignInPage(QWidget):
         col.addStretch(1)
         c, cl = T.card(margins=28)
         c.setFixedWidth(460)
-        cl.addWidget(T.label("CopyDesk", "H1"))
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.addWidget(T.logo(44))
+        head.addWidget(T.label("CopyDesk", "H1"), 1)
+        cl.addLayout(head)
         self.shop = T.label("", "Muted")
         cl.addWidget(self.shop)
         cl.addWidget(T.label("Who is at the counter?", "H2"))
@@ -166,49 +172,6 @@ class MainWindow(QMainWindow):
         h = QHBoxLayout(app)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
-        side = QFrame()
-        side.setObjectName("Sidebar")
-        side.setFixedWidth(210)
-        sl = QVBoxLayout(side)
-        sl.setContentsMargins(10, 0, 10, 12)
-        sl.setSpacing(2)
-        sl.addWidget(T.label("CopyDesk", "Brand"))
-        self.brand_sub = T.label("", "BrandSub")
-        sl.addWidget(self.brand_sub)
-        self.nav_btns: dict[str, QPushButton] = {}
-        self.nav_group = QButtonGroup(self)
-        from PySide6.QtWidgets import QScrollArea  # noqa: PLC0415
-        navw = QWidget()
-        navw.setObjectName("Sidebar")
-        nl = QVBoxLayout(navw)
-        nl.setContentsMargins(0, 0, 0, 0)
-        nl.setSpacing(2)
-        for key, text, *_ in NAV:
-            b = QPushButton(text.replace("&", "&&"))
-            b.setCheckable(True)
-            b.clicked.connect(lambda _=False, k=key: self.go(k))
-            self.nav_group.addButton(b)
-            self.nav_btns[key] = b
-            nl.addWidget(b)
-        nl.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setWidget(navw)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }")
-        self.nav_scroll = scroll
-        sl.addWidget(scroll, 1)
-        fb = QPushButton("💬  Send feedback")
-        fb.clicked.connect(self._feedback)
-        sl.addWidget(fb)
-        self.who = QLabel("")
-        self.who.setStyleSheet("color: #AEB8D6; padding: 4px 16px;")
-        sl.addWidget(self.who)
-        out = QPushButton("⏻  Sign out / lock")
-        out.clicked.connect(self.lock)
-        sl.addWidget(out)
-        h.addWidget(side)
 
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
@@ -225,29 +188,53 @@ class MainWindow(QMainWindow):
         top.setObjectName("TopBar")
         tl = WrapRow(top, spacing=6)
         tl.setContentsMargins(20, 8, 20, 8)
-        self.token_lbl = T.label("No active token", "H2")
-        tl.addWidget(self.token_lbl)
-        tl.addWidget(T.button("New token", "ghost", self._new_token))
-        tl.addWidget(T.button("📂  Open file", "ghost", self._open_file, "Open a PDF, picture or Word file to print"))
+        # on Home: logo, CopyDesk and the shop's name; inside a screen: Back, Home and the screen's name
+        self.brand = QWidget()
+        bh = QHBoxLayout(self.brand)
+        bh.setContentsMargins(0, 0, 0, 0)
+        bh.setSpacing(10)
+        bh.addWidget(T.logo(40))
+        bv = QVBoxLayout()
+        bv.setSpacing(0)
+        bv.addWidget(T.label("CopyDesk", "BrandTop"))
+        self.brand_sub = T.label("", "ShopTop")
+        bv.addWidget(self.brand_sub)
+        bh.addLayout(bv)
+        tl.addWidget(self.brand)
+        self.back_btn = self._top_button("Back", "forward" if i18n.is_rtl() else "back", "", self.back, "Back to the last screen (Alt+Left)")
+        self.back_btn.setShortcut("Alt+Left")
+        self.home_btn = self._top_button("Home", "home", "", lambda: self.go("home"), "All options (Alt+Home)")
+        self.home_btn.setShortcut("Alt+Home")
+        self.title_lbl = T.label("", "H2")
+        for w in (self.back_btn, self.home_btn, self.title_lbl):
+            tl.addWidget(w)
         tl.addStretch(1)
-        self.stock_btn = T.button("", "ghost", lambda: self.go("stock"), "Stock running low")
+        self.stock_btn = self._top_button("", "warning", "ghost", lambda: self.go("stock"), "Stock running low")
         self.stock_btn.hide()
         tl.addWidget(self.stock_btn)
         self.update_btn = T.button("", "primary", self._update, "A new CopyDesk version is ready")
         self.update_btn.hide()
         tl.addWidget(self.update_btn)
+        self.token_lbl = self._top_button("No active token", "ticket", "token", lambda: self.go("counter"), "Open this token on the Counter")
+        tl.addWidget(self.token_lbl)
+        tl.addWidget(self._top_button("New token", "new", "ghost", self._new_token))
+        tl.addWidget(self._top_button("Open file", "open", "ghost", self._open_file, "Open a PDF, picture or Word file to print"))
         self.phone_lbl = T.label("", "Muted")
         tl.addWidget(self.phone_lbl)
-        self.phone_btn = T.button("📱  Connect phone", "", self._connect_phone,
-                                  "Connect the shop phone over Wi-Fi (QR or 6-digit code)")
+        self.phone_btn = self._top_button("Connect phone", "phone", "", self._connect_phone,
+                                          "Connect the shop phone over Wi-Fi (QR or 6-digit code)")
         tl.addWidget(self.phone_btn)
         self.clock = T.label("", "Muted")
         tl.addWidget(self.clock)
+        tl.addWidget(self._top_button("", "lock", "", self.lock, "Sign out / lock"))
         right.addWidget(top)
         self.phone_notice = PhoneNotice(ctx, self)
         right.addWidget(self.phone_notice)
         self.stack = PageStack()
         self.stack.setObjectName("Canvas")
+        self.home = HomeScreen({k: text for k, text, *_ in NAV}, self.go, self._feedback)
+        self.stack.addWidget(self.home)
+        self.trail: list[str] = []   # screens to go back through
         self.screens: dict[str, QWidget] = {}
         for key, _, cls, *_ in NAV:
             scr = cls(ctx, self.go)
@@ -296,6 +283,14 @@ class MainWindow(QMainWindow):
         self.lock()
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _top_button(text, name, kind="", slot=None, tip="") -> QPushButton:
+        b = T.button(text, kind, slot, tip)
+        b.setIcon(icons.icon(name, T.PRI))
+        if text:
+            b.setText(" " + b.text())   # room between icon and text
+        return b
+
     def _start_phone(self):
         try:
             self.ctx.phone()
@@ -341,7 +336,7 @@ class MainWindow(QMainWindow):
         s = self.ctx.db.shop()
         pc = self.ctx.db.get("pc_name") or ""
         name = s["name"] if s else ""
-        self.brand_sub.setText(pc if pc.startswith(name) and pc else (f"{name}\n{pc}" if pc else name))
+        self.brand_sub.setText(pc if pc.startswith(name) and pc else (f"{name} · {pc}" if pc else name))
 
     def _stock_check(self):
         try:
@@ -351,7 +346,7 @@ class MainWindow(QMainWindow):
             low = []
         self.stock_btn.setVisible(bool(low))
         if low:
-            self.stock_btn.setText("⚠ Low stock: " + ", ".join(x.name for x in low[:2]) + ("…" if len(low) > 2 else ""))
+            self.stock_btn.setText(" Low stock: " + ", ".join(x.name for x in low[:2]) + ("…" if len(low) > 2 else ""))
 
     def _phone_batch(self, path, side, device, batch, no, copies, name):
         scr = self.screens.get("id_batch")
@@ -417,18 +412,17 @@ class MainWindow(QMainWindow):
     def refresh_nav(self):
         from ..modules import rates as R  # noqa: PLC0415
         from .screens.shop_tools import K_EXPENSES  # noqa: PLC0415
-        b = self.nav_btns.get("expenses")
-        if b:
-            b.setVisible(bool(self.ctx.db.get(K_EXPENSES)) and R.is_main_pc(self.ctx.db) and self.ctx.is_owner)
+        self.home.tiles["expenses"].setVisible(bool(self.ctx.db.get(K_EXPENSES)) and R.is_main_pc(self.ctx.db) and self.ctx.is_owner)
 
     def _after_signin(self):
         self.refresh_nav()
-        self.who.setText(f"{self.ctx.staff['name']} · {self.ctx.staff['role']}")
+        self.home.who.setText(f"{self.ctx.staff['name']} · {self.ctx.staff['role']}")
         self._brand()
         self._stock_check()
         self._apply_licence()
         self.root.setCurrentWidget(self.app_page)
-        self.go("counter")
+        self.trail = []
+        self.go("home")
         self.phone_notice.refresh()
         self.idle.last = time.time()
 
@@ -443,7 +437,7 @@ class MainWindow(QMainWindow):
 
     def _apply_licence(self):
         st = self.ctx.status
-        for key, b in self.nav_btns.items():
+        for key, b in self.home.tiles.items():
             b.setEnabled(self._allowed(key))
         warn = int((st.body or {}).get("warn_days", 5))
         if st.state == "valid" and st.days_left > warn and "internet" not in st.message:
@@ -460,14 +454,45 @@ class MainWindow(QMainWindow):
                        f"CopyDesk phone app to keep working." + (" " + st.message.split(". ", 1)[1] if "internet" in st.message else ""))
             self.banner_lbl.setText(msg)
 
+    def _current(self) -> str:
+        cur = self.stack.currentWidget()
+        return next((k for k, s in self.screens.items() if s is cur), "home")
+
+    def back(self):
+        """The screen before this one; Home when there is none, or when it can't be opened now."""
+        here = self._current()
+        key = self.trail.pop() if self.trail else "home"
+        trail = list(self.trail)
+        self.go(key)
+        if self._current() == here:
+            self.go("home")
+        else:
+            self.trail = trail
+
+    def _show(self, key: str, scr: QWidget):
+        here = self._current()
+        if key == "home":
+            self.trail = []
+        elif here not in (key, "home"):
+            self.trail.append(here)
+        self.stack.setCurrentWidget(scr)
+        inside = key != "home"
+        self.brand.setVisible(not inside)
+        self.clock.setVisible(not inside)   # leaves room for the name of the screen on small PCs
+        for w in (self.back_btn, self.home_btn, self.title_lbl):
+            w.setVisible(inside)
+        if inside:
+            self.title_lbl.setText(T._tr(next(text for k, text, *_ in NAV if k == key)))
+
     def go(self, key: str, **kwargs):
+        if key == "home":
+            self._show(key, self.home)
+            return
         if not self._allowed(key):
             T.warn(self, "This part is not in your plan, or the licence has ended. See Settings > Licence.")
             return
         owner_only = next(o for k, *_, o in NAV if k == key)
         if owner_only and self.ctx.owner_ok(self, "Settings are for the owner.") is None:
-            cur = next((k for k, s in self.screens.items() if s is self.stack.currentWidget()), "counter")
-            self.nav_btns[cur].setChecked(True)
             return
         if key in JOB_SCREENS and self.ctx.jobs_locked:
             T.warn(self, self.ctx.status.message)
@@ -477,9 +502,7 @@ class MainWindow(QMainWindow):
             scr.tabs.setCurrentIndex(kwargs.pop("tab"))
         if kwargs and hasattr(scr, "receive"):
             scr.receive(**kwargs)
-        self.stack.setCurrentWidget(scr)
-        self.nav_btns[key].setChecked(True)
-        self.nav_scroll.ensureWidgetVisible(self.nav_btns[key], 0, 40)
+        self._show(key, scr)
 
     def _new_token(self):
         try:
@@ -495,10 +518,10 @@ class MainWindow(QMainWindow):
     def _token_label(self, *_):
         if self.ctx.job_id:
             j = C.job(self.ctx.db, self.ctx.job_id)
-            self.token_lbl.setText(f"Token {j['token_no']} · {j['customer_name'] or 'Walk-in'} · "
+            self.token_lbl.setText(f" Token {j['token_no']} · {j['customer_name'] or 'Walk-in'} · "
                                    f"{C.money(j['total'])} · {j['status']}")
         else:
-            self.token_lbl.setText("No active token")
+            self.token_lbl.setText(" " + T._tr("No active token"))
 
     def _tick(self):
         self.clock.setText(datetime.now().strftime("%a %d %b · %H:%M"))

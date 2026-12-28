@@ -1,7 +1,7 @@
 """Counter (home): token queue | module tiles and today's cash | job ticket."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLineEdit,
                                QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -9,19 +9,20 @@ from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QHeaderVi
 from ...modules.bills import counter as C
 from ...modules.bills import reports
 from ...storage import workspace as ws
+from .. import icons
 from .. import theme as T
 from ..responsive import AutoGrid, ScrollColumn, WrapRow, shrinkable
 from ..dialogs import CustomerPicker, PaymentDialog, text_prompt
 
 TILES = [
-    ("id_copy", "🆔  ID copy", "Front + back, true size"),
-    ("passport", "🧑  Passport photo", "White background, sheets"),
-    ("portal", "🌐  Portal presets", "Pixel and KB limits"),
-    ("scan_pdf", "📄  Scan to PDF", "Clean pages, merge"),
-    ("print_inbox", "📥  Print inbox", "WhatsApp, USB files"),
-    ("forms", "📝  Forms", "Applications, affidavits"),
-    ("pvc", "💳  PVC copy", "School, staff, club cards"),
-    ("urdu", "✍  Urdu typing", "Phonetic keyboard"),
+    ("id_copy", "ID copy", "Front + back, true size"),
+    ("passport", "Passport photo", "White background, sheets"),
+    ("portal", "Portal presets", "Pixel and KB limits"),
+    ("scan_pdf", "Scan to PDF", "Clean pages, merge"),
+    ("print_inbox", "Print inbox", "WhatsApp, USB files"),
+    ("forms", "Forms", "Applications, affidavits"),
+    ("pvc", "PVC copy", "School, staff, club cards"),
+    ("urdu", "Urdu typing", "Phonetic keyboard"),
 ]
 
 
@@ -54,7 +55,10 @@ class CounterScreen(QWidget):
         self.tiles = {}
         for key, title, sub in TILES:
             b = T.button(f"{title}\n{sub}", "tile", lambda _=False, k=key: self.go(k))
-            b.setMinimumHeight(78)
+            b.setText("\n".join("  " + x for x in b.text().split("\n")))
+            b.setIcon(icons.icon(key, T.PRI, 24))
+            b.setIconSize(QSize(24, 24))
+            b.setMinimumHeight(64)
             grid.addWidget(b)
             self.tiles[key] = b
         mid.addLayout(grid)
