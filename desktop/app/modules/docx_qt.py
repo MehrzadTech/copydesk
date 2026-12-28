@@ -5,11 +5,13 @@ alignment and simple tables. Pictures stay in Word: open the file in Word to cha
 """
 from __future__ import annotations
 
+import base64
 import html
 from pathlib import Path
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 _ALIGN = {WD_ALIGN_PARAGRAPH.CENTER: "center", WD_ALIGN_PARAGRAPH.RIGHT: "right", WD_ALIGN_PARAGRAPH.JUSTIFY: "justify"}
@@ -36,15 +38,43 @@ def _run_html(r) -> str:
     return f'<span style="{";".join(style)}">{t}</span>' if style else t
 
 
-def _para_html(p) -> str:
+def _pictures_html(p) -> str:
+    """The pictures of a paragraph, at their size on paper."""
+    out = []
+    for inline in p._p.iter(qn("wp:inline"), qn("wp:anchor")):
+        ext, blip = inline.find(qn("wp:extent")), next(inline.iter(qn("a:blip")), None)
+        rid = blip.get(qn("r:embed")) if blip is not None else None
+        if ext is None or rid not in p.part.related_parts:
+            continue
+        part = p.part.related_parts[rid]
+        w, h = (int(ext.get(k)) / 914400 * 96 for k in ("cx", "cy"))
+        data = base64.b64encode(part.blob).decode()
+        out.append(f'<img src="data:{part.content_type};base64,{data}" width="{w:.0f}" height="{h:.0f}">')
+    return "".join(out)
+
+
+def _para_html(p, view: bool = False) -> str:
     a = _ALIGN.get(p.alignment, "left")
-    inner = "".join(_run_html(r) for r in p.runs) or "&nbsp;"
+    inner = "".join(_run_html(r) for r in p.runs)
+    top = 0
+    if view:
+        inner = _pictures_html(p) + inner
+        top = p.paragraph_format.space_before.pt if p.paragraph_format.space_before else 0
+    inner = inner or "&nbsp;"
     if p.style is not None and p.style.name.startswith("List"):
         inner = "• " + inner
-    return f'<p align="{a}" style="margin-top:0;margin-bottom:4px">{inner}</p>'
+    return f'<p align="{a}" style="margin-top:{top * 96 / 72:.0f}px;margin-bottom:4px">{inner}</p>'
 
 
-def to_html(path: Path) -> str:
+def _has_lines(t) -> bool:
+    if t.style is not None and "Grid" in (t.style.name or ""):
+        return True
+    return any(b.get(qn("w:val")) not in (None, "nil", "none") for tag in ("w:tblBorders", "w:tcBorders")
+               for box in t._tbl.iter(qn(tag)) for b in box)
+
+
+def to_html(path: Path, view: bool = False) -> str:
+    """view: for the on-screen preview, with pictures, paragraph spacing and only the lines Word prints."""
     doc = Document(str(path))
     body = doc.element.body
     parts = []
@@ -52,14 +82,15 @@ def to_html(path: Path) -> str:
     tables = {t._tbl: t for t in doc.tables}
     for el in body.iterchildren():
         if el in paras:
-            parts.append(_para_html(paras[el]))
+            parts.append(_para_html(paras[el], view))
         elif el in tables:
             t = tables[el]
             rows = []
             for row in t.rows:
-                cells = "".join("<td>" + "".join(_para_html(p) for p in c.paragraphs) + "</td>" for c in row.cells)
+                cells = "".join("<td>" + "".join(_para_html(p, view) for p in c.paragraphs) + "</td>" for c in row.cells)
                 rows.append(f"<tr>{cells}</tr>")
-            parts.append('<table border="1" cellspacing="0" cellpadding="4" width="100%">' + "".join(rows) + "</table>")
+            line = 1 if not view or _has_lines(t) else 0
+            parts.append(f'<table border="{line}" cellspacing="0" cellpadding="4" width="100%">' + "".join(rows) + "</table>")
     font = doc.styles["Normal"].font
     fam = font.name or "Calibri"
     size = font.size.pt if font.size else 11

@@ -40,9 +40,10 @@ def to_html(t: Template, text: str, shop_header: str = "") -> str:
     return "".join(parts)
 
 
-def render_pdf(t: Template, text: str, out: Path, shop_header: str = "") -> Path:
+def render_pdf(t: Template, text: str, out, shop_header: str = ""):
+    """out: a file path, or an open QIODevice for the on-screen preview."""
     w, h = PAPER_MM.get(t.paper, PAPER_MM["A4"])
-    writer = QPdfWriter(str(out))
+    writer = QPdfWriter(str(out) if isinstance(out, Path) else out)
     writer.setResolution(300)
     top = 55 if t.paper == "Legal" else 22
     writer.setPageLayout(QPageLayout(QPageSize(QSizeF(w, h), QPageSize.Unit.Millimeter, "Form"),

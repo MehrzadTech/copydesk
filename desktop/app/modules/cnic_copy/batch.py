@@ -93,34 +93,40 @@ class IdBatch:
                 self.customers.pop(k)
 
 
+def sheets(c: BatchCustomer, duplex_mode: str = "same_page", ox: float = 0.0, oy: float = 0.0) -> L.Layout:
+    """Every page to print for one customer: front (and back) × copies at true size on A4."""
+    size = D.CARD_SIZES_MM["ID-1"]
+    two = c.back_img is not None
+    per = sheet_capacity(two, duplex_mode)
+    pages = []
+    left = c.copies
+    mode = "same_page"
+    while left > 0:
+        n = min(left, per)
+        if two and duplex_mode != "same_page":
+            lay = L.duplex_layout(n, size, duplex_mode, ox, oy)
+            mode = lay.mode
+        elif not two:
+            lay = L.fronts_layout(n, size)
+        else:
+            lay = L.same_page_layout(n, size)
+        pages += lay.pages
+        left -= n
+    return L.Layout(pages=pages, mode=mode)
+
+
 def render(c: BatchCustomer, out_dir: Path, duplex_mode: str = "same_page", stamp: str = "",
            ox: float = 0.0, oy: float = 0.0) -> Path:
-    """One PDF for one customer: front (and back) × copies at true size on A4."""
+    """One PDF for one customer, laid out by sheets()."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    size = D.CARD_SIZES_MM["ID-1"]
     front = c.front_img
     back = c.back_img
     if stamp:
         front = L.apply_stamp(front, stamp)
         if back is not None:
             back = L.apply_stamp(back, stamp)
-    per = sheet_capacity(back is not None, duplex_mode)
-    pages = []
-    left = c.copies
-    mode = "same_page"
-    while left > 0:
-        n = min(left, per)
-        if back is not None and duplex_mode != "same_page":
-            lay = L.duplex_layout(n, size, duplex_mode, ox, oy)
-            mode = lay.mode
-        elif back is None:
-            lay = L.fronts_layout(n, size)
-        else:
-            lay = L.same_page_layout(n, size)
-        pages += lay.pages
-        left -= n
     out = out_dir / f"id-batch-{c.batch}-{c.no:02d}.pdf"
-    L.render_pdf(L.Layout(pages=pages, mode=mode), front, back, out)
+    L.render_pdf(sheets(c, duplex_mode, ox, oy), front, back, out)
     c.pdf = out
     return out
 
