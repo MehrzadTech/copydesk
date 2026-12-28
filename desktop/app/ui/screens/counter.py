@@ -132,7 +132,6 @@ class CounterScreen(QWidget):
         b1.addWidget(T.button("Ready", "", lambda: self._status("ready")), 1)
         b1.addWidget(T.button("Delivered", "", lambda: self._status("delivered")), 1)
         tl.addLayout(b1)
-        b2 = AutoGrid(cell=110, most=3, spacing=6)
         self.keep_btn = T.button("Keep files", "", self._keep, "The customer will need this again: the job's files are not deleted by date")
         acts = [T.button("WhatsApp bill", "", self._wa_receipt, "Send the bill to the customer's WhatsApp"),
                 T.button("Save customer", "", self._to_customers, "Save the customer with this job, to find it later by name or phone"),
@@ -140,6 +139,7 @@ class CounterScreen(QWidget):
                 T.button("Print ticket", "ghost", self._ticket),
                 T.button("Delete files now", "ghost", self._purge, "When the customer asks: delete this job's scans and files from the PC"),
                 T.button("Cancel token", "danger", self._cancel)]
+        b2 = AutoGrid(cell=110, most=3, spacing=6)
         for btn in acts:
             btn.setMinimumHeight(34)
             b2.addWidget(btn)
