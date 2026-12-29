@@ -113,7 +113,7 @@ class TemplatesScreen(QWidget):
                 ("Make my own copy", "ghost", self._make_mine, "Your copy stays on this PC; updates never change it"),
                 ("Delete my copy", "ghost", self._delete_mine, "")):
             b = T.button(text, kind, slot, tip)
-            b.setMinimumHeight(40)
+            b.setMinimumHeight(44)
             bg.addWidget(b)
             if text == "Delete my copy":
                 self.del_btn = b

@@ -1,6 +1,7 @@
 """Counter (home): token queue | module tiles and today's cash | job ticket."""
 from __future__ import annotations
 
+import textwrap
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
@@ -61,7 +62,7 @@ class CounterScreen(QWidget):
             b.setText("\n".join("  " + x for x in b.text().split("\n")))
             b.setIcon(icons.icon(key, T.PRI, 24))
             b.setIconSize(QSize(24, 24))
-            b.setMinimumHeight(64)
+            b.setMinimumHeight(68)
             grid.addWidget(b)
             self.tiles[key] = b
         mid.addLayout(grid)
@@ -75,7 +76,7 @@ class CounterScreen(QWidget):
         mid.addWidget(self.copier)
         self.fcard, fl = T.card(title="Files of this token")
         self.files = QListWidget()
-        self.files.setFixedHeight(84)
+        self.files.setFixedHeight(110)
         self.files.currentItemChanged.connect(self._show_file)
         fl.addWidget(self.files)
         self.preview = DocPreview("Pick a file to see it here", 300)
@@ -114,7 +115,12 @@ class CounterScreen(QWidget):
         head.addWidget(self.t_status)
         tl.addLayout(head)
         self.t_cust = T.label("", "Muted")
-        tl.addWidget(self.t_cust)
+        who = WrapRow()
+        who.addWidget(self.t_cust)
+        who.addStretch(1)
+        who.addWidget(T.button("Customer…", "ghost", self._customer))
+        who.addWidget(T.button("Stamp…", "ghost", self._stamp))
+        tl.addLayout(who)
         self.items = QTableWidget(0, 4)
         self.items.setHorizontalHeaderLabels(["Item", "Qty", "Rate", "Amount"])
         for i in (1, 2, 3):
@@ -124,25 +130,26 @@ class CounterScreen(QWidget):
         self.items.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.items.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         tl.addWidget(shrinkable(self.items), 1)
-        add = WrapRow()
         self.svc = QComboBox()
+        self.svc.setMinimumWidth(120)
+        tl.addWidget(self.svc)
         self.qty = QDoubleSpinBox()
         self.qty.setRange(1, 10000)
         self.qty.setDecimals(0)
-        add.addWidget(self.svc, 1, 170)
+        self.qty.setFixedWidth(100)
+        add = WrapRow()
         add.addWidget(self.qty)
         add.addWidget(T.button("Add", "", self._add_item))
+        add.addStretch(1)
+        add.addWidget(T.button("Remove line", "ghost", self._remove))
         tl.addLayout(add)
-        rm = WrapRow()
-        rm.addWidget(T.button("Remove line", "ghost", self._remove))
-        rm.addStretch(1)
-        rm.addWidget(T.button("Customer…", "ghost", self._customer))
-        rm.addWidget(T.button("Stamp…", "ghost", self._stamp))
-        tl.addLayout(rm)
         self.t_total = T.label("", "H2")
         self.t_due = T.label("", "Muted")
-        tl.addWidget(self.t_total)
-        tl.addWidget(self.t_due)
+        sums = WrapRow()
+        sums.addWidget(self.t_total)
+        sums.addStretch(1)
+        sums.addWidget(self.t_due)
+        tl.addLayout(sums)
         b1 = WrapRow()
         b1.addWidget(T.button("Take payment", "success", self._pay), 2)
         b1.addWidget(T.button("Ready", "", lambda: self._status("ready")), 1)
@@ -157,10 +164,10 @@ class CounterScreen(QWidget):
                 T.button("Cancel token", "danger", self._cancel)]
         b2 = AutoGrid(cell=110, most=3, spacing=6)
         for btn in acts:
-            btn.setMinimumHeight(34)
+            btn.setMinimumHeight(42)
             b2.addWidget(btn)
         tl.addLayout(b2)
-        root.addWidget(tcard, 0, 380)
+        root.addWidget(tcard, 0, 400)
 
         ctx.jobs_updated.connect(self.refresh)
         ctx.job_changed.connect(lambda _: self.refresh())
@@ -185,8 +192,8 @@ class CounterScreen(QWidget):
             r = rows[code]
             from ... import i18n  # noqa: PLC0415
             name = i18n.label_of(r)
-            b = T.button(f"{name[:24]}\n{C.money(r['unit_price'])}", "", lambda _=False, c=code: self._quick_add(c), name)
-            b.setMinimumHeight(46)
+            b = T.button("\n".join(textwrap.wrap(name, 20)[:2]) + f"\n{C.money(r['unit_price'])}", "", lambda _=False, c=code: self._quick_add(c), name)
+            b.setMinimumHeight(56)
             self.quick.addWidget(b)
 
     def _quick_add(self, code):
@@ -292,8 +299,8 @@ class CounterScreen(QWidget):
         self.t_title.setText(f"Token {j['token_no']}")
         col = T.STATUS_COL.get(j["status"], T.MUTED)
         self.t_status.setText(j["status"].title())
-        self.t_status.setStyleSheet(f"background: {col}22; color: {col}; border-radius: 9px; padding: 2px 9px; "
-                                    f"font-size: 11px; font-weight: 600;")
+        self.t_status.setStyleSheet(f"background: {T.tint(col)}; color: {col}; border-radius: 9px; padding: 2px 9px; "
+                                    f"font-size: {T.SMALL_PX}px; font-weight: 600;")
         stamp = f"  ·  stamp: {j['purpose_stamp']}" if j["purpose_stamp"] else ""
         self.t_cust.setText(f"{j['customer_name'] or 'Walk-in'}  ·  opened {j['created_at'][11:16]}{stamp}")
         for it in C.items(db, jid):

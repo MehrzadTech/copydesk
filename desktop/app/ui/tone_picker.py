@@ -56,7 +56,7 @@ class TonePicker(QWidget):
             b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             b.setStyleSheet("QToolButton { background: white; border: 1px solid #DDE2EC; border-radius: 8px; "
-                            "padding: 4px; font-size: 11px; } QToolButton:checked { border: 2px solid #2447A8; "
+                            "padding: 7px 4px; font-size: 13px; } QToolButton:checked { border: 2px solid #2447A8; "
                             "background: #E6EEFF; font-weight: 600; }")
             b.clicked.connect(lambda _=False, pid=p.id: self._pick(pid, by_hand=True))
             self.group.addButton(b)
@@ -72,7 +72,7 @@ class TonePicker(QWidget):
         self.slider.sliderReleased.connect(self._strength)
         self.slider.valueChanged.connect(lambda v: self.pct.setText(f"{v}%"))
         self.pct = QLabel("100%")
-        self.pct.setFixedWidth(40)
+        self.pct.setFixedWidth(48)
         sl.addWidget(self.slider, 1)
         sl.addWidget(self.pct)
         lay.addLayout(sl)

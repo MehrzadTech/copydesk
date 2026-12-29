@@ -30,8 +30,8 @@ class PinPad(QWidget):
         keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK"]
         for i, k in enumerate(keys):
             b = QPushButton(k)
-            b.setMinimumSize(72, 52)
-            b.setStyleSheet("font-size: 18px; font-weight: 600;")
+            b.setMinimumSize(80, 58)
+            b.setStyleSheet("font-size: 22px; font-weight: 600;")
             if k == "OK":
                 b.setProperty("kind", "primary")
                 b.clicked.connect(lambda: self.submitted.emit(self.edit.text()))
@@ -156,7 +156,7 @@ class PaymentDialog(QDialog):
         self.amount.setDecimals(0)
         self.amount.setPrefix("Rs ")
         self.amount.setValue(due)
-        self.amount.setStyleSheet("font-size: 18px;")
+        self.amount.setStyleSheet("font-size: 22px;")
         lay.addWidget(T.label("Amount received"))
         lay.addWidget(self.amount)
         row = QHBoxLayout()

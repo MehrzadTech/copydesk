@@ -124,7 +124,7 @@ class SignInPage(QWidget):
         for i, r in enumerate(self.ctx.db.staff_list()):
             b = QPushButton(f"{r['name']}\n{r['role']}")
             b.setCheckable(True)
-            b.setMinimumHeight(56)
+            b.setMinimumHeight(64)
             b.setProperty("staff_id", r["id"])
             b.setStyleSheet("QPushButton:checked { background: #E6EEFF; border: 2px solid #2447A8; }")
             if i == 0:

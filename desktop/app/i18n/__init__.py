@@ -135,8 +135,9 @@ def install(app) -> None:
     from PySide6.QtWidgets import QWidget  # noqa: PLC0415
 
     if _lang in RTL:
+        from ..ui.theme import QSS_RTL  # noqa: PLC0415
         app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        app.setStyleSheet(app.styleSheet() + "\n* { font-family: 'Segoe UI', 'Noto Naskh Arabic', 'Tahoma', 'Arial'; font-size: 14px; }\n")
+        app.setStyleSheet(app.styleSheet() + QSS_RTL)
     if _lang == "en":
         return
     _patch_setters()

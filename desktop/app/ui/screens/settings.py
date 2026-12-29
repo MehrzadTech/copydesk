@@ -120,6 +120,7 @@ class SettingsScreen(QWidget):
         self.p_table = QTableWidget(0, 7)
         self.p_table.setHorizontalHeaderLabels(["Code", "Name", "Urdu name", "Unit", "Price (Rs)", "Bulk price",
                                                 "Bulk from qty"])
+        self.p_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.p_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.p_table.verticalHeader().hide()
         lay.addWidget(self.p_table, 1)
@@ -308,6 +309,7 @@ class SettingsScreen(QWidget):
         lay.addWidget(T.label("Printer profiles (double-sided)", "H2"))
         self.pp = QTableWidget(0, 4)
         self.pp.setHorizontalHeaderLabels(["Printer", "Double-sided", "Back offset X mm", "Back offset Y mm"])
+        self.pp.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.pp.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.pp.verticalHeader().hide()
         lay.addWidget(self.pp, 1)
@@ -315,7 +317,7 @@ class SettingsScreen(QWidget):
                               "the front cross. Copiers without auto-duplex: choose Manual flip.", "Muted", wrap=True))
         lay.addWidget(T.label("Watched folders (print inbox)", "H2"))
         self.wf = QListWidget()
-        self.wf.setMaximumHeight(110)
+        self.wf.setMaximumHeight(130)
         lay.addWidget(self.wf)
         row = WrapRow()
         row.addWidget(T.button("Add folder", "", self._add_folder))
@@ -509,7 +511,7 @@ class SettingsScreen(QWidget):
         lay.addLayout(mc)
         self.lc_code = QPlainTextEdit()
         self.lc_code.setPlaceholderText("Paste the licence code from WhatsApp (starts with CDL1-)")
-        self.lc_code.setMaximumHeight(90)
+        self.lc_code.setMaximumHeight(110)
         lay.addWidget(self.lc_code)
         row = WrapRow()
         row.addWidget(T.button("Activate pasted code", "primary", self._activate_code))
@@ -643,6 +645,7 @@ class SettingsScreen(QWidget):
         lay = QVBoxLayout(w)
         self.au = QTableWidget(0, 4)
         self.au.setHorizontalHeaderLabels(["Time", "Staff", "Action", "Detail"])
+        self.au.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.au.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.au.verticalHeader().hide()
         self.au.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -687,7 +690,7 @@ class SettingsScreen(QWidget):
                 if c == 0:
                     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if c == 2:
-                    it.setFont(T.urdu_font(11))
+                    it.setFont(T.urdu_font(12))
                 self.p_table.setItem(i, c, it)
         self.st_list.clear()
         from PySide6.QtWidgets import QListWidgetItem  # noqa: PLC0415

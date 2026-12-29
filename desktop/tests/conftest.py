@@ -86,7 +86,7 @@ def window(home, issuer, qapp, monkeypatch):
     monkeypatch.setattr(T, "warn", lambda *a, **k: None)
     monkeypatch.setattr(T, "info", lambda *a, **k: None)
     old = qapp.styleSheet()
-    qapp.setStyleSheet(T.QSS)
+    T.apply(qapp)
     db = ShopDB()
     db.save_shop("Test Photostate", "Jacobabad", "urban", "en")
     db.seed_prices("urban")

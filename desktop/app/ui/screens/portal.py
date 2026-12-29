@@ -43,6 +43,7 @@ class PortalScreen(QWidget):
         c2, l2 = T.card(title="Checklist")
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["Item", "Size", "KB limit", "Status", "Note"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)

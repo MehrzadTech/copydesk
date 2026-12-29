@@ -321,7 +321,7 @@ class DocPreview(QWidget):
         self.where = T.label("", "Muted")
         self.b_big = T.button("🔍  Bigger", "ghost", self.bigger, "Show it large, with zoom")
         for b in (self.b_prev, self.b_next):
-            b.setFixedWidth(38)
+            b.setFixedWidth(44)
         row.addWidget(self.b_prev)
         row.addWidget(self.where)
         row.addWidget(self.b_next)

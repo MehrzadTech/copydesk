@@ -80,7 +80,7 @@ class CustomersScreen(QWidget):
         for i, (text, slot) in enumerate((("Print again", self._reprint), ("Open", self._open_file), ("Open folder", self._open_folder),
                                          ("Keep / stop keeping", self._keep), ("Delete files", self._delete))):
             b = T.button(text, "primary" if i == 0 else "", slot)
-            b.setMinimumHeight(36)
+            b.setMinimumHeight(42)
             r3.addWidget(b, i // 2, i % 2)
         l3.addLayout(r3)
         body.addWidget(c3, 3, 280)
@@ -415,7 +415,7 @@ class CopierCard(QWidget):
         g = AutoGrid(cell=60, spacing=6)
         for n in (1, 2, 5, 10, 20, 50, 100):
             b = T.button(f"+{n}", "", lambda _=False, n=n: self._add(n))
-            b.setMinimumHeight(44)
+            b.setMinimumHeight(48)
             g.addWidget(b)
         lay.addLayout(g)
         self._papers()

@@ -68,6 +68,8 @@ class FormsScreen(QWidget):
         row.addWidget(self.lang, 1, 110)
         l1.addLayout(row)
         self.list = QListWidget()
+        self.list.setWordWrap(True)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.currentItemChanged.connect(self._pick)
         l1.addWidget(self.list, 1)
         l1.addWidget(T.label("Plain templates written by Mehrzad Technologies. No official logos, letterheads or "
@@ -113,7 +115,7 @@ class FormsScreen(QWidget):
             it = QListWidgetItem(f"{t.title}   ·   {F.LANG_NAMES.get(t.language, t.language)}")
             it.setData(Qt.ItemDataRole.UserRole, t)
             if t.rtl:
-                it.setFont(T.urdu_font(12))
+                it.setFont(T.urdu_font(13))
             self.list.addItem(it)
 
     def _pick(self, it, _prev=None):
@@ -129,7 +131,7 @@ class FormsScreen(QWidget):
         for f in self.tpl.fields:
             if f.get("type") == "multiline":
                 w = QPlainTextEdit(vals[f["key"]])
-                w.setFixedHeight(64)
+                w.setFixedHeight(80)
                 w.textChanged.connect(self._render)
             else:
                 w = QLineEdit(vals[f["key"]])

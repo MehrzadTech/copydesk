@@ -39,7 +39,7 @@ def main() -> int:
     app.setApplicationName(config.APP_NAME)
     app.setOrganizationName(config.PUBLISHER)
     T.load_fonts()
-    app.setStyleSheet(T.QSS)
+    T.apply(app)
     icon = config.assets_dir() / "icons" / "copydesk.png"
     if icon.exists():
         from PySide6.QtGui import QIcon

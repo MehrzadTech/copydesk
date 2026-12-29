@@ -66,3 +66,33 @@ def test_picture_shrinks_in_proportion(qapp):
     assert lab.pixmap().width() == 300
     lab.clear()
     assert lab.pixmap().isNull()
+
+
+@pytest.mark.parametrize("language", ["en", "ur"])
+def test_text_and_boxes_are_big_enough_for_rush_hours(window, qapp, language):
+    """Nothing to tap or type in is small, on any screen."""
+    from PySide6.QtWidgets import QAbstractSpinBox, QCheckBox, QComboBox, QLineEdit, QPushButton, QTableWidget
+    from app import i18n
+    from app.ui.main_window import NAV
+    try:
+        if language != "en":
+            i18n.set_language(language)
+            i18n.install(qapp)
+        window.resize(1366, 728)
+        for key in ["home"] + [k for k, *_ in NAV]:
+            window.go(key)
+            for _ in range(3):
+                qapp.processEvents()
+            page = window.stack.currentWidget()
+            for kind, least in ((QPushButton, 38), (QLineEdit, 38), (QComboBox, 38), (QAbstractSpinBox, 38), (QCheckBox, 28)):
+                for w in page.findChildren(kind):
+                    if not w.isVisible() or isinstance(w.parent(), (QAbstractSpinBox, QComboBox)):
+                        continue
+                    assert w.height() >= least, f"{key}: {kind.__name__} is only {w.height()} px high"
+                    assert w.fontInfo().pixelSize() >= 15, f"{key}: small text in {kind.__name__}"
+            for t in page.findChildren(QTableWidget):
+                assert t.verticalHeader().defaultSectionSize() >= 40, f"{key}: low table rows"
+    finally:
+        i18n.set_language("en")
+        from PySide6.QtCore import Qt
+        qapp.setLayoutDirection(Qt.LayoutDirection.LeftToRight)

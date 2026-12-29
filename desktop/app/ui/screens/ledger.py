@@ -274,7 +274,7 @@ class CashCloseScreen(QWidget):
         self.counted.setRange(0, 100_000_000)
         self.counted.setDecimals(0)
         self.counted.setPrefix("Rs ")
-        self.counted.setStyleSheet("font-size: 18px;")
+        self.counted.setStyleSheet("font-size: 22px;")
         self.counted.valueChanged.connect(self._diff)
         l2.addWidget(T.label("Counted cash"))
         l2.addWidget(self.counted)
