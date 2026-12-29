@@ -52,10 +52,6 @@ jobs:
           Add-PrinterDriver -Name "Generic / Text Only"
           Add-Printer -Name "CopyDesk test" -DriverName "Generic / Text Only" -PortName "C:\cdtest\out.prn"
           Get-Printer | Format-Table Name, DriverName, PortName
-      - name: Probe
-        env:
-          QT_QPA_PLATFORM: windows
-        run: python tests/probe_queue.py
       - name: Print queue test
         env:
           QT_QPA_PLATFORM: windows

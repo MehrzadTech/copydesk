@@ -12,10 +12,14 @@ from __future__ import annotations
 import re
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-STATUS_DELETING, STATUS_PRINTED, STATUS_DELETED, STATUS_COMPLETE = 0x4, 0x80, 0x100, 0x1000
+STATUS_DELETING, STATUS_PRINTING, STATUS_DELETED = 0x4, 0x10, 0x100
+# paused, error, being deleted, offline, no paper, deleted, blocked, needs someone at the printer
+STUCK = 0x1 | 0x2 | STATUS_DELETING | 0x20 | 0x40 | STATUS_DELETED | 0x200 | 0x400
+QUICK = 5.0     # seconds: a job gone sooner than this was printed, not cancelled
 _TAG = re.compile(r"^CopyDesk \[(\d+)\]$")
 _VIRTUAL = ("pdf", "xps", "onenote", "fax")
 _VIRTUAL_PORTS = ("portprompt:", "file:", "nul:", "shrfax:", "xpsport:")
@@ -37,8 +41,8 @@ class QueueJob:
     job_no: int
     submitted: str      # UTC, "2026-12-29T04:24:44.120"
     document: str
-    total: int          # pages in one copy
-    printed: int
+    left: int           # pages of one copy still to print: Windows counts this down...
+    printed: int        # ...as this goes up
     copies: int
     status: int
 
@@ -46,37 +50,61 @@ class QueueJob:
     def key(self) -> tuple:
         return self.printer, self.job_no, self.submitted
 
-    def pages(self, gone: bool = False) -> int:
-        """Pages to bill. gone: the job has left the queue."""
-        m = _TAG.match(self.document or "")
-        cancelled = self.status & (STATUS_DELETING | STATUS_DELETED) and not self.status & (STATUS_PRINTED | STATUS_COMPLETE)
-        if gone and cancelled:
-            return min(self.printed, int(m[1])) if m else self.printed
-        if m:
-            return int(m[1])
-        n = max(self.total, self.printed)
-        if not n and gone:
-            n = 1    # some drivers never report pages
-        return n * max(1, self.copies)
+
+class _Seen:
+    """What has been learnt about one job while it was in the queue."""
+
+    def __init__(self, job: QueueJob, now: float):
+        self.first, self.size, self.printed, self.started = now, 0, 0, False
+        self.look(job)
+
+    def look(self, job: QueueJob) -> None:
+        self.job = job
+        self.size = max(self.size, job.left + job.printed)
+        self.printed = max(self.printed, job.printed)
+        self.started = self.started or bool(job.status & STATUS_PRINTING)
+
+    def _done(self, now: float) -> int:
+        """Pages of one copy that came out, once the job has left the queue. Windows doesn't say whether it
+        finished or was cancelled, so this goes by how it was last seen."""
+        stuck = self.job.status & STUCK
+        if self.printed:
+            return self.printed if stuck and self.job.left else self.size
+        if now - self.first >= QUICK and (stuck or not self.started):
+            return 0
+        return max(1, self.size)    # some drivers never report pages
+
+    def to_bill(self, now: float, gone: bool = False) -> int:
+        m = _TAG.match(self.job.document or "")
+        one = self._done(now) if gone else self.size
+        if m:   # CopyDesk's own print: it said how many pages need a bill
+            return int(m[1]) if not gone or one >= self.size else min(one, int(m[1]))
+        return one * max(1, self.job.copies)
 
 
 class Tracker:
     """Turns looks at the print queue into rows of print_log. A job is one row however often it is seen."""
 
-    def __init__(self, db):
-        self.db = db
-        self.live: dict[tuple, QueueJob] = {}
+    def __init__(self, db, clock=time.monotonic):
+        self.db, self.clock = db, clock
+        self.live: dict[tuple, _Seen] = {}
         self.saved: dict[tuple, int] = {}
 
     def look(self, jobs: list[QueueJob]) -> None:
-        now = {j.key: j for j in jobs}
-        for k, j in now.items():
-            self._save(j, j.pages())
-        for k in [k for k in self.live if k not in now]:
-            j = self.live[k]
-            self._save(j, j.pages(gone=True))
+        now = self.clock()
+        there = set()
+        for j in jobs:
+            there.add(j.key)
+            if j.key in self.live:
+                self.live[j.key].look(j)
+            else:
+                self.live[j.key] = _Seen(j, now)
+            self._save(j, self.live[j.key].to_bill(now))
+        for k in [k for k in self.live if k not in there]:
+            seen = self.live[k]
+            self._save(seen.job, seen.to_bill(now, gone=True))
+            del self.live[k]
             self.saved.pop(k, None)
-        self.live = now
 
     def _save(self, j: QueueJob, pages: int) -> None:
         if self.saved.get(j.key) == pages:

@@ -49,18 +49,19 @@ def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path):
         printers.print_pdf(pdf, PRINTER, False, "none", 1, count=0)  # a ticket: none
         assert _wait(lambda: db.val("SELECT COUNT(*) FROM print_log", (), 0) >= 2)
         assert _wait(lambda: PC.queue(db, today).get(PRINTER) == 6), PC.queue(db, today)
-        for n in (4, 1):                                              # another program, 4 pages, then 1 page
+        for n, copies in ((4, 1), (1, 1), (1, 1), (1, 1), (2, 3)):    # another program: 4 + 1 + 1 + 1 + 6 pages
             pr = QPrinter(QPrinterInfo.printerInfo(PRINTER))
             pr.setDocName("Ali Raza.docx")
+            pr.setCopyCount(copies)
             p = QPainter(pr)
             for i in range(n):
                 if i:
                     pr.newPage()
                 p.drawText(200, 200, "hello")
             p.end()
-        assert _wait(lambda: PC.queue(db, today).get(PRINTER) == 11), [tuple(r) for r in db.q("SELECT * FROM print_log")]
+        assert _wait(lambda: PC.queue(db, today).get(PRINTER) == 19), [tuple(r) for r in db.q("SELECT * FROM print_log")]
         time.sleep(3)
-        assert PC.queue(db, today) == {PRINTER: 11}
+        assert PC.queue(db, today) == {PRINTER: 19}
         assert "Ali" not in str([tuple(r) for r in db.q("SELECT * FROM print_log")])
     finally:
         meter.stop()

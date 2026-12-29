@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 
 from app import whatsapp as WA
-from app.devices.page_meter import (STATUS_COMPLETE, STATUS_DELETING, STATUS_PRINTED, QueueJob, Tracker, is_paper, tag)
+from app.devices.page_meter import STATUS_DELETING, STATUS_PRINTING, QueueJob, Tracker, is_paper, tag
 from app.modules import print_check as PC
 from app.modules.bills import counter as C
 from app.sync import cloud as CL
@@ -24,19 +24,40 @@ def test_a_job_counts_once_however_often_it_is_seen(db):
     t = Tracker(db)
     t.look([job(1, 1)])
     t.look([job(1, 4, copies=3)])
-    t.look([job(1, 4, copies=3, status=STATUS_PRINTED)])
+    t.look([job(1, 4, copies=3, status=STATUS_PRINTING)])
     t.look([])
     assert PC.queue(db, TODAY) == {"HP": 12}
     Tracker(db).look([job(1, 4, copies=3)])   # still in the queue after CopyDesk was opened again
     assert PC.queue(db, TODAY) == {"HP": 12}
 
 
-def test_cancelled_and_unknown_jobs(db):
-    t = Tracker(db)
-    t.look([job(11, 50, status=STATUS_DELETING, printed=2), job(12, 0), job(13, 3, status=STATUS_DELETING | STATUS_COMPLETE)])
+def _run(db, seconds, *looks):
+    """Shows one job to the tracker, `seconds` apart, then lets it leave the queue. Returns the pages kept."""
+    now = [0.0]
+    t = Tracker(db, clock=lambda: now[0])
+    _run.no += 1
+    for left, printed, status in looks:
+        t.look([job(_run.no, left, status=status, printed=printed)])
+        now[0] += seconds
     t.look([])
-    rows = {r[0]: r[1] for r in db.q("SELECT job_no, pages FROM print_log")}
-    assert rows == {11: 2, 12: 1, 13: 3}
+    return db.val("SELECT pages FROM print_log WHERE job_no=?", (_run.no,), None)
+
+
+_run.no = 100
+
+
+def test_finished_and_cancelled_as_windows_reports_them(db):
+    """Sequences logged on a real Windows print queue: pages left go down as pages printed go up."""
+    P, D = 0x2000 | STATUS_PRINTING, STATUS_DELETING
+    assert _run(db, 0.05, (1, 0, 0)) == 1                              # over before it was seen printing
+    assert _run(db, 0.05, (1, 0, 0), (1, 0, D)) == 1                   # Windows clearing up a finished page
+    assert _run(db, 0.05, (5, 0, 0), (5, 0, P), (2, 3, P)) == 5
+    assert _run(db, 4, (82, 0, P), (149, 84, P), (0, 400, P)) == 400   # still spooling while it prints
+    assert _run(db, 4, (4, 0, 0), (4, 0, 0)) == 0                      # cancelled while it waited
+    assert _run(db, 4, (50, 0, P), (40, 10, P), (38, 12, P | D)) == 12  # cancelled halfway
+    assert _run(db, 4, (3, 0, P | 0x2), (3, 0, P | 0x2)) == 0          # printer in error, then cancelled
+    assert _run(db, 4, (3, 0, P), (3, 0, P)) == 3                      # driver that never counts up
+    assert _run(db, 0.05, (0, 0, 0)) == 1                              # driver that never reports pages
 
 
 def test_copydesk_says_how_many_of_its_own_pages_need_a_bill(db):
