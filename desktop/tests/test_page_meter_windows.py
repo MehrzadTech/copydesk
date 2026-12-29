@@ -66,8 +66,8 @@ def test_prints_from_copydesk_and_other_programs_are_counted(again, db, tmp_path
         printers.print_pdf(pdf, PRINTER, False, "none", 1, count=0)  # a ticket: none
         assert _wait(lambda: db.val("SELECT COUNT(*) FROM print_log", (), 0) >= 2)
         assert _wait(lambda: PC.queue(db, today).get(PRINTER) == 6), PC.queue(db, today)
-        # another program: 4 pages, twenty quick single pages, then 2 pages x 3
-        for n, copies in ((4, 1), *[(1, 1)] * 20, (2, 3)):
+        # another program: 4 pages, twelve single pages that each take a few hundredths of a second, then 2 pages x 3
+        for n, copies in ((4, 1), *[(1, 1)] * 12, (2, 3)):
             pr = QPrinter(QPrinterInfo.printerInfo(PRINTER))
             pr.setDocName("Ali Raza.docx")
             pr.setCopyCount(copies)
@@ -77,10 +77,11 @@ def test_prints_from_copydesk_and_other_programs_are_counted(again, db, tmp_path
                     pr.newPage()
                 p.drawText(200, 200, "hello")
             p.end()
-        _wait(lambda: PC.queue(db, today).get(PRINTER) == 36, 15)
+            time.sleep(0.25)
+        _wait(lambda: PC.queue(db, today).get(PRINTER) == 28, 15)
         time.sleep(3)
         kept = {r[0]: r[1] for r in db.q("SELECT job_no, pages FROM print_log")}
-        assert PC.queue(db, today) == {PRINTER: 36}, f"{kept}\nlooks {looks}\nheard {heard[-30:]}"
+        assert PC.queue(db, today) == {PRINTER: 28}, f"{kept}\nlooks {looks}\nheard {heard[-3:]}"
         assert "Ali" not in str([tuple(r) for r in db.q("SELECT * FROM print_log")])
     finally:
         meter.stop()

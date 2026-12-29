@@ -231,7 +231,7 @@ class Spooler:
         self.options = OPTIONS(2, 0, 1, ct.pointer(self._type))
         self.watched: dict[str, tuple] = {}         # printer: (printer handle, change handle)
         self.heard: dict[tuple, dict] = {}          # (printer, job number): what the change list said
-        self.listed: set[tuple] = set()             # jobs seen in the queue itself
+        self.listed: dict[tuple, None] = {}         # jobs already handed on, oldest first
         self._watch([n for n, _ in self.printers()])
 
     def _watch(self, names: list[str]) -> None:
@@ -304,14 +304,19 @@ class Spooler:
         # over before it was looked at: known only from the change list, and handed on once
         for key in [k for k in self.heard if k not in now]:
             v = self.heard[key]
-            if key not in self.listed and SUBMITTED not in v:
-                if time.monotonic() - v["heard"] < 2:
-                    continue    # the rest of what Windows says about it is still coming
-                v[SUBMITTED] = v["at"]
+            if SUBMITTED not in v:
+                # the rest is still coming, or it is a last word about a job that was already counted
+                if time.monotonic() - v["heard"] > 2:
+                    del self.heard[key]
+                continue
             del self.heard[key]
-            if key not in self.listed:
+            if (*key, v[SUBMITTED]) not in self.listed:
+                self.listed[(*key, v[SUBMITTED])] = None
                 out.append(QueueJob(*key, v[SUBMITTED], v.get(DOCUMENT, ""), v.get(TOTAL, 0), 0, v.get(DEVMODE, 1), 0))
-        self.listed = now
+        for j in out:
+            self.listed[j.key] = None
+        while len(self.listed) > 2000:
+            del self.listed[next(iter(self.listed))]
         return out
 
     @staticmethod
@@ -344,8 +349,27 @@ class Spooler:
             elif info.value:
                 try:
                     self._hear(name, info.value)
+                    lost = self.INFO.from_address(info.value).flags & 1
                 finally:
                     self.sp.FreePrinterNotifyInfo(info)
+                if lost:    # too much at once: Windows says no more until it is asked to start again
+                    self._refresh(name, change)
+
+    def _refresh(self, name: str, change) -> None:
+        ct = self.ct
+        info = ct.c_void_p()
+        self.options.flags = 1
+        try:
+            ok = self.sp.FindNextPrinterChangeNotification(change, ct.byref(self.wt.DWORD()), ct.byref(self.options), ct.byref(info))
+        finally:
+            self.options.flags = 0
+        if not ok:
+            self._unwatch(name)
+        elif info.value:
+            try:
+                self._hear(name, info.value)
+            finally:
+                self.sp.FreePrinterNotifyInfo(info)
 
     def _hear(self, name: str, at: int) -> None:
         ct = self.ct
@@ -353,8 +377,7 @@ class Spooler:
         first = at + self.INFO.data.offset
         for i in range(n):
             d = self.DATA.from_address(first + i * ct.sizeof(self.DATA))
-            v = self.heard.setdefault((name, d.id), {
-                "heard": time.monotonic(), "at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="milliseconds")})
+            v = self.heard.setdefault((name, d.id), {"heard": time.monotonic()})
             if d.field == TOTAL:
                 v[TOTAL] = max(v.get(TOTAL, 0), d.value.num[0])
             elif d.field in (DOCUMENT, SUBMITTED, DEVMODE) and d.value.buf.at and d.value.buf.size:
