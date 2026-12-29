@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 STATUS_DELETING, STATUS_PRINTING, STATUS_DELETED = 0x4, 0x10, 0x100
 # paused, error, being deleted, offline, no paper, deleted, blocked, needs someone at the printer
 STUCK = 0x1 | 0x2 | STATUS_DELETING | 0x20 | 0x40 | STATUS_DELETED | 0x200 | 0x400
+# what Windows is asked to report about a job
+DEVMODE, STATUS, DOCUMENT, SUBMITTED, TOTAL, PRINTED = 0x09, 0x0A, 0x0D, 0x10, 0x14, 0x15
 QUICK = 5.0     # seconds: a job gone sooner than this was printed, not cancelled
 _TAG = re.compile(r"^CopyDesk \[(\d+)\]$")
 _VIRTUAL = ("pdf", "xps", "onenote", "fax")
@@ -188,7 +190,26 @@ class Spooler:
                        [(n, wt.DWORD) for n in ("status", "priority", "position", "start", "until", "total", "size")] + \
                        [("submitted", SYSTEMTIME), ("time", wt.DWORD), ("printed", wt.DWORD)]
 
-        self.PI, self.JI = PRINTER_INFO_2, JOB_INFO_2
+        class TYPE(ct.Structure):
+            _fields_ = [("type", wt.WORD), ("r0", wt.WORD), ("r1", wt.DWORD), ("r2", wt.DWORD), ("count", wt.DWORD),
+                        ("fields", ct.POINTER(wt.WORD))]
+
+        class OPTIONS(ct.Structure):
+            _fields_ = [("version", wt.DWORD), ("flags", wt.DWORD), ("count", wt.DWORD), ("types", ct.POINTER(TYPE))]
+
+        class BUF(ct.Structure):
+            _fields_ = [("size", wt.DWORD), ("at", ct.c_void_p)]
+
+        class VALUE(ct.Union):
+            _fields_ = [("num", wt.DWORD * 2), ("buf", BUF)]
+
+        class DATA(ct.Structure):
+            _fields_ = [("type", wt.WORD), ("field", wt.WORD), ("r", wt.DWORD), ("id", wt.DWORD), ("value", VALUE)]
+
+        class INFO(ct.Structure):
+            _fields_ = [("version", wt.DWORD), ("flags", wt.DWORD), ("count", wt.DWORD), ("data", DATA * 1)]
+
+        self.PI, self.JI, self.ST, self.DATA, self.INFO = PRINTER_INFO_2, JOB_INFO_2, SYSTEMTIME, DATA, INFO
         sp = self.sp = ct.WinDLL("winspool.drv", use_last_error=True)
         k = self.k = ct.WinDLL("kernel32", use_last_error=True)
         pd = ct.POINTER(wt.DWORD)
@@ -198,17 +219,41 @@ class Spooler:
         sp.EnumJobsW.argtypes = [wt.HANDLE, wt.DWORD, wt.DWORD, wt.DWORD, ct.c_void_p, wt.DWORD, pd, pd]
         sp.FindFirstPrinterChangeNotification.argtypes = [wt.HANDLE, wt.DWORD, wt.DWORD, ct.c_void_p]
         sp.FindFirstPrinterChangeNotification.restype = wt.HANDLE
-        sp.FindNextPrinterChangeNotification.argtypes = [wt.HANDLE, pd, ct.c_void_p, ct.c_void_p]
+        sp.FindNextPrinterChangeNotification.argtypes = [wt.HANDLE, pd, ct.c_void_p, ct.POINTER(ct.c_void_p)]
         sp.FindClosePrinterChangeNotification.argtypes = [wt.HANDLE]
-        k.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
-        k.WaitForSingleObject.restype = wt.DWORD
-        # Windows wakes us as soon as any job changes, so a one-page job isn't over before we look.
-        self.server = wt.HANDLE()
-        self.change = None
-        if sp.OpenPrinterW(None, ct.byref(self.server), None):
-            h = sp.FindFirstPrinterChangeNotification(self.server, 0xFF00, 0, None)
-            if h and h != ct.c_void_p(-1).value:
-                self.change = h
+        sp.FreePrinterNotifyInfo.argtypes = [ct.c_void_p]
+        k.WaitForMultipleObjects.argtypes = [wt.DWORD, ct.POINTER(wt.HANDLE), wt.BOOL, wt.DWORD]
+        k.WaitForMultipleObjects.restype = wt.DWORD
+        # Windows keeps a list of what changed on each printer. A one-page job can be over in a few hundredths
+        # of a second, before the queue is looked at; it is still in that list.
+        self._fields = (wt.WORD * 6)(DEVMODE, STATUS, DOCUMENT, SUBMITTED, TOTAL, PRINTED)
+        self._type = TYPE(1, 0, 0, 0, 6, self._fields)
+        self.options = OPTIONS(2, 0, 1, ct.pointer(self._type))
+        self.watched: dict[str, tuple] = {}         # printer: (printer handle, change handle)
+        self.heard: dict[tuple, dict] = {}          # (printer, job number): what the change list said
+        self.listed: set[tuple] = set()             # jobs seen in the queue itself
+        self._watch([n for n, _ in self.printers()])
+
+    def _watch(self, names: list[str]) -> None:
+        ct = self.ct
+        for name in [n for n in self.watched if n not in names]:
+            self._unwatch(name)
+        for name in names:
+            if name in self.watched or len(self.watched) >= 60:
+                continue
+            h = self.wt.HANDLE()
+            if not self.sp.OpenPrinterW(name, ct.byref(h), None):
+                continue
+            change = self.sp.FindFirstPrinterChangeNotification(h, 0, 0, ct.byref(self.options))
+            if not change or change == ct.c_void_p(-1).value:
+                self.sp.ClosePrinter(h)
+                continue
+            self.watched[name] = (h, change)
+
+    def _unwatch(self, name: str) -> None:
+        h, change = self.watched.pop(name)
+        self.sp.FindClosePrinterChangeNotification(change)
+        self.sp.ClosePrinter(h)
 
     def _enum(self, call):
         """The usual two calls: ask the size, then fill. Returns (buffer, count)."""
@@ -239,7 +284,9 @@ class Spooler:
 
     def jobs(self) -> list[QueueJob]:
         ct, out = self.ct, []
-        for name, waiting in self.printers():
+        found = self.printers()
+        self._watch([n for n, _ in found])
+        for name, waiting in found:
             if not waiting:
                 continue
             h = self.wt.HANDLE()
@@ -249,12 +296,22 @@ class Spooler:
                 buf, n = self._enum(lambda b, size, need, cnt: self.sp.EnumJobsW(h, 0, 1000, 2, b, size, ct.byref(need), ct.byref(cnt)))
                 for i in range(n):
                     j = self.JI.from_buffer(buf, i * ct.sizeof(self.JI))
-                    t = j.submitted
-                    out.append(QueueJob(name, j.id, f"{t.y:04}-{t.mo:02}-{t.d:02}T{t.h:02}:{t.mi:02}:{t.s:02}.{t.ms:03}",
+                    out.append(QueueJob(name, j.id, self._when(j.submitted),
                                         j.document or "", j.total, j.printed, self._copies(j.devmode), j.status))
             finally:
                 self.sp.ClosePrinter(h)
+        now = {(j.printer, j.job_no) for j in out}
+        # over before it was looked at: known only from the change list, and handed on once
+        for key in [k for k in self.heard if k not in now]:
+            v = self.heard.pop(key)
+            if key not in self.listed and SUBMITTED in v:
+                out.append(QueueJob(*key, v[SUBMITTED], v.get(DOCUMENT, ""), v.get(TOTAL, 0), 0, v.get(DEVMODE, 1), 0))
+        self.listed = now
         return out
+
+    @staticmethod
+    def _when(t) -> str:
+        return f"{t.y:04}-{t.mo:02}-{t.d:02}T{t.h:02}:{t.mi:02}:{t.s:02}.{t.ms:03}"
 
     def _copies(self, devmode) -> int:
         if not devmode:
@@ -264,13 +321,45 @@ class Spooler:
         return n if fields & 0x100 and n > 0 else 1
 
     def wait(self, ms: int) -> None:
-        if self.change is None:
+        """Sleeps until a job changes on any printer, or for ms."""
+        ct = self.ct
+        if not self.watched:
             self.k.Sleep(300)
-        elif self.k.WaitForSingleObject(self.change, ms) == 0:
-            self.sp.FindNextPrinterChangeNotification(self.change, self.ct.byref(self.wt.DWORD()), None, None)
+            return
+        names = list(self.watched)
+        handles = (self.wt.HANDLE * len(names))(*[self.watched[n][1] for n in names])
+        if self.k.WaitForMultipleObjects(len(names), handles, False, ms) == 0x102:
+            return
+        for name, change in zip(names, handles):
+            if self.k.WaitForMultipleObjects(1, (self.wt.HANDLE * 1)(change), False, 0) != 0:
+                continue
+            info = ct.c_void_p()
+            if not self.sp.FindNextPrinterChangeNotification(change, ct.byref(self.wt.DWORD()), None, ct.byref(info)):
+                self._unwatch(name)     # printer removed or spooler restarted: opened again at the next look
+            elif info.value:
+                try:
+                    self._hear(name, info.value)
+                finally:
+                    self.sp.FreePrinterNotifyInfo(info)
+
+    def _hear(self, name: str, at: int) -> None:
+        ct = self.ct
+        n = self.INFO.from_address(at).count
+        first = at + self.INFO.data.offset
+        for i in range(n):
+            d = self.DATA.from_address(first + i * ct.sizeof(self.DATA))
+            v = self.heard.setdefault((name, d.id), {})
+            if d.field == TOTAL:
+                v[TOTAL] = max(v.get(TOTAL, 0), d.value.num[0])
+            elif d.field in (DOCUMENT, SUBMITTED, DEVMODE) and d.value.buf.at and d.value.buf.size:
+                buf = d.value.buf
+                if d.field == DOCUMENT:
+                    v[DOCUMENT] = ct.wstring_at(buf.at)
+                elif d.field == SUBMITTED:
+                    v[SUBMITTED] = self._when(self.ST.from_address(buf.at))
+                else:
+                    v[DEVMODE] = self._copies(buf.at)
 
     def close(self) -> None:
-        if self.change is not None:
-            self.sp.FindClosePrinterChangeNotification(self.change)
-        if self.server:
-            self.sp.ClosePrinter(self.server)
+        for name in list(self.watched):
+            self._unwatch(name)
