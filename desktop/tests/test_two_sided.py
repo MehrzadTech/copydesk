@@ -67,3 +67,41 @@ def test_duplex_job_keeps_the_page_size_between_pages(sheet, tmp_path, qapp, mon
     monkeypatch.setattr(printers, "_printer", fake)
     assert printers.print_pdf(sheet, "x", True, "auto_long") == 2
     assert len(PdfReader(str(out)).pages) == 2 and len(sizes) == 1
+
+
+def test_print_and_bill_follow_the_number_of_copies(home, issuer, qapp, monkeypatch):
+    from app.devices import printers
+    from app.licence.licence import LicenceService
+    from app.modules.bills import counter as C
+    from app.storage.db import ShopDB
+    from app.ui import theme as T
+    from app.ui.context import AppContext
+    from app.ui.screens import id_copy
+    db = ShopDB()
+    db.save_shop("Test", "Jacobabad", "urban", "en")
+    db.seed_prices("urban")
+    lic = LicenceService(db, keys_path=issuer.keys_path)
+    lic.install(issuer.licence(lic.machine, plan="pro"))
+    ctx = AppContext(db=db, licence=lic)
+    ctx.staff = db.one("SELECT * FROM staff WHERE id=?", (db.add_staff("Owner", "owner", "1234"),))
+    log = []
+    monkeypatch.setattr(printers, "print_pdf", lambda p, pr, col, mode, n, pages=None: log.append((mode, n, pages)))
+    monkeypatch.setattr(T, "info", lambda *a, **k: None)
+    monkeypatch.setattr(id_copy.PrintOptions, "exec", lambda self: True)
+    scr = id_copy.IdCopyScreen(ctx, lambda k: None)
+    for side in ("front", "back"):
+        scr._captured(made_up_card(), side, "file")
+
+    def billed():
+        return db.one("SELECT SUM(qty) n FROM job_item WHERE job_id=?", (ctx.job_id,))["n"]
+    scr.copies.setValue(12)
+    scr._print()
+    assert log == [("none", 2, [0]), ("none", 1, [2])] and billed() == 12
+    scr._save_pdf()
+    assert billed() == 12  # the same copies are not billed twice
+    scr.copies.setValue(15)
+    scr._save_pdf()
+    assert billed() == 15
+    scr._clear()
+    assert scr.copies.value() == 1
+    ctx.shutdown()

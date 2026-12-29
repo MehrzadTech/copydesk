@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import cv2
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLineEdit, QSpinBox,
                                QVBoxLayout, QWidget)
 
@@ -52,6 +53,20 @@ class SideBox(QWidget):
         lay.addStretch(1)
 
 
+class NumberBox(QSpinBox):
+    """A plain box to type a number in: a click selects what is there, so typing replaces it."""
+
+    def __init__(self, most: int):
+        super().__init__()
+        self.setRange(1, most)
+        self.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.setMinimumWidth(80)
+
+    def focusInEvent(self, e):  # noqa: N802
+        super().focusInEvent(e)
+        QTimer.singleShot(0, self, self.selectAll)
+
+
 class IdCopyScreen(QWidget):
     def __init__(self, ctx, go):
         super().__init__()
@@ -63,7 +78,7 @@ class IdCopyScreen(QWidget):
         self.corners = {"front": None, "back": None}    # set by hand, in photo pixels
         self.flipped = {"front": False, "back": False}  # turned 180 degrees by the operator
         self.done_key = {"front": None, "back": None}   # what the flattened card was made from
-        self.charged_for = None
+        self.charged_for, self.charged = None, 0        # the card billed, and for how many copies
         root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
 
@@ -134,15 +149,18 @@ class IdCopyScreen(QWidget):
         c3, l3 = T.card(title="4. Layout preview", sub="A4 at print scale")
         opts = WrapRow()
         self.mode = QComboBox()
-        self.mode.addItem("Double-sided (back behind front)", "duplex")
         self.mode.addItem("Both sides on one page", "same_page")
-        self.mode.currentIndexChanged.connect(self._mode_changed)
-        self.copies = QSpinBox()
-        self.copies.setRange(1, 10)
-        self.copies.setPrefix(tr("Copies per sheet: "))
+        self.mode.addItem("Double-sided (back behind front)", "duplex")
+        self.mode.currentIndexChanged.connect(self._preview)
+        self.copies = NumberBox(999)
         self.copies.valueChanged.connect(self._preview)
+        number = QWidget()
+        nl = QHBoxLayout(number)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.addWidget(T.label("No. of copies"))
+        nl.addWidget(self.copies)
         opts.addWidget(self.mode, 1, 200)
-        opts.addWidget(self.copies)
+        opts.addWidget(number)
         l3.addLayout(opts)
         st = WrapRow()
         self.stamp = QLineEdit()
@@ -159,7 +177,7 @@ class IdCopyScreen(QWidget):
             lab.setStyleSheet(f"background: white; border: 1px solid {T.LINE};")
             pv.addWidget(lab)
         l3.addLayout(pv)
-        self.page_cap = T.label("", "Muted")
+        self.page_cap = T.label("", "Muted", wrap=True)
         l3.addWidget(self.page_cap)
         acts = WrapRow()
         acts.addWidget(T.button("Save PDF", "", self._save_pdf))
@@ -310,6 +328,8 @@ class IdCopyScreen(QWidget):
             b.b_corners.setEnabled(False)
         for lab in self.page_lbl:
             lab.clear()
+        self.page_cap.setText("")
+        self.copies.setValue(1)  # the next customer starts from one copy
         self._set_side("front")
 
     def _size(self):
@@ -318,41 +338,37 @@ class IdCopyScreen(QWidget):
                 return self.kinds[s].size_mm
         return (85.6, 54.0)
 
-    def _layout(self, opts=None):
-        size = self._size()
-        n = self.copies.value()
-        small = size[0] < 100
-        if self.card["back"] is None:
-            return L.fronts_layout(min(n, 10 if small else 3), size)
-        if self.mode.currentData() == "same_page":
-            return L.same_page_layout(min(n, 5 if small else 1), size)
+    def _job(self, opts=None) -> L.Job:
         prof = opts or {}
         dmode = prof.get("duplex") if prof.get("duplex") in ("auto_long", "auto_short", "manual_flip") else "auto_long"
-        maxn = 10 if small else 3
-        return L.duplex_layout(min(n, maxn), size, dmode, prof.get("offset_x", 0.0), prof.get("offset_y", 0.0))
-
-    def _mode_changed(self):
-        # ten cards fit back to back; side by side, five
-        self.copies.setMaximum(5 if self.mode.currentData() == "same_page" else 10)
-        self._preview()
+        return L.copies_job(self.copies.value(), self._size(), self.mode.currentData(), self.card["back"] is not None,
+                            dmode, prof.get("offset_x", 0.0), prof.get("offset_y", 0.0))
 
     def _preview(self):
         if self.card["front"] is None:
             return
         try:
-            lay = self._layout()
+            job = self._job()
         except ValueError as e:
             self.page_cap.setText(str(e))
             return
+        lay = job.layout
+        # Two faces of the first sheet; one-sided, the first and the last page.
+        show = [0, 1] if lay.mode == "duplex" else [0] if len(lay.pages) == 1 else [0, len(lay.pages) - 1]
         for i, lab in enumerate(self.page_lbl):
-            if i < len(lay.pages):
-                img = L.preview_image(lay, self.card["front"], self.card["back"], i, 2.0)
+            if i < len(show):
+                img = L.preview_image(lay, self.card["front"], self.card["back"], show[i], 2.0)
                 lab.setPixmap(T.bgr_to_pixmap(img, 230, 326))
             else:
                 lab.clear()
-        self.page_cap.setText(tr("Page 1 and page 2 are the two faces of one sheet: each back lands exactly behind its front")
-                              if lay.mode == "duplex" else tr("Front and back side by side on one page")
-                              if self.card["back"] is not None else tr("Only the front so far: capture the back too"))
+        text = (tr("Page 1 and page 2 are the two faces of one sheet: each back lands exactly behind its front")
+                if lay.mode == "duplex" else tr("Front and back side by side on one page")
+                if self.card["back"] is not None else tr("Only the front so far: capture the back too"))
+        if job.sheets > 1:
+            text += "\n" + tr("Sheets of paper:") + f" {job.sheets}"
+            if lay.mode != "duplex":
+                text += " · " + tr("first and last page shown")
+        self.page_cap.setText(text)
 
     def _ready(self) -> bool:
         if self.card["front"] is None:
@@ -360,13 +376,16 @@ class IdCopyScreen(QWidget):
             return False
         return True
 
-    def _charge(self, n_pages: int):
+    def _charge(self):
+        """Bill this card once; when more copies are made of it later, only the extra ones are added."""
         key = (self.ctx.job_id, id(self.raw["front"]), id(self.raw["back"]))
-        if self.charged_for == key:
+        n = self.copies.value() - (self.charged if self.charged_for == key else 0)
+        if n <= 0:
             return
         try:
-            self.ctx.add_line("id_copy", self.copies.value(), f"ID copy ({self._size()[0]:g} mm card)", "scanner")
+            self.ctx.add_line("id_copy", n, f"ID copy ({self._size()[0]:g} mm card)", "scanner")
             self.charged_for = (self.ctx.job_id, id(self.raw["front"]), id(self.raw["back"]))
+            self.charged = self.copies.value()
         except C.CounterError as e:
             T.warn(self, str(e))
 
@@ -377,9 +396,9 @@ class IdCopyScreen(QWidget):
         if not self._ready():
             return None
         out = self._out("pdf")
-        L.render_pdf(self._layout(opts), self.card["front"], self.card["back"], out, self.marks.isChecked())
+        L.render_pdf(self._job(opts).layout, self.card["front"], self.card["back"], out, self.marks.isChecked())
         self.ctx.register(out, "pdf")
-        self._charge(1)
+        self._charge()
         if opts is None:
             T.info(self, f"Saved to the token folder:\n{out}")
         return out
@@ -388,16 +407,17 @@ class IdCopyScreen(QWidget):
         if not self._ready():
             return
         out = self._out("docx")
-        L.render_docx(self._layout(), self.card["front"], self.card["back"], out)
+        L.render_docx(self._job().layout, self.card["front"], self.card["back"], out)
         self.ctx.register(out, "pdf")
-        self._charge(1)
+        self._charge()
         T.info(self, f"Saved to the token folder:\n{out}")
 
     def _print(self):
         if not self._ready():
             return
         two_sided = self.mode.currentData() == "duplex" and self.card["back"] is not None
-        dlg = PrintOptions(self.ctx, self, duplex=two_sided, colour=not self.grey.isChecked(), service="id_copy")
+        dlg = PrintOptions(self.ctx, self, duplex=two_sided, colour=not self.grey.isChecked(), service="id_copy",
+                           ask_copies=False)
         if not dlg.exec():
             return
         o = dlg.opts
@@ -405,10 +425,11 @@ class IdCopyScreen(QWidget):
         if not pdf:
             return
         try:
-            if not print_two_sided(self, pdf, o["printer"], o["colour"], o["duplex"] if two_sided else "none", o["copies"]):
-                T.warn(self, "Stopped before the second side. The PDF is saved in the token folder.")
-                return
-            self.ctx.db.audit("print", self.ctx.staff_id, f"ID copy x{o['copies']} on {o['printer']}")
+            for pages, times in self._job(o).print_runs:
+                if not print_two_sided(self, pdf, o["printer"], o["colour"], o["duplex"] if two_sided else "none", times, pages):
+                    T.warn(self, "Stopped before the second side. The PDF is saved in the token folder.")
+                    return
+            self.ctx.db.audit("print", self.ctx.staff_id, f"ID copy x{self.copies.value()} on {o['printer']}")
         except printers.PrintError as e:
             T.warn(self, f"{e}\n\nThe PDF is saved in the token folder.")
 
