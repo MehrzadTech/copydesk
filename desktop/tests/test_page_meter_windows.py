@@ -69,7 +69,7 @@ def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path, monke
                     pr.newPage()
                 p.drawText(200, 200, "hello")
             p.end()
-        assert _wait(lambda: PC.queue(db, today).get(PRINTER) == 19), [tuple(r) for r in db.q("SELECT * FROM print_log")]
+        _wait(lambda: PC.queue(db, today).get(PRINTER) == 19, 15)
         time.sleep(3)
         kept = {r[0]: r[1] for r in db.q("SELECT job_no, pages FROM print_log")}
         assert PC.queue(db, today) == {PRINTER: 19}, f"{kept} from {looks}"
