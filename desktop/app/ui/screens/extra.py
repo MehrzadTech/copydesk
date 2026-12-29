@@ -610,8 +610,8 @@ class IdBatchScreen(QWidget):
                 self.ctx.register(pdf, "id_copy")
                 mode = self._sides(self.ctx.db.printer_profile(printer))
                 if mode == "same_page" or c.back_img is None:
-                    printers.print_pdf(pdf, printer, False, "none", 1)
-                elif not print_two_sided(self, pdf, printer, False, mode):
+                    printers.print_pdf(pdf, printer, False, "none", 1, count=c.copies)
+                elif not print_two_sided(self, pdf, printer, False, mode, count=c.copies):
                     T.warn(self, f"{c.label}: stopped before the second side. The PDF is saved in the token folder.")
                     break
                 c.printed = True

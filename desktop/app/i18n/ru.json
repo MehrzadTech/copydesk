@@ -682,5 +682,15 @@
 "Word & Excel templates": "Word & Excel templates",
 "Word and Excel templates": "Word aur Excel namoonay",
 "Work": "Kaam",
-"Your note": "Aap ka paigham"
+"Your note": "Aap ka paigham",
+"CopyDesk counts what this PC prints from any program while it is open. For a photocopier, type its own page counter when you open and when you close.": "CopyDesk khula ho to ye PC jis program se bhi print kare, safhay khud ginta hai. Photocopier ke liye dukan kholte aur band karte waqt us ka apna page counter likhein.",
+"Counted by the PC": "PC ne gine",
+"Photocopies are made on a machine this PC can't count": "Photocopy aisi machine par hoti hai jo ye PC nahin gin sakta",
+"Photocopies billed but not compared:": "Photocopy jin ka bill bana magar milaya nahin gaya:",
+"Pages printed": "Print hue safhay",
+"Pages billed": "Bill hue safhay",
+"Printed without a bill": "Baghair bill ke print",
+"Everything printed is billed.": "Jo print hua sab ka bill ban gaya.",
+"Nothing counted yet today.": "Aaj abhi kuch nahin gina gaya.",
+"Pages printed against pages billed": "Print hue safhay aur bill hue safhay ka farq"
 }

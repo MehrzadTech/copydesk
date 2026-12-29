@@ -425,10 +425,12 @@ class IdCopyScreen(QWidget):
         if not pdf:
             return
         try:
+            count = self.copies.value()   # a copy is one page to bill, however many sides or sheets it takes
             for pages, times in self._job(o).print_runs:
-                if not print_two_sided(self, pdf, o["printer"], o["colour"], o["duplex"] if two_sided else "none", times, pages):
+                if not print_two_sided(self, pdf, o["printer"], o["colour"], o["duplex"] if two_sided else "none", times, pages, count):
                     T.warn(self, "Stopped before the second side. The PDF is saved in the token folder.")
                     return
+                count = 0
             self.ctx.db.audit("print", self.ctx.staff_id, f"ID copy x{self.copies.value()} on {o['printer']}")
         except printers.PrintError as e:
             T.warn(self, f"{e}\n\nThe PDF is saved in the token folder.")
@@ -442,7 +444,7 @@ class IdCopyScreen(QWidget):
         out = config.data_dir() / "calibration.pdf"
         L.calibration_pdf(out, o["duplex"] if o["duplex"] in ("auto_long", "auto_short") else "auto_long")
         try:
-            if not print_two_sided(self, out, o["printer"], False, o["duplex"], 1):
+            if not print_two_sided(self, out, o["printer"], False, o["duplex"], 1, count=0):
                 return
             T.info(self, "Hold the printed sheet to the light and measure how far the back cross is from the "
                          "front cross. Enter the offsets in Settings > Devices and printers.")

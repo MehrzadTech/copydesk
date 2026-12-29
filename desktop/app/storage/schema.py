@@ -222,6 +222,19 @@ CREATE TABLE IF NOT EXISTS printer_count (
     UNIQUE (day, printer)
 );
 
+-- Pages each print job sent to this PC's printers, read from the Windows print queue. Never the document's name.
+CREATE TABLE IF NOT EXISTS print_log (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL,
+    at TEXT NOT NULL,
+    printer TEXT NOT NULL,
+    job_no INTEGER NOT NULL,
+    submitted TEXT NOT NULL,
+    pages INTEGER NOT NULL,
+    UNIQUE (printer, job_no, submitted)
+);
+CREATE INDEX IF NOT EXISTS print_log_day ON print_log(day);
+
 -- Optional: the shop's own expenses, for monthly profit (Main PC only).
 CREATE TABLE IF NOT EXISTS expense (
     id INTEGER PRIMARY KEY,

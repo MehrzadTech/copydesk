@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLineEdit, QLi
                                QListWidgetItem, QPlainTextEdit, QTextBrowser, QVBoxLayout, QWidget)
 
 from ...devices import printers
+from ...modules import print_check as PC
 from ...modules.bills import counter as C
 from ...modules.forms import forms as F
 from ...modules.forms import render_qt
@@ -202,7 +203,7 @@ class FormsScreen(QWidget):
             if out:
                 o = dlg.opts
                 try:
-                    printers.print_pdf(out, o["printer"], False, "none", o["copies"])
+                    printers.print_pdf(out, o["printer"], False, "none", o["copies"], count=PC.extra_copies(out, o["copies"]))
                 except printers.PrintError as e:
                     T.warn(self, str(e))
 
@@ -312,6 +313,7 @@ class UrduPadScreen(QWidget):
             out = self._pdf(quiet=True)
             if out:
                 try:
-                    printers.print_pdf(out, dlg.opts["printer"], False, "none", dlg.opts["copies"])
+                    printers.print_pdf(out, dlg.opts["printer"], False, "none", dlg.opts["copies"],
+                                       count=PC.extra_copies(out, dlg.opts["copies"]))
                 except printers.PrintError as e:
                     T.warn(self, str(e))

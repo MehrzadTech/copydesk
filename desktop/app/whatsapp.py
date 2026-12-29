@@ -58,10 +58,12 @@ def udhaar_text(shop: str, name: str, balance: float) -> str:
             f"(Dear {name}, Rs {balance:,.0f} is due at {shop}. Thank you.)")
 
 
-def day_report_text(shop: str, day: str, s, pages: int, low: list) -> str:
+def day_report_text(shop: str, day: str, s, pages: int, low: list, check=None) -> str:
     lines = [f"{shop}: day report {day}", f"Tokens: {s.jobs} (delivered {s.delivered})", f"Billed: Rs {s.billed:,.0f}",
              f"Cash in: Rs {s.cash_in:,.0f}", f"Digital: Rs {s.digital_in:,.0f}", f"Cash out: Rs {s.cash_out:,.0f}",
-             f"New udhaar: Rs {s.new_udhaar:,.0f}", f"Udhaar received: Rs {s.udhaar_received:,.0f}", f"Pages printed: {pages}"]
+             f"New udhaar: Rs {s.new_udhaar:,.0f}", f"Udhaar received: Rs {s.udhaar_received:,.0f}", f"Pages billed: {pages}"]
+    if check:
+        lines.append(f"Missed billing: printed {check.printed}, billed {check.billed}, without a bill {check.missed}")
     if s.closed:
         lines.append(f"Cash counted: Rs {s.counted:,.0f}")
     if low:

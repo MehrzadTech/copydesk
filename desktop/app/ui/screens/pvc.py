@@ -149,7 +149,7 @@ class PvcScreen(QWidget):
             printers.print_pdf(out, o["printer"], True, "none", self.copies.value(), pages=[0])
             if self.cards["back"] is not None:
                 T.info(self, "Fronts printed. Flip the cards (or the tray) and press OK for the backs.")
-                printers.print_pdf(out, o["printer"], True, "none", self.copies.value(), pages=[1])
+                printers.print_pdf(out, o["printer"], True, "none", self.copies.value(), pages=[1], count=0)
             self.ctx.db.audit("print", self.ctx.staff_id, f"pvc {self.kind.currentData()} x{self.copies.value()}")
         except (C.CounterError, printers.PrintError) as e:
             T.warn(self, str(e))

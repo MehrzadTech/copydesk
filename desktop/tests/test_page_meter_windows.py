@@ -1,0 +1,66 @@
+"""The real Windows print queue. Needs a test printer called "CopyDesk test" (see .github/workflows/desktop.yml)."""
+import sys
+import time
+from datetime import date
+
+import pytest
+
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("win"), reason="Windows only")
+PRINTER = "CopyDesk test"
+
+
+def _wait(fn, seconds=40):
+    end = time.time() + seconds
+    while time.time() < end:
+        if fn():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path):
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QGuiApplication, QPainter, QPdfWriter
+    from PySide6.QtPrintSupport import QPrinter, QPrinterInfo
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    assert isinstance(QGuiApplication.instance(), QGuiApplication)
+    if PRINTER not in QPrinterInfo.availablePrinterNames():
+        pytest.skip("no test printer")
+    from app.devices import printers
+    from app.devices.page_meter import PageMeter, Spooler
+    from app.modules import print_check as PC
+    assert PRINTER in [n for n, _ in Spooler().printers()]
+    assert not any("PDF" in n for n, _ in Spooler().printers())
+    pdf = tmp_path / "three.pdf"
+    w = QPdfWriter(str(pdf))
+    p = QPainter(w)
+    for i in range(3):
+        if i:
+            w.newPage()
+        p.drawText(QRectF(100, 100, 3000, 500), 0, f"page {i + 1}")
+    p.end()
+    meter = PageMeter(db)
+    assert meter.start()
+    today = date.today().isoformat()
+    try:
+        assert _wait(lambda: PC.for_day(db) is not None)
+        printers.print_pdf(pdf, PRINTER, False, "none", 2)          # CopyDesk's own print: 6 to bill
+        printers.print_pdf(pdf, PRINTER, False, "none", 1, count=0)  # a ticket: none
+        assert _wait(lambda: db.val("SELECT COUNT(*) FROM print_log", (), 0) >= 2)
+        assert _wait(lambda: PC.queue(db, today).get(PRINTER) == 6), PC.queue(db, today)
+        for n in (4, 1):                                              # another program, 4 pages, then 1 page
+            pr = QPrinter(QPrinterInfo.printerInfo(PRINTER))
+            pr.setDocName("Ali Raza.docx")
+            p = QPainter(pr)
+            for i in range(n):
+                if i:
+                    pr.newPage()
+                p.drawText(200, 200, "hello")
+            p.end()
+        assert _wait(lambda: PC.queue(db, today).get(PRINTER) == 11), [tuple(r) for r in db.q("SELECT * FROM print_log")]
+        time.sleep(3)
+        assert PC.queue(db, today) == {PRINTER: 11}
+        assert "Ali" not in str([tuple(r) for r in db.q("SELECT * FROM print_log")])
+    finally:
+        meter.stop()

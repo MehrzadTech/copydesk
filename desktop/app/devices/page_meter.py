@@ -1,0 +1,243 @@
+"""Counts the pages this PC sends to its printers, from any program (Word, Chrome, CopyDesk...).
+
+It reads the Windows print queue, so nobody types a counter. Only the printer, time and number of pages
+are kept: a document's name is looked at for CopyDesk's own tag and then dropped, because it can hold a
+customer's name. Copies made at a photocopier's own glass never pass through Windows; those are covered
+by the counters typed in Page count check.
+
+Printers shared from another PC are skipped here: the PC they are plugged into counts them.
+"""
+from __future__ import annotations
+
+import re
+import sys
+import threading
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+STATUS_DELETING, STATUS_PRINTED, STATUS_DELETED, STATUS_COMPLETE = 0x4, 0x80, 0x100, 0x1000
+_TAG = re.compile(r"^CopyDesk \[(\d+)\]$")
+_VIRTUAL = ("pdf", "xps", "onenote", "fax")
+_VIRTUAL_PORTS = ("portprompt:", "file:", "nul:", "shrfax:", "xpsport:")
+
+
+def tag(count: int) -> str:
+    """Document name for CopyDesk's own prints: how many pages of it need a bill."""
+    return f"CopyDesk [{max(0, int(count))}]"
+
+
+def is_paper(name: str, driver: str = "", port: str = "") -> bool:
+    text = f"{name} {driver}".lower()
+    return not any(v in text for v in _VIRTUAL) and port.strip().lower() not in _VIRTUAL_PORTS
+
+
+@dataclass(frozen=True)
+class QueueJob:
+    printer: str
+    job_no: int
+    submitted: str      # UTC, "2026-12-29T04:24:44.120"
+    document: str
+    total: int          # pages in one copy
+    printed: int
+    copies: int
+    status: int
+
+    @property
+    def key(self) -> tuple:
+        return self.printer, self.job_no, self.submitted
+
+    def pages(self, gone: bool = False) -> int:
+        """Pages to bill. gone: the job has left the queue."""
+        m = _TAG.match(self.document or "")
+        cancelled = self.status & (STATUS_DELETING | STATUS_DELETED) and not self.status & (STATUS_PRINTED | STATUS_COMPLETE)
+        if gone and cancelled:
+            return min(self.printed, int(m[1])) if m else self.printed
+        if m:
+            return int(m[1])
+        n = max(self.total, self.printed)
+        if not n and gone:
+            n = 1    # some drivers never report pages
+        return n * max(1, self.copies)
+
+
+class Tracker:
+    """Turns looks at the print queue into rows of print_log. A job is one row however often it is seen."""
+
+    def __init__(self, db):
+        self.db = db
+        self.live: dict[tuple, QueueJob] = {}
+        self.saved: dict[tuple, int] = {}
+
+    def look(self, jobs: list[QueueJob]) -> None:
+        now = {j.key: j for j in jobs}
+        for k, j in now.items():
+            self._save(j, j.pages())
+        for k in [k for k in self.live if k not in now]:
+            j = self.live[k]
+            self._save(j, j.pages(gone=True))
+            self.saved.pop(k, None)
+        self.live = now
+
+    def _save(self, j: QueueJob, pages: int) -> None:
+        if self.saved.get(j.key) == pages:
+            return
+        at = datetime.fromisoformat(j.submitted).replace(tzinfo=timezone.utc).astimezone()
+        self.db.exec("INSERT INTO print_log(day, at, printer, job_no, submitted, pages) VALUES(?,?,?,?,?,?) "
+                     "ON CONFLICT(printer, job_no, submitted) DO UPDATE SET pages=excluded.pages",
+                     (at.date().isoformat(), at.strftime("%Y-%m-%d %H:%M:%S"), j.printer, j.job_no, j.submitted, pages))
+        self.saved[j.key] = pages
+
+
+class PageMeter:
+    """Background thread, Windows only. Nothing it does can stop the counter."""
+
+    def __init__(self, db):
+        self.db = db
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> bool:
+        if not sys.platform.startswith("win") or self._thread:
+            return False
+        self._thread = threading.Thread(target=self._run, name="copydesk-pages", daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(3)
+
+    def _run(self) -> None:
+        from ..modules import print_check as PC  # noqa: PLC0415
+        try:
+            spool = Spooler()
+        except Exception:  # noqa: BLE001
+            return
+        tracker = Tracker(self.db)
+        fails = 0
+        while not self._stop.is_set():
+            try:
+                tracker.look(spool.jobs())
+                PC.mark_running(self.db)
+                fails = 0
+            except Exception:  # noqa: BLE001  (spooler restarting, database busy)
+                fails += 1
+            if fails:
+                self._stop.wait(min(60, 2 * fails))
+            else:
+                spool.wait(1000)
+        spool.close()
+
+
+class Spooler:
+    """The few winspool calls needed, through ctypes."""
+
+    def __init__(self):
+        import ctypes as ct  # noqa: PLC0415
+        from ctypes import wintypes as wt  # noqa: PLC0415
+        self.ct, self.wt = ct, wt
+
+        class SYSTEMTIME(ct.Structure):
+            _fields_ = [(n, wt.WORD) for n in ("y", "mo", "dow", "d", "h", "mi", "s", "ms")]
+
+        class PRINTER_INFO_2(ct.Structure):
+            _fields_ = [(n, wt.LPWSTR) for n in ("server", "name", "share", "port", "driver", "comment", "location")] + \
+                       [("devmode", ct.c_void_p)] + [(n, wt.LPWSTR) for n in ("sep", "processor", "datatype", "params")] + \
+                       [("security", ct.c_void_p)] + \
+                       [(n, wt.DWORD) for n in ("attributes", "priority", "defpriority", "start", "until", "status", "jobs", "ppm")]
+
+        class JOB_INFO_2(ct.Structure):
+            _fields_ = [("id", wt.DWORD)] + \
+                       [(n, wt.LPWSTR) for n in ("printer", "machine", "user", "document", "notify", "datatype",
+                                                  "processor", "params", "driver")] + \
+                       [("devmode", ct.c_void_p), ("status_text", wt.LPWSTR), ("security", ct.c_void_p)] + \
+                       [(n, wt.DWORD) for n in ("status", "priority", "position", "start", "until", "total", "size")] + \
+                       [("submitted", SYSTEMTIME), ("time", wt.DWORD), ("printed", wt.DWORD)]
+
+        self.PI, self.JI = PRINTER_INFO_2, JOB_INFO_2
+        sp = self.sp = ct.WinDLL("winspool.drv", use_last_error=True)
+        k = self.k = ct.WinDLL("kernel32", use_last_error=True)
+        pd = ct.POINTER(wt.DWORD)
+        sp.EnumPrintersW.argtypes = [wt.DWORD, wt.LPWSTR, wt.DWORD, ct.c_void_p, wt.DWORD, pd, pd]
+        sp.OpenPrinterW.argtypes = [wt.LPWSTR, ct.POINTER(wt.HANDLE), ct.c_void_p]
+        sp.ClosePrinter.argtypes = [wt.HANDLE]
+        sp.EnumJobsW.argtypes = [wt.HANDLE, wt.DWORD, wt.DWORD, wt.DWORD, ct.c_void_p, wt.DWORD, pd, pd]
+        sp.FindFirstPrinterChangeNotification.argtypes = [wt.HANDLE, wt.DWORD, wt.DWORD, ct.c_void_p]
+        sp.FindFirstPrinterChangeNotification.restype = wt.HANDLE
+        sp.FindNextPrinterChangeNotification.argtypes = [wt.HANDLE, pd, ct.c_void_p, ct.c_void_p]
+        sp.FindClosePrinterChangeNotification.argtypes = [wt.HANDLE]
+        k.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+        k.WaitForSingleObject.restype = wt.DWORD
+        # Windows wakes us as soon as any job changes, so a one-page job isn't over before we look.
+        self.server = wt.HANDLE()
+        self.change = None
+        if sp.OpenPrinterW(None, ct.byref(self.server), None):
+            h = sp.FindFirstPrinterChangeNotification(self.server, 0xFF00, 0, None)
+            if h and h != ct.c_void_p(-1).value:
+                self.change = h
+
+    def _enum(self, call):
+        """The usual two calls: ask the size, then fill. Returns (buffer, count)."""
+        ct, wt = self.ct, self.wt
+        need, n = wt.DWORD(0), wt.DWORD(0)
+        call(None, 0, need, n)
+        for _ in range(5):   # the queue can grow in between
+            if not need.value:
+                return None, 0
+            buf = ct.create_string_buffer(need.value)
+            if call(buf, need.value, need, n):
+                return buf, n.value
+            if ct.get_last_error() != 122:
+                break
+        raise OSError("print queue not readable")
+
+    def printers(self) -> list[tuple[str, int]]:
+        """(name, jobs waiting) of this PC's own paper printers."""
+        ct = self.ct
+        buf, n = self._enum(lambda b, size, need, cnt: self.sp.EnumPrintersW(2, None, 2, b, size, ct.byref(need), ct.byref(cnt)))
+        out = []
+        for i in range(n):
+            p = self.PI.from_buffer(buf, i * ct.sizeof(self.PI))
+            shared_from_other_pc = p.attributes & 0x10 and not p.attributes & 0x40
+            if not shared_from_other_pc and is_paper(p.name or "", p.driver or "", p.port or ""):
+                out.append((p.name, p.jobs))
+        return out
+
+    def jobs(self) -> list[QueueJob]:
+        ct, out = self.ct, []
+        for name, waiting in self.printers():
+            if not waiting:
+                continue
+            h = self.wt.HANDLE()
+            if not self.sp.OpenPrinterW(name, ct.byref(h), None):
+                continue
+            try:
+                buf, n = self._enum(lambda b, size, need, cnt: self.sp.EnumJobsW(h, 0, 1000, 2, b, size, ct.byref(need), ct.byref(cnt)))
+                for i in range(n):
+                    j = self.JI.from_buffer(buf, i * ct.sizeof(self.JI))
+                    t = j.submitted
+                    out.append(QueueJob(name, j.id, f"{t.y:04}-{t.mo:02}-{t.d:02}T{t.h:02}:{t.mi:02}:{t.s:02}.{t.ms:03}",
+                                        j.document or "", j.total, j.printed, self._copies(j.devmode), j.status))
+            finally:
+                self.sp.ClosePrinter(h)
+        return out
+
+    def _copies(self, devmode) -> int:
+        if not devmode:
+            return 1
+        fields = self.ct.c_uint32.from_address(devmode + 72).value
+        n = self.ct.c_int16.from_address(devmode + 86).value
+        return n if fields & 0x100 and n > 0 else 1
+
+    def wait(self, ms: int) -> None:
+        if self.change is None:
+            self.k.Sleep(300)
+        elif self.k.WaitForSingleObject(self.change, ms) == 0:
+            self.sp.FindNextPrinterChangeNotification(self.change, self.ct.byref(self.wt.DWORD()), None, None)
+
+    def close(self) -> None:
+        if self.change is not None:
+            self.sp.FindClosePrinterChangeNotification(self.change)
+        if self.server:
+            self.sp.ClosePrinter(self.server)
