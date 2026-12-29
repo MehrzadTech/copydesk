@@ -303,8 +303,13 @@ class Spooler:
         now = {(j.printer, j.job_no) for j in out}
         # over before it was looked at: known only from the change list, and handed on once
         for key in [k for k in self.heard if k not in now]:
-            v = self.heard.pop(key)
-            if key not in self.listed and SUBMITTED in v:
+            v = self.heard[key]
+            if key not in self.listed and SUBMITTED not in v:
+                if time.monotonic() - v["heard"] < 2:
+                    continue    # the rest of what Windows says about it is still coming
+                v[SUBMITTED] = v["at"]
+            del self.heard[key]
+            if key not in self.listed:
                 out.append(QueueJob(*key, v[SUBMITTED], v.get(DOCUMENT, ""), v.get(TOTAL, 0), 0, v.get(DEVMODE, 1), 0))
         self.listed = now
         return out
@@ -348,7 +353,8 @@ class Spooler:
         first = at + self.INFO.data.offset
         for i in range(n):
             d = self.DATA.from_address(first + i * ct.sizeof(self.DATA))
-            v = self.heard.setdefault((name, d.id), {})
+            v = self.heard.setdefault((name, d.id), {
+                "heard": time.monotonic(), "at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="milliseconds")})
             if d.field == TOTAL:
                 v[TOTAL] = max(v.get(TOTAL, 0), d.value.num[0])
             elif d.field in (DOCUMENT, SUBMITTED, DEVMODE) and d.value.buf.at and d.value.buf.size:

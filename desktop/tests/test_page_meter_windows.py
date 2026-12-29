@@ -49,7 +49,13 @@ def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path, monke
             if not seen or seen[-1] != (hex(j.status), j.left, j.printed, j.copies):
                 seen.append((hex(j.status), j.left, j.printed, j.copies))
         return got
+    heard, real_hear = [], Spooler._hear
+
+    def hear(self, name, at):
+        real_hear(self, name, at)
+        heard.append({k[1]: dict(v) for k, v in self.heard.items()})
     monkeypatch.setattr(Spooler, "jobs", jobs)
+    monkeypatch.setattr(Spooler, "_hear", hear)
     meter = PageMeter(db)
     assert meter.start()
     today = date.today().isoformat()
@@ -73,7 +79,7 @@ def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path, monke
         _wait(lambda: PC.queue(db, today).get(PRINTER) == 36, 15)
         time.sleep(3)
         kept = {r[0]: r[1] for r in db.q("SELECT job_no, pages FROM print_log")}
-        assert PC.queue(db, today) == {PRINTER: 36}, f"{kept} from {looks}"
+        assert PC.queue(db, today) == {PRINTER: 36}, f"{kept}\nlooks {looks}\nheard {heard[-30:]}"
         assert "Ali" not in str([tuple(r) for r in db.q("SELECT * FROM print_log")])
     finally:
         meter.stop()
