@@ -18,7 +18,7 @@ def _wait(fn, seconds=40):
     return False
 
 
-def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path):
+def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path, monkeypatch):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QGuiApplication, QPainter, QPdfWriter
     from PySide6.QtPrintSupport import QPrinter, QPrinterInfo
@@ -40,6 +40,16 @@ def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path):
             w.newPage()
         p.drawText(QRectF(100, 100, 3000, 500), 0, f"page {i + 1}")
     p.end()
+    looks, real = {}, Spooler.jobs
+
+    def jobs(self):   # kept for the failure message
+        got = real(self)
+        for j in got:
+            seen = looks.setdefault(j.job_no, [])
+            if not seen or seen[-1] != (hex(j.status), j.left, j.printed, j.copies):
+                seen.append((hex(j.status), j.left, j.printed, j.copies))
+        return got
+    monkeypatch.setattr(Spooler, "jobs", jobs)
     meter = PageMeter(db)
     assert meter.start()
     today = date.today().isoformat()
@@ -61,7 +71,8 @@ def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path):
             p.end()
         assert _wait(lambda: PC.queue(db, today).get(PRINTER) == 19), [tuple(r) for r in db.q("SELECT * FROM print_log")]
         time.sleep(3)
-        assert PC.queue(db, today) == {PRINTER: 19}
+        kept = {r[0]: r[1] for r in db.q("SELECT job_no, pages FROM print_log")}
+        assert PC.queue(db, today) == {PRINTER: 19}, f"{kept} from {looks}"
         assert "Ali" not in str([tuple(r) for r in db.q("SELECT * FROM print_log")])
     finally:
         meter.stop()
