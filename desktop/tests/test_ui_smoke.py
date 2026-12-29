@@ -40,7 +40,9 @@ def test_every_screen_opens(home, issuer, monkeypatch, qapp):
     img, _ = synthetic_card_photo()
     scr._captured(img, "front", "file")
     scr._captured(img, "back", "file")
-    assert scr._layout().mode == "duplex"
+    assert scr.mode.currentData() == "same_page" and scr.copies.value() == 1
+    scr.copies.setValue(12)
+    assert len(scr._job().layout.pages) == 3
     scr._rotate("back")
     scr._swap()
     out = scr._save_pdf()

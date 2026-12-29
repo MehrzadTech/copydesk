@@ -221,7 +221,7 @@ class PrintOptions(QDialog):
     """Printer, copies, colour, duplex. Values in .result_opts after accept."""
 
     def __init__(self, ctx, parent=None, duplex: bool = False, colour: bool = True, title: str = "Print",
-                 service: str = "bw_print"):
+                 service: str = "bw_print", ask_copies: bool = True):
         super().__init__(parent)
         from ..devices import printers  # noqa: PLC0415
         from ..modules import rates as R  # noqa: PLC0415
@@ -252,7 +252,8 @@ class PrintOptions(QDialog):
         self.duplex_note = T.label("", "Muted", wrap=True)
         self.two_sided = duplex
         lay.addRow("Printer", self.printer)
-        lay.addRow("Copies", self.copies)
+        if ask_copies:  # otherwise the screen has its own number of copies
+            lay.addRow("Copies", self.copies)
         lay.addRow("", self.colour)
         lay.addRow("Paper", self.paper)
         if duplex:
@@ -312,22 +313,24 @@ class PrintOptions(QDialog):
                 "paper": self.paper.currentData() or ""}
 
 
-def print_two_sided(parent, pdf, printer, colour: bool, mode: str, copies: int = 1) -> bool:
+def print_two_sided(parent, pdf, printer, colour: bool, mode: str, copies: int = 1,
+                    pages: list[int] | None = None) -> bool:
     """Print a PDF whose pages go front, back, front, back. Without automatic duplex, each sheet's first
     side is printed, the operator turns the paper, and the second side follows. False if stopped halfway."""
     from ..devices import printers  # noqa: PLC0415
     if mode != "manual_flip":
-        printers.print_pdf(pdf, printer, colour, mode, copies)
+        printers.print_pdf(pdf, printer, colour, mode, copies, pages=pages)
         return True
-    from pypdf import PdfReader  # noqa: PLC0415
-    n = len(PdfReader(str(pdf)).pages)
-    for i in range(0, n, 2):
-        printers.print_pdf(pdf, printer, colour, "none", copies, pages=[i])
-        if i + 1 < n:
+    if pages is None:
+        from pypdf import PdfReader  # noqa: PLC0415
+        pages = list(range(len(PdfReader(str(pdf)).pages)))
+    for i in range(0, len(pages), 2):
+        printers.print_pdf(pdf, printer, colour, "none", copies, pages=[pages[i]])
+        if i + 1 < len(pages):
             if not T.ask(parent, "The first side is printing. When it has finished, turn the paper over along its LONG "
                                  "edge and put it back in the tray.\n\nPrint the second side now?"):
                 return False
-            printers.print_pdf(pdf, printer, colour, "none", copies, pages=[i + 1])
+            printers.print_pdf(pdf, printer, colour, "none", copies, pages=[pages[i + 1]])
     return True
 
 

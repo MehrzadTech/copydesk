@@ -83,8 +83,8 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
   found in a scan or an ordinary phone photo (in a hand, on a busy table), perspective fixed,
   turned upright by its portrait and cropped to its true size: 85.6 × 54 mm (ID-1), 105 × 74,
   125 × 88 mm, or its own proportions. **Set corners by hand** covers the photos it can't read.
-  Up to 10 copies per sheet; each row shows front and back, and the other face carries the
-  matching sides exactly behind them. A printer that can't turn the paper prints one side,
+  Type any number of copies: both sides on one page (five copies a sheet) or double-sided (ten a
+  sheet, with the matching sides exactly behind each other), going on to more sheets when needed. A printer that can't turn the paper prints one side,
   waits for the paper to be turned, then prints the other;
   optional "For … only, date" stamp; Print, PDF or editable .docx. Print the calibration
   sheet once per printer and enter the offsets in Settings.
