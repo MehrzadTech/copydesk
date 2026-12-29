@@ -89,9 +89,11 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
   optional "For … only, date" stamp; Print, PDF or editable .docx. Print the calibration
   sheet once per printer and enter the offsets in Settings.
 * **Passport photo** — face guide with checks (no face, tilt, turned head, shadow, small or cut-off
-  head), plain background in seven colours, drawn formal dress, nudge/zoom, 35 × 45 mm and other
-  sizes, sheets of 4/6/8/12 on A4, 4×6 or 5×7 with a preview. Works offline with three small models
-  in `assets/models`.
+  head, open mouth), sideways photos turned upright, uneven light corrected, plain background in seven
+  colours, eight real coats to put on (movable), optional black border, nudge/zoom. 35 × 45 mm by
+  default, then the other sizes used in Pakistan, visa sizes or any size typed in; sheets on A4, 4×6
+  or 5×7 with a preview. Works offline with the small models in `assets/models`; a portal upload gets
+  the photo without the border.
 * **Portal presets** — pick the portal, then size each item to its pixel and KB limit;
   files are named and saved in the token folder. Preset limits ship as examples marked
   "check" until confirmed in an update pack; a custom size is always available.

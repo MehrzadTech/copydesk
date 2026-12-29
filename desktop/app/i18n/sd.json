@@ -195,7 +195,6 @@
 "Downloading the form…": "فارم ڊائونلوڊ ٿي رهيو آهي…",
 "Downloading…": "ڊائونلوڊ ٿي رهيو آهي…",
 "Drag the four dots onto the corners of the card. If the corner is rounded or under a finger, put the dot where the two edges would meet.": "چارئي نقطا ڪارڊ جي ڪنڊن تي آڻيو. جيڪڏهن ڪنڊ گول هجي يا آڱر هيٺ هجي ته نقطو اتي رکو جتي ٻئي ڪنارا ملن ها.",
-"Draws a formal coat or waistcoat with a tie. Fine for school and job forms; passport and visa offices may refuse an edited photo.": "ڪوٽ يا واسڪوٽ ۽ ٽائي ٺاهي ٿو. اسڪول ۽ نوڪري جي فارمن لاءِ ٺيڪ؛ پاسپورٽ ۽ ويزا آفيسون بدليل تصوير رد ڪري سگهن ٿيون.",
 "Each item is sized to the portal's pixel and KB limit and named for upload. Files go to the token folder.": "هر شيءِ پورٽل جي پڪسل ۽ ڪي بي حد مطابق ٺاهي اپلوڊ لاءِ نالو ڏنو وڃي ٿو. فائلون ٽوڪن فولڊر ۾ وڃن ٿيون.",
 "Edges not found: the whole picture is used. Press Set corners by hand, or take the photo again.": "ڪنارا نه مليا: پوري تصوير استعمال ٿي رهي آهي. ڪنڊون هٿ سان لڳايو، يا تصوير ٻيهر وٺو.",
 "Edit": "بدلايو",
@@ -682,5 +681,15 @@
 "Word & Excel templates": "ورڊ ۽ ايڪسل نمونا",
 "Word and Excel templates": "ورڊ ۽ ايڪسل نمونا",
 "Work": "ڪم",
-"Your note": "توهان جو پيغام"
+"Your note": "توهان جو پيغام",
+"Puts a real coat on the photo, under the chin. Fine for school and job forms; passport and visa offices may refuse an edited photo.": "تصوير تي کاڏيءَ هيٺ اصلي ڪوٽ لڳائي ٿو. اسڪول ۽ نوڪري جي فارمن لاءِ ٺيڪ؛ پاسپورٽ ۽ ويزا آفيسون بدليل تصوير رد ڪري سگهن ٿيون.",
+"Improve light": "روشني بهتر ڪريو",
+"Lifts the darker side of the face, corrects a dark photo and sharpens a little. The colour of the skin stays the same.": "منهن جو اونداهو پاسو روشن ڪري ٿو، اونداهي تصوير ٺيڪ ڪري ٿو ۽ ٿورو صاف ڪري ٿو. رنگت ساڳي رهي ٿي.",
+"Arrows move the dress": "تير سان ڪوٽ چوريو",
+"The arrows, + and - then move and resize the dress, not the photo.": "پوءِ تير، + ۽ - ڪوٽ کي چورين ۽ ننڍو وڏو ڪن ٿا، تصوير کي نه.",
+"Black border": "ڪارو بارڊر",
+"A thin black line around every photo. The size of the photo stays the same.": "هر تصوير جي چوڌاري ڪاري ليڪ. تصوير جي سائيز ساڳي رهي ٿي.",
+"Other photo size": "تصوير جي ٻي سائيز",
+"Width": "ويڪر",
+"Height": "اوچائي"
 }

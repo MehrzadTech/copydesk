@@ -195,7 +195,6 @@
 "Downloading the form…": "Form download ho raha hai…",
 "Downloading…": "Download ho raha hai…",
 "Drag the four dots onto the corners of the card. If the corner is rounded or under a finger, put the dot where the two edges would meet.": "Charon nuqtay card ke konon par le jayein. Agar kona gol ho ya ungli ke neechay ho to nuqta wahan rakhein jahan donon kinaray miltay.",
-"Draws a formal coat or waistcoat with a tie. Fine for school and job forms; passport and visa offices may refuse an edited photo.": "Coat ya waistcoat aur tie bana deta hai. School aur naukri ke forms ke liye theek; passport aur visa daftar edited tasveer rad kar saktay hain.",
 "Each item is sized to the portal's pixel and KB limit and named for upload. Files go to the token folder.": "Har cheez portal ki pixel aur KB had ke mutabiq bana kar upload ke liye naam di jati hai. Files token folder mein jati hain.",
 "Edges not found: the whole picture is used. Press Set corners by hand, or take the photo again.": "Kinaray nahin milay: poori tasveer istemal ho rahi hai. Konay haath se lagayein, ya tasveer dobara lein.",
 "Edit": "Badlein",
@@ -682,5 +681,15 @@
 "Word & Excel templates": "Word & Excel templates",
 "Word and Excel templates": "Word aur Excel namoonay",
 "Work": "Kaam",
-"Your note": "Aap ka paigham"
+"Your note": "Aap ka paigham",
+"Puts a real coat on the photo, under the chin. Fine for school and job forms; passport and visa offices may refuse an edited photo.": "Tasveer par thori ke neechay asli coat laga deta hai. School aur naukri ke forms ke liye theek; passport aur visa daftar edited tasveer rad kar saktay hain.",
+"Improve light": "Roshni behtar karein",
+"Lifts the darker side of the face, corrects a dark photo and sharpens a little. The colour of the skin stays the same.": "Chehre ki andheri taraf roshan karta hai, andheri tasveer theek karta hai aur thora saaf karta hai. Rangat wohi rehti hai.",
+"Arrows move the dress": "Teer se coat hilayein",
+"The arrows, + and - then move and resize the dress, not the photo.": "Phir teer, + aur - coat ko hilate aur chhota bara karte hain, tasveer ko nahin.",
+"Black border": "Kala border",
+"A thin black line around every photo. The size of the photo stays the same.": "Har tasveer ke gird kali lakeer. Tasveer ka size wohi rehta hai.",
+"Other photo size": "Tasveer ka doosra size",
+"Width": "Chaurai",
+"Height": "Unchai"
 }

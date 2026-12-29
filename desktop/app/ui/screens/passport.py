@@ -1,10 +1,12 @@
-"""Passport photo desk: face guide and checks → white background → crop to spec → sheet."""
+"""Passport photo desk: face guide and checks → light, background and dress → crop to spec → sheet."""
 from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
+                               QGridLayout, QVBoxLayout, QWidget)
 
 from ...devices import printers
 from ...i18n import tr
@@ -24,12 +26,15 @@ class PassportScreen(QWidget):
         self.ctx, self.go = ctx, go
         self.src = None
         self.info = None
-        self.final = None
-        self._mask = None
+        self.final = None         # the finished photo
+        self.photo = None         # the same with the border, when it is on
+        self._person = None
         self._saved_line = None   # (token, photo, ticket line) of a sheet saved but not printed yet
         self.nx = self.ny = 0.0
         self.zoom = 1.0
+        self.dress_x, self.dress_y, self.dress_size = 0.0, 0.0, 1.0
         self._spec = P.PASSPORT
+        self._spec_at = 0
         root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
 
@@ -38,12 +43,13 @@ class PassportScreen(QWidget):
                                      "import their photo. Head and shoulders, straight, no shadows."))
         c1, l1 = T.card(title="Capture")
         self.spec = QComboBox()
+        known = []
         for r in ctx.catalog.q("SELECT * FROM photo_spec ORDER BY id"):
-            sp = P.PhotoSpec(r["name"], r["width_mm"], r["height_mm"], r["face_ratio_min"], r["face_ratio_max"],
-                             tuple(int(x) for x in r["sheet_layouts"].split(",")))
-            self.spec.addItem(r["name"], sp)
-        for sp in P.EXTRA_SPECS:
+            known.append(P.PhotoSpec(r["name"], r["width_mm"], r["height_mm"], r["face_ratio_min"], r["face_ratio_max"],
+                                     tuple(int(x) for x in r["sheet_layouts"].split(","))))
+        for sp in [*known[:1], *P.PAKISTAN_SPECS, *known[1:], *P.EXTRA_SPECS]:   # passport first: it is the default
             self.spec.addItem(sp.name, sp)
+        self.spec.addItem("Other size…", None)
         self.spec.currentIndexChanged.connect(self._spec_changed)
         l1.addWidget(self.spec)
         self.bar = CaptureBar(ctx, sides=("photo",), webcam_overlay=self._overlay)
@@ -72,17 +78,31 @@ class PassportScreen(QWidget):
         self.white.setCurrentIndex(1)
         self.white.currentIndexChanged.connect(lambda _: self._render())
         self.dress = QComboBox()
+        self.dress.setIconSize(QSize(44, 30))
         for d in P.DRESSES:
             self.dress.addItem("No dress change" if d == "None" else d, d)
-        self.dress.setToolTip("Draws a formal coat or waistcoat with a tie. Fine for school and job forms; "
+            if d != "None":
+                self.dress.setItemIcon(self.dress.count() - 1, QIcon(T.bgr_to_pixmap(P.dress_thumb(d))))
+        self.dress.setToolTip("Puts a real coat on the photo, under the chin. Fine for school and job forms; "
                               "passport and visa offices may refuse an edited photo.")
-        self.dress.currentIndexChanged.connect(lambda _: self._render())
+        self.dress.currentIndexChanged.connect(self._dress_changed)
         self.straight = QCheckBox("Straighten head")
         self.straight.setChecked(True)
         self.straight.toggled.connect(lambda _: self._render(redetect=True))
+        self.light = QCheckBox("Improve light")
+        self.light.setToolTip("Lifts the darker side of the face, corrects a dark photo and sharpens a little. "
+                              "The colour of the skin stays the same.")
+        self.light.setChecked(ctx.db.get("photo_light", "1") == "1")
+        self.light.toggled.connect(lambda on: self._keep("photo_light", on))
+        self.move_dress = QCheckBox("Arrows move the dress")
+        self.move_dress.setToolTip("The arrows, + and - then move and resize the dress, not the photo.")
+        self.move_dress.hide()
         l2.addWidget(self.white)
         l2.addWidget(self.dress)
-        l2.addWidget(self.straight)
+        ticks = WrapRow()
+        for w in (self.straight, self.light, self.move_dress):
+            ticks.addWidget(w)
+        l2.addLayout(ticks)
         g = QGridLayout()
         for (txt, dx, dy, dz, r, c) in (("▲", 0, -0.02, 0, 0, 1), ("◀", -0.02, 0, 0, 1, 0), ("▶", 0.02, 0, 0, 1, 2),
                                         ("▼", 0, 0.02, 0, 2, 1), ("＋", 0, 0, 0.04, 0, 3), ("－", 0, 0, -0.04, 2, 3)):
@@ -105,7 +125,12 @@ class PassportScreen(QWidget):
         sh.addWidget(self.count, 1)
         sh.addWidget(self.paper, 1)
         l3.addLayout(sh)
-        self.sheet = PicLabel(250, 300, "The sheet shows here before you print it")
+        self.border = QCheckBox("Black border")
+        self.border.setToolTip("A thin black line around every photo. The size of the photo stays the same.")
+        self.border.setChecked(ctx.db.get("photo_border", "0") == "1")
+        self.border.toggled.connect(lambda on: self._keep("photo_border", on))
+        l3.addWidget(self.border)
+        self.sheet = PicLabel(250, 220, "The sheet shows here before you print it")
         self.sheet.setWordWrap(True)
         self.sheet.setStyleSheet(f"background: {T.BG}; border-radius: 8px; color: {T.MUTED}; padding: 6px;")
         l3.addWidget(self.sheet, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -124,15 +149,79 @@ class PassportScreen(QWidget):
 
     # ------------------------------------------------------------------
     def _spec_changed(self):
-        self._spec = self.spec.currentData() or P.PASSPORT
+        spec = self.spec.currentData()
+        if spec is None:
+            size = self._ask_size()
+            if size is None:
+                self.spec.setCurrentIndex(self._spec_at)
+                return
+            spec = P.custom_spec(*size)
+            at = self.spec.count() - 1
+            self.spec.blockSignals(True)
+            self.spec.insertItem(at, spec.name, spec)   # stays in the list until the app closes
+            self.spec.setCurrentIndex(at)
+            self.spec.blockSignals(False)
+        self._spec_at = self.spec.currentIndex()
+        if spec.background or self._spec.background:    # a blue form photo must not leave the next passport blue
+            self.white.setCurrentIndex(self.white.findText(f"{spec.background or 'White'} background"))
+        self._spec = spec
         self._counts()
+        self._render()
+
+    def _ask_size(self) -> tuple[float, float] | None:
+        d = QDialog(self)
+        d.setWindowTitle("Other photo size")
+        f = QFormLayout(d)
+        unit = QComboBox()
+        unit.addItem("Millimetres", 1.0)
+        unit.addItem("Inches", 25.4)
+        w, h = QDoubleSpinBox(), QDoubleSpinBox()
+        last = self.ctx.db.get("photo_custom") or [35, 45]
+
+        def ranges():
+            k = unit.currentData()
+            for box, top, v in ((w, 190, last[0]), (h, 280, last[1])):
+                box.setDecimals(0 if k == 1 else 2)
+                box.setSingleStep(1 if k == 1 else 0.25)
+                box.setRange(15 / k, top / k)
+                box.setValue(v / k)
+        unit.currentIndexChanged.connect(ranges)
+        ranges()
+        f.addRow("Unit", unit)
+        f.addRow("Width", w)
+        f.addRow("Height", h)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        f.addRow(bb)
+        if not d.exec():
+            return None
+        size = [round(b.value() * unit.currentData(), 1) for b in (w, h)]
+        self.ctx.db.set("photo_custom", size)
+        return size[0], size[1]
+
+    def _keep(self, key: str, on: bool):
+        """The shop's choice stays for the next customers."""
+        self.ctx.db.set(key, "1" if on else "0")
+        self._render()
+
+    def _dress_changed(self):
+        self.dress_x, self.dress_y, self.dress_size = 0.0, 0.0, 1.0
+        on = self.dress.currentData() != "None"
+        self.move_dress.setVisible(on)
+        if not on:
+            self.move_dress.setChecked(False)
         self._render()
 
     def _counts(self):
         keep = self.count.currentData()
+        fits = P.counts_that_fit(self._spec, P.PAPERS[self.paper.currentText()])
+        if not fits:   # a big size does not go on small photo paper
+            self.paper.setCurrentText("A4")
+            return
         self.count.blockSignals(True)
         self.count.clear()
-        for n in P.counts_that_fit(self._spec, P.PAPERS[self.paper.currentText()]):
+        for n in fits:
             self.count.addItem(f"{n} photos", n)
         if keep is not None and self.count.findData(keep) >= 0:
             self.count.setCurrentIndex(self.count.findData(keep))
@@ -142,8 +231,8 @@ class PassportScreen(QWidget):
     def _show_sheet(self, *_):
         """The sheet as it will print, on the chosen paper."""
         if self.final is not None:
-            img = P.sheet_image(self.final, self._spec, self.count.currentData(), P.PAPERS[self.paper.currentText()], 100)
-            self.sheet.setPixmap(T.bgr_to_pixmap(img, 238, 288))
+            img = P.sheet_image(self.photo, self._spec, self.count.currentData(), P.PAPERS[self.paper.currentText()], 100)
+            self.sheet.setPixmap(T.bgr_to_pixmap(img, 238, 208))
 
     def _overlay(self, frame):
         info = P.detect_face(frame)
@@ -159,12 +248,12 @@ class PassportScreen(QWidget):
             T.warn(self, str(e))
             return
         self.src = img
-        self.nx = self.ny = 0.0
-        self.zoom = 1.0
+        self.nx = self.ny = self.dress_x = self.dress_y = 0.0
+        self.zoom = self.dress_size = 1.0
         self._render(redetect=True)
 
     def _clear(self):
-        self.src = self.info = self.final = self._mask = self._saved_line = None
+        self.src = self.info = self.final = self.photo = self._person = self._saved_line = None
         self.nx = self.ny = 0.0
         self.zoom = 1.0
         self.view.setText(tr("No photo yet"))
@@ -174,7 +263,14 @@ class PassportScreen(QWidget):
         self.ratio.setText("")
 
     def _nudge(self, dx, dy, dz):
-        if dx is None:
+        if self.move_dress.isChecked():
+            if dx is None:
+                self.dress_x, self.dress_y, self.dress_size = 0.0, 0.0, 1.0
+            else:
+                self.dress_x = max(-0.4, min(0.4, self.dress_x + dx))
+                self.dress_y = max(-0.4, min(0.4, self.dress_y + dy))
+                self.dress_size = max(0.7, min(1.4, self.dress_size + dz))
+        elif dx is None:
             self.nx = self.ny = 0.0
             self.zoom = 1.0
         else:
@@ -187,16 +283,21 @@ class PassportScreen(QWidget):
         if self.src is None:
             return
         if redetect or self.info is None:
-            self._work, self.info = self.src, P.detect_face(self.src)
+            self._work = P.upright(self.src)
+            self.info = P.detect_face(self._work)
             if self.straight.isChecked():
-                self._work, self.info = P.straighten(self.src, self.info)
-            self._mask = P.person_mask(self._work, self.info)
+                self._work, self.info = P.straighten(self._work, self.info)
+            self._person = P.find_person(self._work, self.info)
         self.view.setPixmap(T.bgr_to_pixmap(P.guide_overlay(self._work, self.info, self._spec), 520, 390))
-        self.final = P.crop_to_spec(self._work, self.info, self._spec, 300, self.nx, self.ny, self.zoom, self._mask,
-                                    self.white.currentData(), self.dress.currentData())
-        self.out.setPixmap(T.bgr_to_pixmap(self.final, 210, 270))
+        self.final = P.crop_to_spec(self._work, self.info, self._spec, 300, self.nx, self.ny, self.zoom, self._person,
+                                    self.white.currentData(), self.dress.currentData(), self.light.isChecked(),
+                                    self.dress_y, self.dress_size, self.dress_x)
+        self.photo = P.with_border(self.final) if self.border.isChecked() else self.final
+        self.out.setPixmap(T.bgr_to_pixmap(self.photo, 210, 270))
         self._show_sheet()
         w = self.info.warnings
+        if self.light.isChecked():
+            w = [P.SHADE_FIXED if x == P.SHADE else x for x in w]
         self.warns.setText("✔ Face found. Looks good." if not w else "⚠ " + "\n⚠ ".join(w))
         self.warns.setStyleSheet(f"color: {T.OK if not w else T.WARN};")
         r = P.head_ratio(self.info, self._spec, self.zoom)
@@ -210,7 +311,7 @@ class PassportScreen(QWidget):
             T.warn(self, "Take or import a photo first.")
             return None
         out = self.ctx.token_folder() / f"photo-sheet-{datetime.now():%H%M%S}.pdf"
-        P.sheet_pdf(self.final, self._spec, self.count.currentData(), out, P.PAPERS[self.paper.currentText()])
+        P.sheet_pdf(self.photo, self._spec, self.count.currentData(), out, P.PAPERS[self.paper.currentText()])
         self.ctx.register(out, "photo")
         return out
 
@@ -263,7 +364,7 @@ class PassportScreen(QWidget):
             T.warn(self, "Take or import a photo first.")
             return None
         out = self.ctx.token_folder() / f"photo-{datetime.now():%H%M%S}{suffix}"
-        save_image(str(out), self.final, 95)
+        save_image(str(out), self.photo, 95)
         self.ctx.register(out, "photo")
         return out
 
@@ -310,7 +411,7 @@ class PassportScreen(QWidget):
                     shutil.copyfile(pdf, path)
                 self._charge()
             else:
-                save_image(path, self.final, 95)
+                save_image(path, self.photo, 95)
         except Exception as e:  # noqa: BLE001
             T.warn(self, f"Could not save: {e}")
             return

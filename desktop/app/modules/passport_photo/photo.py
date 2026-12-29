@@ -1,14 +1,16 @@
 """Passport photo desk: face guide, checks, plain background, crop to spec, print sheets.
 
-Three small models that ship with the app (assets/models) do the work offline on the CPU, in milliseconds:
-YuNet finds the face, MediaPipe's face mesh finds the eyes, and its selfie model separates the person from
-the background.
+Four models that ship with the app (assets/models) do the work offline on the CPU, in a fraction of a second:
+YuNet finds the face, MediaPipe's face mesh finds the eyes and lips, and its two selfie models separate the
+person from the background and tell hair, skin and clothes apart. The dresses are cut from official portraits
+in the public domain (assets/dress).
 """
 from __future__ import annotations
 
 import io
 import math
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -28,6 +30,7 @@ class PhotoSpec:
     face_min: float = 0.70
     face_max: float = 0.80
     sheets: tuple[int, ...] = (4, 6, 8, 12)
+    background: str = ""   # the colour this office asks for, chosen by itself with the size
 
 
 PASSPORT = PhotoSpec("Passport / visa 35 x 45 mm", 35, 45, 0.70, 0.80)
@@ -48,19 +51,28 @@ class FaceInfo:
         return (y - 0.2 * h if self.crown is None else self.crown), y + h
 
 
+SHADE = "One side of the face is darker. Move the light or the customer to remove shadows."
+SHADE_FIXED = "One side of the face was darker; Improve light has evened it. Check it, or take the photo again."
+
 _FACE = None
 _MESH = None
 _PERSON = None
+_PARTS = None
 
 
 def _model(name: str) -> np.ndarray:
-    path = config.assets_dir() / "models" / name
+    return _asset("models", name)
+
+
+def _asset(folder: str, name: str) -> np.ndarray:
+    path = config.assets_dir() / folder / name
     if not path.exists():
         raise RuntimeError(f"A CopyDesk file is missing: {name}. Install CopyDesk again.")
     return np.fromfile(str(path), np.uint8)   # read here: OpenCV can't open non-English Windows paths
 
 
-def detect_face(img: np.ndarray) -> FaceInfo:
+def _faces(img: np.ndarray) -> tuple[np.ndarray, float]:
+    """YuNet's faces, the biggest first, and the scale they were found at. The last column is how sure it is."""
     global _FACE
     if _FACE is None:
         _FACE = cv2.FaceDetectorYN.create("onnx", _model("face_detection_yunet_2023mar.onnx"),
@@ -70,16 +82,22 @@ def detect_face(img: np.ndarray) -> FaceInfo:
     small = cv2.resize(img, (max(1, round(w * f)), max(1, round(h * f))), interpolation=cv2.INTER_AREA) if f < 1 else img
     _FACE.setInputSize((small.shape[1], small.shape[0]))
     faces = _FACE.detect(small)[1]
+    if faces is None:
+        faces = np.empty((0, 15), np.float32)
+    return faces[np.argsort(-faces[:, 2] * faces[:, 3])], f
+
+
+def detect_face(img: np.ndarray) -> FaceInfo:
+    faces, f = _faces(img)
     info = FaceInfo(None)
-    if faces is None or len(faces) == 0:
+    if len(faces) == 0:
         info.warnings.append("No face found. Ask the customer to face the camera, or import another photo.")
         return info
-    faces = sorted(faces, key=lambda r: r[2] * r[3], reverse=True)
     if len(faces) > 1 and faces[1][2] * faces[1][3] > 0.3 * faces[0][2] * faces[0][3]:
         info.warnings.append("More than one face in the picture. Only one person should be in the photo.")
     x, y, fw, fh = (int(round(float(v) / f)) for v in faces[0][:4])
     info.box = (x, y, fw, fh)
-    (x1, y1), (x2, y2) = _eyes(img, info.box)
+    ((x1, y1), (x2, y2)), lips = _eyes(img, info.box)
     info.eyes = [(round(x1), round(y1)), (round(x2), round(y2))]
     info.tilt_deg = math.degrees(math.atan2(y2 - y1, x2 - x1))
     if abs(info.tilt_deg) > 4:
@@ -87,12 +105,14 @@ def detect_face(img: np.ndarray) -> FaceInfo:
                              f"or use Straighten.")
     if x2 - x1 < 0.3 * fw:
         info.warnings.append("The head is turned to one side. Ask the customer to look straight at the camera.")
+    if lips > 0.05:
+        info.warnings.append("The mouth is open. Passport and visa photos need a closed mouth.")
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     face = cv2.equalizeHist(gray)[max(0, y):y + fh, max(0, x):x + fw].astype(np.float32)
     half = face.shape[1] // 2
     left, right = face[:, :half].mean(), face[:, half:].mean()
     if abs(left - right) / max(left, right, 1) > 0.22:
-        info.warnings.append("One side of the face is darker. Move the light or the customer to remove shadows.")
+        info.warnings.append(SHADE)
     mean = gray[max(0, y):y + fh, max(0, x):x + fw].mean()
     if mean < 70:
         info.warnings.append("Photo is too dark.")
@@ -105,8 +125,8 @@ def detect_face(img: np.ndarray) -> FaceInfo:
     return info
 
 
-def _eyes(img: np.ndarray, box: tuple[int, int, int, int]) -> list[tuple[float, float]]:
-    """Centres of the two eyes. Looks twice: the second time with the head already upright, because the mesh
+def _eyes(img: np.ndarray, box: tuple[int, int, int, int]) -> tuple[list[tuple[float, float]], float]:
+    """Centres of the two eyes, and the gap between the lips as a share of the face height. Looks twice: the second time with the head already upright, because the mesh
     reads a tilted head as less tilted than it is."""
     global _MESH
     if _MESH is None:
@@ -125,7 +145,24 @@ def _eyes(img: np.ndarray, box: tuple[int, int, int, int]) -> list[tuple[float, 
         dx, dy = eyes[1] - eyes[0]
         turn += math.degrees(math.atan2(dy, dx))
     back = cv2.transform(eyes[None].astype(np.float64), cv2.invertAffineTransform(m))[0]
-    return [(x + w / 2 + (px - n) * side / n, y + h / 2 + (py - n) * side / n) for px, py in back]
+    return [(x + w / 2 + (px - n) * side / n, y + h / 2 + (py - n) * side / n) for px, py in back], \
+        float(np.linalg.norm(pts[13] - pts[14])) * side / n / h
+
+
+def upright(img: np.ndarray) -> np.ndarray:
+    """Turns photos sent or scanned sideways or upside down. YuNet often finds a turned face too, but it is surest
+    of an upright one (tried on 40 portraits turned all four ways)."""
+    f = min(1.0, 640 / max(img.shape[:2]))
+    small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA) if f < 1 else img
+
+    def sure(turn):
+        faces = _faces(small if turn is None else cv2.rotate(small, turn))[0]
+        return float(faces[0][14]) if len(faces) else 0.0
+    now = sure(None)
+    if now >= 0.93:
+        return img
+    turn = max((cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_180), key=sure)
+    return cv2.rotate(img, turn) if sure(turn) > now + 0.04 else img
 
 
 def straighten(img: np.ndarray, info: FaceInfo) -> tuple[np.ndarray, FaceInfo]:
@@ -139,10 +176,20 @@ def straighten(img: np.ndarray, info: FaceInfo) -> tuple[np.ndarray, FaceInfo]:
     return out, new if new.box else info
 
 
-# Photo sizes asked for in Pakistan, beyond the ones in the catalog. Sizes vary by office: check the form.
-EXTRA_SPECS = [
+# Photo sizes used in Pakistan, beyond the ones in the catalog. NADRA cards take the passport size on white;
+# university and board forms (Punjab University, Karachi board) take it on light blue. The inch sizes are the usual
+# ones on school, job and licence forms: the form itself says which.
+PAKISTAN_SPECS = [
+    PhotoSpec("CNIC / NICOP / POC 35 x 45 mm, white", 35, 45, 0.70, 0.80, background="White"),
+    PhotoSpec("Board / university form 35 x 45 mm, blue", 35, 45, 0.70, 0.80, background="Light blue"),
     PhotoSpec("Pakistani forms 1.5 x 2 in (38 x 51 mm)", 38, 51, 0.62, 0.78, (4, 6, 8, 12)),
+    PhotoSpec("Pakistani forms 2 x 2 in (51 x 51 mm)", 50.8, 50.8, 0.55, 0.70, (2, 4, 6, 12)),
+    PhotoSpec("Pakistani forms 1.5 x 1.5 in (38 x 38 mm)", 38.1, 38.1, 0.58, 0.72, (4, 6, 8, 12)),
     PhotoSpec("Pakistani forms 1 x 1.25 in (25 x 32 mm)", 25.4, 31.75, 0.62, 0.78, (8, 12, 16)),
+    PhotoSpec("Pakistani forms 1 x 1 in (25 x 25 mm)", 25.4, 25.4, 0.58, 0.75, (8, 12, 16)),
+    PhotoSpec("30 x 40 mm", 30, 40, 0.65, 0.78, (4, 6, 8, 12)),
+]
+EXTRA_SPECS = [
     PhotoSpec("US visa 2 x 2 in (51 x 51 mm)", 51, 51, 0.50, 0.69, (2, 4, 6)),
     PhotoSpec("UAE / Gulf visa 43 x 55 mm", 43, 55, 0.70, 0.80, (2, 4, 6)),
     PhotoSpec("Saudi visa 40 x 60 mm", 40, 60, 0.60, 0.75, (2, 4, 6)),
@@ -150,6 +197,13 @@ EXTRA_SPECS = [
     PhotoSpec("Canada 50 x 70 mm", 50, 70, 0.44, 0.51, (2, 4)),
     PhotoSpec("Square for online forms 50 x 50 mm", 50, 50, 0.50, 0.69, (2, 4, 6)),
 ]
+
+
+def custom_spec(width_mm: float, height_mm: float) -> PhotoSpec:
+    """Any other size; the head takes less of a square or wide photo, as on the usual ones."""
+    low = 0.62 if height_mm >= 1.15 * width_mm else 0.55
+    return PhotoSpec(f"{width_mm:g} x {height_mm:g} mm", width_mm, height_mm, low, low + 0.16, (1, 2, 4, 6, 8, 12, 16, 20))
+
 
 # Background colours for the photo. White is what most passport and visa offices want.
 BACKGROUNDS = {
@@ -161,43 +215,88 @@ BACKGROUNDS = {
     "Light grey": (215, 215, 215),
     "Red": (40, 40, 200),
 }
-DRESSES = ["None", "Coat and tie", "Waistcoat and tie", "Shirt and tie"]
+# Shown name: file in assets/dress. Each picture has the wearer's chin at DRESS_CHIN and a face DRESS_FACE high,
+# so it fits any customer by the size of the face.
+DRESSES = {
+    "None": "",
+    "Black coat, dark tie": "coat-black",
+    "Navy coat, navy tie": "coat-navy",
+    "Navy coat, striped tie": "coat-striped-tie",
+    "Blue coat, red tie": "coat-red-tie",
+    "Dark coat, blue tie": "coat-blue-tie",
+    "Charcoal coat, maroon tie": "coat-charcoal",
+    "Grey coat, blue tie": "coat-grey",
+    "Ladies' black coat, white collar": "ladies-coat",
+}
+DRESS_FACE = 420
+DRESS_CHIN = (630, 189)
 
 
-def person_mask(img: np.ndarray, info: FaceInfo) -> np.ndarray | None:
-    """0..1 float mask of the person (head, hair, neck, shoulders). Also sets info.crown."""
+@dataclass
+class Person:
+    """Soft maps (0..1) of a square around the head and shoulders."""
+    left: float
+    top: float
+    side: float
+    mask: np.ndarray      # the whole person
+    skin: np.ndarray      # face, neck and hair: everything that is not clothes
+    front: np.ndarray     # face, hair and beard: what lies over a collar
+
+    def cut(self, m: np.ndarray, left: float, top: float, w: float, h: float, out: tuple[int, int]) -> np.ndarray:
+        k = m.shape[0] / self.side
+        return np.clip(cut(m, (left - self.left) * k, (top - self.top) * k, w * k, h * k, out), 0, 1)
+
+
+def _classes(img: np.ndarray) -> np.ndarray:
+    """256 x 256 x 6: background, hair, body skin, face skin, clothes, other."""
+    global _PARTS
+    if _PARTS is None:
+        _PARTS = cv2.dnn.readNetFromONNX(_model("selfie_multiclass_fp16.onnx"))
+    rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32)[None] / 255.0
+    _PARTS.setInput(rgb)
+    o = _PARTS.forward().reshape(256, 256, 6)
+    o = np.exp(o - o.max(axis=2, keepdims=True))
+    return o / o.sum(axis=2, keepdims=True)
+
+
+def find_person(img: np.ndarray, info: FaceInfo) -> Person | None:
+    """Separates the person from the background. Also sets info.crown."""
     global _PERSON
     if not info.box:
         return None
     if _PERSON is None:
         _PERSON = cv2.dnn.readNetFromTFLite(_model("selfie_segmentation.tflite"))
-    h, w = img.shape[:2]
     x, y, fw, fh = info.box
-    # The model sees a square around the head and shoulders; anything outside the picture is background.
-    side = int(fh * 3.6)
-    left, top = int(x + fw / 2 - side / 2), int(y - fh)
-    n = 512
-    to_n = np.array([[n / side, 0, -left * n / side], [0, n / side, -top * n / side]], np.float32)
+    side, n = fh * 3.6, 768
+    left, top, k = x + fw / 2 - side / 2, y - fh, n / side
     part = cut(img, left, top, side, side, (n, n))
     small = cv2.resize(part, (256, 256), interpolation=cv2.INTER_AREA)
+    c = _classes(small)
     _PERSON.setInput(cv2.dnn.blobFromImage(small, 1 / 255.0, (256, 256), swapRB=True))
-    m = np.squeeze(_PERSON.forward()).astype(np.float32)
-    m = cv2.resize(m, (n, n), interpolation=cv2.INTER_LINEAR)
-    m = _follow_edges(part, m)
-    keep = (m > 0.5).astype(np.uint8)
-    cnt, lab, stats, _ = cv2.connectedComponentsWithStats(keep)
+    body = np.squeeze(_PERSON.forward()).astype(np.float32)
+    # The parts model is the better one around the head, the plain one has no holes in the clothes.
+    m = 1 - c[..., 0]
+    chin = int((y + fh * 1.1 - top) / side * 256)
+    m[chin:] = np.maximum(m, body)[chin:]
+    m = _follow_edges(part, cv2.resize(m, (n, n), interpolation=cv2.INTER_LINEAR))
+    cnt, lab, stats, _ = cv2.connectedComponentsWithStats((m > 0.5).astype(np.uint8))
     if cnt > 2:   # only the person, no specks or people behind
-        cx, cy = int((x + fw / 2 - left) * n / side), int((y + fh / 2 - top) * n / side)
-        own = lab[cy, cx] or 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        own = lab[int((y + fh / 2 - top) * k), n // 2] or 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
         m *= cv2.dilate((lab == own).astype(np.uint8), np.ones((9, 9), np.uint8))
-    rows = np.flatnonzero((m[:, int(n / 2 - 0.2 * fw * n / side):int(n / 2 + 0.2 * fw * n / side) + 1] > 0.5).any(axis=1))
+    # past the edge of the picture there is no person, except below, where the clothes go on
+    m[:, :max(0, int(-left * k))] = 0
+    m[:, max(0, int((img.shape[1] - left) * k)):] = 0
+    half = int(0.2 * fw * k)
+    rows = np.flatnonzero((m[:, n // 2 - half:n // 2 + half + 1] > 0.5).any(axis=1))
     if len(rows):   # high hair, a cap or a turban does not count as the head
-        info.crown = float(np.clip(top + rows[0] * side / n, y - 0.42 * fh, y - 0.05 * fh))
-    return cv2.warpAffine(m, cv2.invertAffineTransform(to_n), (w, h), flags=cv2.INTER_LINEAR,
-                          borderMode=cv2.BORDER_REPLICATE)
+        info.crown = float(np.clip(top + rows[0] / k, y - 0.42 * fh, y - 0.05 * fh))
+    big = [cv2.resize(p, (n, n), interpolation=cv2.INTER_LINEAR) for p in
+           (np.ascontiguousarray(c[..., 1] + c[..., 2] + c[..., 3]), np.ascontiguousarray(c[..., 1] + c[..., 3]))]
+    skin, front = (_follow_edges(part, p) for p in big)
+    return Person(left, top, side, m, skin, front)
 
 
-def _follow_edges(img: np.ndarray, m: np.ndarray, r: int = 7, eps: float = 1e-4) -> np.ndarray:
+def _follow_edges(img: np.ndarray, m: np.ndarray, r: int = 10, eps: float = 1e-4) -> np.ndarray:
     """Guided filter: moves the model's soft outline onto the real edge of the hair and clothes."""
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
 
@@ -212,75 +311,113 @@ def _follow_edges(img: np.ndarray, m: np.ndarray, r: int = 7, eps: float = 1e-4)
     return np.clip((out - 0.35) / 0.55, 0, 1).astype(np.float32)
 
 
-def on_background(img: np.ndarray, mask: np.ndarray, colour: tuple[int, int, int]) -> np.ndarray:
-    """The person on a plain background of the chosen colour (BGR)."""
-    m = mask[..., None]
-    return (img * m + np.array(colour, np.float32) * (1 - m)).clip(0, 255).astype(np.uint8)
+def _spread(img: np.ndarray, weight: np.ndarray, sigma: float) -> np.ndarray:
+    """Colours of the weighted parts, carried smoothly into the rest of the picture."""
+    f = min(1.0, 6 / sigma)   # a wide blur is the same on a small copy
+    size = max(1, round(img.shape[1] * f)), max(1, round(img.shape[0] * f))
+    w = cv2.resize(weight, size, interpolation=cv2.INTER_AREA)
+    c = cv2.resize(img.astype(np.float32) * (weight[..., None] if img.ndim == 3 else weight), size, interpolation=cv2.INTER_AREA)
+    near, far = (cv2.GaussianBlur(np.dstack([c, w]), (0, 0), s * f) for s in (sigma, sigma * 5))
+    both = near + 0.02 * far
+    out = both[..., :-1] / np.maximum(both[..., -1:], 1e-6)
+    return cv2.resize(out, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
 
 
-def add_dress(img: np.ndarray, info: FaceInfo, style: str, mask: np.ndarray | None = None) -> np.ndarray:
-    """Draws a plain formal dress (coat or waistcoat, white shirt collar and a tie) over the shoulders,
-    under the chin. Drawn shapes, not a photo: fine for school and job forms; offices that check
-    passports and visas may refuse an edited photo."""
-    if style == "None" or not info.box:
-        return img
+def even_light(img: np.ndarray, info: FaceInfo, skin: np.ndarray) -> np.ndarray:
+    """Lifts the darker side of the face to match the other, corrects a photo that is clearly too dark or too
+    bright, and sharpens a little. The colour of the skin is not changed."""
+    x, y, fw, fh = info.box
     h, w = img.shape[:2]
-    x, y, bw, bh = info.box
-    fw = fh = bh * 0.92
-    cx, chin = x + bw / 2, y + bh * 1.04
-    neck_w, half, shoulder_y = fw * 0.56, fw * 1.35, chin + fh * 0.42
+    yy, xx = np.ogrid[:h, :w]
+    cx, cy = x + fw / 2, y + fh / 2
+    face = skin * (((xx - cx) / (fw * 0.5)) ** 2 + ((yy - cy) / (fh * 0.5)) ** 2 < 1)
+    if face.sum() < 100:
+        return img
+    light = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32) + 4
+    smooth = _spread(light, face.astype(np.float32), fh * 0.16)
+    flip = cv2.warpAffine(smooth, np.array([[-1, 0, 2 * cx], [0, 1, 0]], np.float32), (w, h), borderMode=cv2.BORDER_REPLICATE)
+    gain = np.clip(((smooth + flip) / 2 / smooth) ** 1.0, 0.7, 1.8)
+    # the correction belongs to the head and fades out over the shoulders and past the hair
+    fade = np.exp(-np.maximum(0, np.sqrt(((xx - cx) / (fw * 0.75)) ** 2 + ((yy - cy) / (fh * 0.8)) ** 2) - 1) * 3)
+    gain = 1 + (cv2.GaussianBlur(gain, (0, 0), fh * 0.05) - 1) * fade.astype(np.float32)
+    mean = float((light * gain * face).sum() / face.sum())
+    if mean < 85:
+        gain = gain * min(1.7, 85 / mean)
+    elif mean > 205:
+        gain = gain * 205 / mean
+    p = img.astype(np.float32) * gain[..., None]
+    p = np.where(p > 225, 225 + 30 * (1 - np.exp(-(p - 225) / 30)), p)   # highlights roll off, nothing burns out
+    soft = cv2.GaussianBlur(p, (0, 0), max(0.8, fh / 260))
+    return (p + 0.35 * (p - soft)).clip(0, 255).astype(np.uint8)
 
-    def shape(*pts):
-        return np.array(pts, np.float32).round().astype(np.int32)
 
-    region = np.zeros((h, w), np.uint8)
-    cv2.fillPoly(region, [shape(
-        (cx - neck_w * 0.62, chin), (cx + neck_w * 0.62, chin),
-        (cx + half * 0.62, shoulder_y - fh * 0.1), (cx + half, shoulder_y + fh * 0.12), (cx + half * 1.1, h + 10),
-        (cx - half * 1.1, h + 10), (cx - half, shoulder_y + fh * 0.12), (cx - half * 0.62, shoulder_y - fh * 0.1))], 255)
-    if mask is not None:   # the customer's own clothes must not show beside the drawn ones
-        own = (mask > 0.3).astype(np.uint8) * 255
-        yy = np.arange(h, dtype=np.float32)[:, None]
-        xx = np.abs(np.arange(w, dtype=np.float32)[None, :] - cx)
-        slope = chin + (xx - neck_w * 0.62) * 0.15
-        own[(yy < slope) | (xx < neck_w * 0.62)] = 0
-        region = np.maximum(region, cv2.dilate(own, np.ones((5, 5), np.uint8)) * (yy >= chin))
-    layer = np.empty_like(img)
-    white, dark = (248, 248, 248), (40, 34, 30) if style == "Coat and tie" else (75, 62, 52)
-    layer[:] = white if style == "Shirt and tie" else dark
-    line = max(1, round(fh / 220))
+@lru_cache(maxsize=16)
+def dress_picture(style: str) -> tuple[np.ndarray, np.ndarray]:
+    """The dress (BGRA, colours multiplied by alpha, 0..1 alpha) and the opening of its collar."""
+    data = _asset("dress", DRESSES[style] + ".webp")
+    pic = cv2.imdecode(data, cv2.IMREAD_UNCHANGED).astype(np.float32)
+    a = pic[..., 3] / 255.0
+    cx, cy = DRESS_CHIN
+    solid = (a > 0.5).astype(np.uint8)
+    top = np.where(solid.any(axis=0), solid.argmax(axis=0), len(a))      # height of the cloth in every column
+    near = DRESS_FACE // 2
+    left, right = cx - near + int(np.argmin(top[cx - near:cx])), cx + int(np.argmin(top[cx:cx + near]))   # collar tips
+    collar = np.zeros_like(solid)
+    collar[:cy + DRESS_FACE, left:right + 1] = solid[:cy + DRESS_FACE, left:right + 1]
+    opening = np.zeros_like(a)
+    cv2.fillConvexPoly(opening, cv2.convexHull(cv2.findNonZero(collar)), 1.0)
+    pic[..., :3] *= a[..., None]
+    pic[..., 3] = a
+    return pic, cv2.dilate(opening, np.ones((5, 5), np.uint8))
 
-    def fill(colour, *pts, edge=None):
-        cv2.fillPoly(layer, [shape(*pts)], colour, lineType=cv2.LINE_AA)
-        if edge:
-            cv2.polylines(layer, [shape(*pts)], True, edge, line, cv2.LINE_AA)
 
-    deep = shoulder_y + fh * (0.95 if style != "Shirt and tie" else 1.6)
-    if style == "Waistcoat and tie":   # shirt sleeves outside, waistcoat in the middle
-        for s in (-1, 1):
-            fill(white, (cx + s * neck_w * 0.62, chin), (cx + s * w, chin), (cx + s * w, h + 10),
-                 (cx + s * half * 0.62, h + 10), (cx + s * neck_w * 1.0, shoulder_y + fh * 0.1), edge=(205, 205, 205))
-    fill(white, (cx - neck_w * 0.62, chin), (cx + neck_w * 0.62, chin), (cx + neck_w * 0.2, deep), (cx - neck_w * 0.2, deep))
-    if style == "Coat and tie":
-        for s in (-1, 1):
-            fill((58, 50, 45), (cx + s * neck_w * 0.62, chin + fh * 0.03), (cx + s * neck_w * 0.2, deep),
-                 (cx + s * neck_w * 1.05, shoulder_y + fh * 0.2), edge=(25, 21, 19))
-    tie, tie_edge = (60, 30, 120), (40, 18, 85)
-    top = chin + fh * 0.13
-    fill(tie, (cx - neck_w * 0.08, top + fh * 0.13), (cx + neck_w * 0.08, top + fh * 0.13), (cx + neck_w * 0.17, deep),
-         (cx, deep + fh * 0.12), (cx - neck_w * 0.17, deep), edge=tie_edge)
-    fill(tie, (cx - neck_w * 0.13, top), (cx + neck_w * 0.13, top), (cx + neck_w * 0.08, top + fh * 0.14),
-         (cx - neck_w * 0.08, top + fh * 0.14), edge=tie_edge)
-    # the open collar shows the neck between its two wings
-    neck = np.zeros((h, w), np.uint8)
-    cv2.fillPoly(neck, [shape((cx - neck_w * 0.5, chin - 2), (cx + neck_w * 0.5, chin - 2), (cx, top + fh * 0.03))], 255,
-                 lineType=cv2.LINE_AA)
-    for s in (-1, 1):
-        fill((255, 255, 255), (cx + s * neck_w * 0.62, chin - fh * 0.02), (cx + s * neck_w * 0.5, chin), (cx, top),
-             (cx + s * neck_w * 0.36, top + fh * 0.17), edge=(195, 195, 195))
-    region = np.where(neck > 0, np.minimum(region, 255 - neck), region)
-    a = cv2.GaussianBlur(region.astype(np.float32) / 255.0, (0, 0), max(0.8, fh / 350))[..., None]
-    return (img * (1 - a) + layer * a).clip(0, 255).astype(np.uint8)
+def dress_thumb(style: str) -> np.ndarray:
+    """Small picture for the list."""
+    pic = cv2.resize(dress_picture(style)[0][40:640, 170:1090], (138, 90), interpolation=cv2.INTER_AREA)
+    return (pic[..., :3] + 235 * (1 - pic[..., 3:])).clip(0, 255).astype(np.uint8)
+
+
+def put_dress(pic: np.ndarray, info: FaceInfo, style: str, m: np.ndarray, skin: np.ndarray, front: np.ndarray,
+              behind: np.ndarray, down: float = 0.0, size: float = 1.0, side: float = 0.0) -> np.ndarray:
+    """Takes the customer's own clothes off the photo and puts the dress on, under the chin, hair and beard.
+    info is in the photo's own pixels; behind is the background picture."""
+    h, w = pic.shape[:2]
+    x, y, fw, fh = info.box
+    chin, cx = y + fh, x + fw / 2
+    coat, opening = dress_picture(style)
+    s = fh / DRESS_FACE * size
+    to = np.array([[s, 0, cx + side * fh - DRESS_CHIN[0] * s], [0, s, chin + (down - 0.08) * fh - DRESS_CHIN[1] * s]], np.float32)
+    if s < 0.6:   # shrink cleanly
+        half = cv2.resize(coat, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        coat = cv2.warpAffine(half, to @ np.array([[2, 0, 0.5], [0, 2, 0.5], [0, 0, 1]], np.float32), (w, h))
+    else:
+        coat = cv2.warpAffine(coat, to, (w, h))
+    opening = cv2.warpAffine(opening, to, (w, h))[..., None]
+    yy = np.arange(h, dtype=np.float32)[:, None]
+    below = np.clip((yy - (chin - 0.35 * fh)) / (0.05 * fh), 0, 1)     # clothes can start beside the jaw
+    tight = cv2.erode(skin, np.ones((max(3, int(0.03 * fh)),) * 2, np.uint8))   # no rim of the old collar
+    own = (m * (1 - below * (1 - tight)))[..., None]
+    # neck: the customer's own skin, and the same shade where their collar was
+    cheek = skin * front * ((yy > y + 0.4 * fh) & (yy < y + 0.75 * fh)) * (np.abs(np.arange(w) - cx) < 0.35 * fw)
+    neck = np.clip(skin - front, 0, 1) * (yy > chin - 0.1 * fh)
+    shade = pic.reshape(-1, 3)[(cheek > 0.9).ravel()]
+    shade = np.median(shade, axis=0) * 0.8 if len(shade) else np.array([110, 130, 165])
+    seen = cv2.erode(neck.astype(np.float32), np.ones((5, 5), np.uint8))
+    trust = np.clip(cv2.GaussianBlur(seen, (0, 0), 0.12 * fh) * 4, 0, 1)[..., None]
+    throat = _spread(pic, seen, 0.05 * fh) * trust + shade * (1 - trust)
+    out = behind * (1 - opening) + throat * opening
+    out = out * (1 - own) + pic * own
+    out = out * (1 - coat[..., 3:]) + coat[..., :3]
+    over = (m * front * np.clip((chin + 0.2 * fh - yy) / (0.06 * fh), 0, 1))[..., None]
+    return (out * (1 - over) + pic * over).clip(0, 255).astype(np.uint8)
+
+
+def with_border(photo: np.ndarray, colour: tuple[int, int, int] = (0, 0, 0)) -> np.ndarray:
+    """A thin frame inside the photo, so its size stays right: about 0.4 mm on a 35 mm photo."""
+    out = photo.copy()
+    t = max(2, round(photo.shape[1] * 0.012))
+    out[:t], out[-t:], out[:, :t], out[:, -t:] = colour, colour, colour, colour
+    return out
 
 
 def crop_box(size: tuple[int, int], info: FaceInfo, spec: PhotoSpec, nudge_x: float = 0.0, nudge_y: float = 0.0,
@@ -323,21 +460,30 @@ def cut(img: np.ndarray, left: float, top: float, cw: float, ch: float, out: tup
 
 
 def crop_to_spec(img: np.ndarray, info: FaceInfo, spec: PhotoSpec, dpi: int = 300, nudge_x: float = 0.0,
-                 nudge_y: float = 0.0, zoom: float = 1.0, mask: np.ndarray | None = None,
-                 colour: tuple[int, int, int] | None = None, dress: str = "None") -> np.ndarray:
-    """The finished photo: cropped to the spec's size, then background and dress at print quality."""
+                 nudge_y: float = 0.0, zoom: float = 1.0, person: Person | None = None,
+                 colour: tuple[int, int, int] | None = None, dress: str = "None", light: bool = False,
+                 dress_down: float = 0.0, dress_size: float = 1.0, dress_side: float = 0.0) -> np.ndarray:
+    """The finished photo: cropped to the spec's size, then light, background and dress at print quality."""
     out = int(round(spec.width_mm / 25.4 * dpi)), int(round(spec.height_mm / 25.4 * dpi))
-    left, top, cw, ch = crop_box(img.shape[:2], info, spec, nudge_x, nudge_y, zoom)
-    pic = cut(img, left, top, cw, ch, out)
-    m = cut(mask, left, top, cw, ch, out) if mask is not None else None
-    if m is not None and colour is not None:
-        pic = on_background(pic, m, colour)
-    if dress != "None" and info.box:
-        s = out[1] / ch
-        x, y, fw, fh = info.box
-        here = replace(info, box=(round((x - left) * s), round((y - top) * s), round(fw * s), round(fh * s)))
-        pic = add_dress(pic, here, dress, m)
-    return pic
+    area = crop_box(img.shape[:2], info, spec, nudge_x, nudge_y, zoom)
+    pic = cut(img, *area, out)
+    if person is None:
+        return pic
+    left, top, _, ch = area
+    s = out[1] / ch
+    x, y, fw, fh = info.box
+    here = replace(info, box=(round((x - left) * s), round((y - top) * s), round(fw * s), round(fh * s)))
+    m, skin, front = (person.cut(p, *area, out) for p in (person.mask, person.skin, person.front))
+    old = pic
+    if light:
+        pic = even_light(pic, here, skin)
+    if dress != "None":
+        plain = np.full(pic.shape, colour, np.float32) if colour is not None else _spread(old, 1 - m, 0.1 * here.box[3])
+        if colour is None:   # the real background stays; only the place of the old clothes is filled
+            plain = old * (1 - m[..., None]) + plain * m[..., None]
+        return put_dress(pic, here, dress, m, skin, front, plain, dress_down, dress_size, dress_side)
+    behind = np.array(colour, np.float32) if colour is not None else old
+    return (pic * m[..., None] + behind * (1 - m[..., None])).clip(0, 255).astype(np.uint8)
 
 
 def head_ratio(info: FaceInfo, spec: PhotoSpec, zoom: float = 1.0) -> float | None:

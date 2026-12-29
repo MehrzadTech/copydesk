@@ -7,7 +7,10 @@ Third-party software included in the installed app
   Source: https://code.qt.io  Licence: https://www.gnu.org/licenses/lgpl-3.0.html
 - OpenCV — Apache 2.0
 - YuNet face detection model (OpenCV Zoo, Shiqi Yu) — MIT
-- MediaPipe face mesh and selfie segmentation models (Google) — Apache 2.0
+- MediaPipe face mesh, selfie segmentation and selfie multiclass segmentation models (Google) — Apache 2.0
+  (the multiclass model is converted to ONNX, weights not retrained)
+- Coat and tie pictures (assets/dress) — cut from official portraits of the US Congress by the US Government
+  Publishing Office, public domain; no faces or names are included, and no endorsement is implied
 - NumPy — BSD
 - Pillow — HPND (MIT-CMU)
 - ReportLab — BSD

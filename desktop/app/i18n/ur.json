@@ -195,7 +195,6 @@
 "Downloading the form…": "فارم ڈاؤن لوڈ ہو رہا ہے…",
 "Downloading…": "ڈاؤن لوڈ ہو رہا ہے…",
 "Drag the four dots onto the corners of the card. If the corner is rounded or under a finger, put the dot where the two edges would meet.": "چاروں نقطے کارڈ کے کونوں پر لے جائیں۔ اگر کونا گول ہو یا انگلی کے نیچے ہو تو نقطہ وہاں رکھیں جہاں دونوں کنارے ملتے۔",
-"Draws a formal coat or waistcoat with a tie. Fine for school and job forms; passport and visa offices may refuse an edited photo.": "کوٹ یا واسکٹ اور ٹائی بنا دیتا ہے۔ اسکول اور نوکری کے فارم کے لیے ٹھیک؛ پاسپورٹ اور ویزا دفتر بدلی ہوئی تصویر رد کر سکتے ہیں۔",
 "Each item is sized to the portal's pixel and KB limit and named for upload. Files go to the token folder.": "ہر چیز پورٹل کی پکسل اور کے بی حد کے مطابق بنا کر اپ لوڈ کے لیے نام دی جاتی ہے۔ فائلیں ٹوکن فولڈر میں جاتی ہیں۔",
 "Edges not found: the whole picture is used. Press Set corners by hand, or take the photo again.": "کنارے نہیں ملے: پوری تصویر استعمال ہو رہی ہے۔ کونے ہاتھ سے لگائیں، یا تصویر دوبارہ لیں۔",
 "Edit": "بدلیں",
@@ -682,5 +681,15 @@
 "Word & Excel templates": "ورڈ اور ایکسل نمونے",
 "Word and Excel templates": "ورڈ اور ایکسل نمونے",
 "Work": "کام",
-"Your note": "آپ کا پیغام"
+"Your note": "آپ کا پیغام",
+"Puts a real coat on the photo, under the chin. Fine for school and job forms; passport and visa offices may refuse an edited photo.": "تصویر پر ٹھوڑی کے نیچے اصلی کوٹ لگا دیتا ہے۔ اسکول اور نوکری کے فارم کے لیے ٹھیک؛ پاسپورٹ اور ویزا دفتر بدلی ہوئی تصویر رد کر سکتے ہیں۔",
+"Improve light": "روشنی بہتر کریں",
+"Lifts the darker side of the face, corrects a dark photo and sharpens a little. The colour of the skin stays the same.": "چہرے کی اندھیری طرف روشن کرتا ہے، اندھیری تصویر ٹھیک کرتا ہے اور تھوڑا صاف کرتا ہے۔ رنگت وہی رہتی ہے۔",
+"Arrows move the dress": "تیر سے کوٹ ہلائیں",
+"The arrows, + and - then move and resize the dress, not the photo.": "پھر تیر، + اور - کوٹ کو ہلاتے اور چھوٹا بڑا کرتے ہیں، تصویر کو نہیں۔",
+"Black border": "کالا بارڈر",
+"A thin black line around every photo. The size of the photo stays the same.": "ہر تصویر کے گرد کالی لکیر۔ تصویر کا سائز وہی رہتا ہے۔",
+"Other photo size": "تصویر کا دوسرا سائز",
+"Width": "چوڑائی",
+"Height": "اونچائی"
 }
