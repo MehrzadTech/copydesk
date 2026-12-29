@@ -383,7 +383,8 @@ class IdCopyScreen(QWidget):
         if n <= 0:
             return
         try:
-            self.ctx.add_line("id_copy", n, f"ID copy ({self._size()[0]:g} mm card)", "scanner")
+            self.ctx.add_line("id_copy", n, f"ID copy ({self._size()[0]:g} mm card)",
+                              "scanner" if n == self.copies.value() else "more")   # more copies: not a new job
             self.charged_for = (self.ctx.job_id, id(self.raw["front"]), id(self.raw["back"]))
             self.charged = self.copies.value()
         except C.CounterError as e:

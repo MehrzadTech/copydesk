@@ -209,7 +209,7 @@ class CustomersScreen(QWidget):
         old = C.job(db, jid)
         new = C.new_job(db, self.ctx.staff_id, customer_id=old["customer_id"])
         for it in C.items(db, jid):
-            C.add_item(db, new, it["service_code"], it["qty"], it["label"])
+            C.add_item(db, new, it["service_code"], it["qty"], it["label"], source="repeat")
         self.ctx.set_job(new) if hasattr(self.ctx, "set_job") else None
         self.ctx.jobs_updated.emit()
         T.info(self, f"New token {C.job(db, new)['token_no']} with the same work. Print the files with Print again.")
