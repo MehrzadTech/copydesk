@@ -31,13 +31,13 @@ def test_a_job_counts_once_however_often_it_is_seen(db):
     assert PC.queue(db, TODAY) == {"HP": 12}
 
 
-def _run(db, seconds, *looks):
+def _run(db, seconds, *looks, copies=1):
     """Shows one job to the tracker, `seconds` apart, then lets it leave the queue. Returns the pages kept."""
     now = [0.0]
     t = Tracker(db, clock=lambda: now[0])
     _run.no += 1
     for left, printed, status in looks:
-        t.look([job(_run.no, left, status=status, printed=printed)])
+        t.look([job(_run.no, left, status=status, printed=printed, copies=copies)])
         now[0] += seconds
     t.look([])
     return db.val("SELECT pages FROM print_log WHERE job_no=?", (_run.no,), None)
@@ -57,6 +57,9 @@ def test_finished_and_cancelled_as_windows_reports_them(db):
     assert _run(db, 4, (50, 0, P), (40, 10, P), (38, 12, P | D)) == 12  # cancelled halfway
     assert _run(db, 4, (3, 0, P | 0x2), (3, 0, P | 0x2)) == 0          # printer in error, then cancelled
     assert _run(db, 4, (3, 0, P), (3, 0, P)) == 3                      # driver that never counts up
+    assert _run(db, 0.05, (2, 0, 0), (2, 0, P), (0, 6, P), copies=3) == 6
+    assert _run(db, 0.05, (3, 0, P), (2, 1, P), (0, 3, P), (0, 5, P), copies=2) == 6
+    assert _run(db, 4, (2, 0, P), (0, 2, P), copies=3) == 6            # the printer makes the copies itself
     assert _run(db, 0.05, (0, 0, 0)) == 1                              # driver that never reports pages
 
 

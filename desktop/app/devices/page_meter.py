@@ -42,7 +42,7 @@ class QueueJob:
     submitted: str      # UTC, "2026-12-29T04:24:44.120"
     document: str
     left: int           # pages of one copy still to print: Windows counts this down...
-    printed: int        # ...as this goes up
+    printed: int        # ...as this goes up, and then on through the other copies
     copies: int
     status: int
 
@@ -55,17 +55,22 @@ class _Seen:
     """What has been learnt about one job while it was in the queue."""
 
     def __init__(self, job: QueueJob, now: float):
-        self.first, self.size, self.printed, self.started = now, 0, 0, False
+        self.first, self.one, self.printed, self.started = now, 0, 0, False
         self.look(job)
 
     def look(self, job: QueueJob) -> None:
         self.job = job
-        self.size = max(self.size, job.left + job.printed)
+        if job.left or not self.one:
+            self.one = max(self.one, job.left + job.printed)   # one copy
         self.printed = max(self.printed, job.printed)
         self.started = self.started or bool(job.status & STATUS_PRINTING)
 
+    @property
+    def size(self) -> int:
+        return max(self.one * max(1, self.job.copies), self.printed)
+
     def _done(self, now: float) -> int:
-        """Pages of one copy that came out, once the job has left the queue. Windows doesn't say whether it
+        """Pages that came out, once the job has left the queue. Windows doesn't say whether it
         finished or was cancelled, so this goes by how it was last seen."""
         stuck = self.job.status & STUCK
         if self.printed:
@@ -76,10 +81,10 @@ class _Seen:
 
     def to_bill(self, now: float, gone: bool = False) -> int:
         m = _TAG.match(self.job.document or "")
-        one = self._done(now) if gone else self.size
+        n = self._done(now) if gone else self.size
         if m:   # CopyDesk's own print: it said how many pages need a bill
-            return int(m[1]) if not gone or one >= self.size else min(one, int(m[1]))
-        return one * max(1, self.job.copies)
+            return int(m[1]) if not gone or n >= self.size else min(n, int(m[1]))
+        return n
 
 
 class Tracker:
