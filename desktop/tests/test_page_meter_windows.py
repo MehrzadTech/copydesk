@@ -18,7 +18,8 @@ def _wait(fn, seconds=40):
     return False
 
 
-def test_prints_from_copydesk_and_other_programs_are_counted(db, tmp_path, monkeypatch):
+@pytest.mark.parametrize("again", range(6))   # quick jobs are a race, so once proves little
+def test_prints_from_copydesk_and_other_programs_are_counted(again, db, tmp_path, monkeypatch):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QGuiApplication, QPainter, QPdfWriter
     from PySide6.QtPrintSupport import QPrinter, QPrinterInfo
