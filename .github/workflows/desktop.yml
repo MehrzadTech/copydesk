@@ -11,6 +11,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: desktop
@@ -28,11 +29,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest
       - name: Tests
-        run: python -m pytest -q
+        run: python -m pytest -q --durations=10 -o faulthandler_timeout=300
 
   # The page count check reads the real Windows print queue, so it is tested on one.
   windows-print-queue:
     runs-on: windows-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: desktop
