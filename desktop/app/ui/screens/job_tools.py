@@ -53,7 +53,8 @@ def _ltr(text: str) -> str:
 
 
 def _font(lang: str) -> str:
-    return pick_font("en" if lang == "ru" else lang)
+    """Naskh for Urdu too: in a PDF the Nastaliq font puts some dots in the wrong place, and its lines are very tall."""
+    return pick_font("sd" if lang in i18n.RTL else "en")
 
 
 class _Page(QWidget):
@@ -597,8 +598,11 @@ class LinksScreen(_Page):
         qrcode.make(x["url"], box_size=10, border=2).save(buf, format="PNG")
         lang = self.lang.currentData()
         qr = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-        self.page = html_pdf(J.notice_html(x, lang, _font(lang), qr, _shop_name(self.ctx.db)))
-        self.preview.show_pdf(self.page)
+        for scale in (1, 0.85, 0.7, 0.6):    # the notice must stay on one page in every language
+            self.page = html_pdf(J.notice_html(x, lang, _font(lang), qr, _shop_name(self.ctx.db), scale))
+            self.preview.show_pdf(self.page)
+            if self.preview.src is None or self.preview.src.count == 1:
+                break
 
     def _text(self) -> str | None:
         return J.link_text(self.now, self.lang.currentData()) if self.now else None

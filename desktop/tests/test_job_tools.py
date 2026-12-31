@@ -207,6 +207,9 @@ def test_print_goes_on_the_bill_only_when_asked(shop, monkeypatch):
 
 
 def test_customer_pages_say_what_matters(shop):
+    from PySide6.QtGui import QFontDatabase
+    from app import config
+    QFontDatabase.addApplicationFont(str(config.assets_dir() / "fonts" / "NotoNastaliqUrdu-Regular.ttf"))   # as main.py does
     shop.go("checklists", advert="ad:7")
     s = shop.screens["checklists"]
     s.lang.setCurrentIndex(s.lang.findData("en"))

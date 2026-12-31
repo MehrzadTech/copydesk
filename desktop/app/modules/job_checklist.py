@@ -225,17 +225,17 @@ def link_text(link: dict, lang: str) -> str:
     return "\n".join(x for x in (f"*{tr(link['label'])}*", link["url"], "", "⚠️ " + tr(warning(link)), tr(link["free_service_note"])) if x or x == "").strip()
 
 
-def notice_html(link: dict, lang: str, font: str, qr: str, shop: str = "") -> str:
+def notice_html(link: dict, lang: str, font: str, qr: str, shop: str = "", scale: float = 1) -> str:
     """A page for the counter: the address, its QR and the warning, in the customer's language and English."""
     langs = [lang] if lang == "en" else [lang, "en"]
     out = [f"<html><body style=\"font-family:'{font}'\"><p align='center' style='font-size:13pt; color:#555'>{html.escape(shop)}</p>"]
     for n, la in enumerate(langs):
         d = "rtl" if la in i18n.RTL else "ltr"
-        size = 21 if n == 0 else 14
+        size = round((21 if n == 0 else 14) * scale)
         tr = lambda s, la=la: html.escape(i18n.tr(s, la))  # noqa: E731
         out.append(f"<p dir='{d}' align='center' style='font-size:{size + 4}pt; font-weight:bold'>{tr(link['label'])}</p>")
         if n == 0:
-            out.append(f"<p align='center'><img src='{qr}' width='280' height='280'/></p>"
+            out.append(f"<p align='center'><img src='{qr}' width='{round(280 * scale)}' height='{round(280 * scale)}'/></p>"
                        f"<p align='center' style='font-size:20pt; font-weight:bold'>{html.escape(link['url'])}</p>")
         for t in (warning(link), link["free_service_note"], SHOP_WORK):
             if t:
