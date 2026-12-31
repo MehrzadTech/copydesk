@@ -31,6 +31,7 @@ from .screens.print_inbox import PrintInboxScreen
 from .screens.pvc import PvcScreen
 from .screens.savings import SavingsScreen
 from .screens.scan_pdf import ScanPdfScreen
+from .screens.school_paper import SchoolPaperScreen
 from .screens.settings import SettingsScreen
 from .screens.shop_tools import CustomersScreen, ExpensesScreen
 from .screens.templates_screen import TemplatesScreen
@@ -49,6 +50,7 @@ NAV = [
     ("forms", "Forms", FormsScreen, "forms", False),
     ("templates", "Word & Excel templates", TemplatesScreen, "forms", False),
     ("urdu", "Urdu typing", UrduPadScreen, "urdu", False),
+    ("school_paper", "School paper maker", SchoolPaperScreen, "forms", False),
     ("customers", "Customer forms", CustomerFormsScreen, "forms", False),
     ("jobs", "Govt jobs", JobsScreen, None, False),
     ("shop_today", "Shop today (all PCs)", ShopTodayScreen, None, False),
@@ -60,7 +62,7 @@ NAV = [
     ("expenses", "Expenses and profit", ExpensesScreen, None, True),
     ("settings", "Settings", SettingsScreen, None, True),
 ]
-JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch"}
+JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch", "school_paper"}
 
 
 class IdleFilter(QObject):

@@ -35,6 +35,7 @@ KINDS = [
     Kind("forms", "Forms and applications", 15, 6, "(i.service_code='form_typing' AND i.label LIKE 'Form: %' "
          "AND i.source<>'repeat')"),
     Kind("templates", "Word and Excel templates", 8, 3, "(i.source='template')"),
+    Kind("papers", "School papers typed", 40, 25, "(i.service_code='form_typing' AND i.source='paper')"),
     Kind("inbox", "Customer files printed", 2, 1, "(i.source='inbox')"),
     Kind("reprint", "Old jobs printed again", 3, 1, "(i.source='reprint')"),
     Kind("statement", "Customer statements", 10, 1, ""),
