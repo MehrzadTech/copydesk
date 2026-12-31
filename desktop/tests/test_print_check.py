@@ -129,3 +129,11 @@ def test_two_sided_card_is_one_page_to_bill(monkeypatch):
     dialogs.print_two_sided(None, "x", "p", False, "auto_long", 3, [0, 1], 3)
     dialogs.print_two_sided(None, "x", "p", False, "manual_flip", 3, [0, 1])
     assert got == [3, 0, 3, None, None]
+
+
+def test_pages_of_a_quick_print_known_only_from_its_last_values():
+    from app.devices.page_meter import one_copy
+    assert one_copy(0, 6, 3) == 2       # 2 pages x 3, all printed before anyone looked
+    assert one_copy(3, 4, 1) == 4       # one page was gone before the first word came
+    assert one_copy(2, 6, 3) == 2       # heard from the start
+    assert one_copy(0, 0, 1) == 0       # the driver reports nothing: counted as one page later
