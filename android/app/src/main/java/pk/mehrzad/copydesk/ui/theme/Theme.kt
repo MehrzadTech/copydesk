@@ -36,6 +36,8 @@ object Cd {
     val BannerBg = Color(0xFFFFF2D9)
     val BannerText = Color(0xFF7A4A00)
     val BadBg = Color(0xFFFDE8E6)
+    val Shop = Color(0xFFB4530A)
+    val ShopLight = Color(0xFFFFF0DC)
     val Delivered = Color(0xFF8A93A6)
 
     fun status(s: JobStatus): Color = when (s) {
