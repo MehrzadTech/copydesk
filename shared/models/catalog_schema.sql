@@ -69,7 +69,9 @@ CREATE TABLE IF NOT EXISTS official_link (
     label TEXT NOT NULL,
     url TEXT NOT NULL,
     free_service_note TEXT NOT NULL DEFAULT '',
-    verified_on TEXT NOT NULL DEFAULT ''
+    verified_on TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    charge TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS blocked_pattern (

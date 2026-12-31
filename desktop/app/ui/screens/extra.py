@@ -143,6 +143,7 @@ class JobsScreen(QWidget):
         b1.addWidget(T.button("Save as…", "", self._save_as))
         rl.addLayout(b1)
         b2 = WrapRow()
+        b2.addWidget(T.button("Checklist", "", self._checklist, "Documents, photo sizes, attested copies and fee for this post"))
         b2.addWidget(T.button("Official page", "ghost", self._official))
         b2.addWidget(T.button("Copy for WhatsApp", "ghost", self._copy_text, "Copies the post's details to send to a customer"))
         b2.addWidget(T.button("Send on WhatsApp…", "ghost", self._send_wa))
@@ -341,6 +342,13 @@ class JobsScreen(QWidget):
             if out:
                 shutil.copyfile(p, out)
         self._with_file(save)
+
+    def _checklist(self):
+        j = self._job()
+        if j and j.get("kind") in ("job", "admission", "scholarship"):
+            self.go("checklists", advert=f"ad:{j['id']}")
+        elif j:
+            T.info(self, "Only jobs, admissions and scholarships have a checklist.")
 
     def _official(self):
         j = self._job()

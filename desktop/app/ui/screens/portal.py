@@ -85,10 +85,13 @@ class PortalScreen(QWidget):
         l4.addWidget(self.preview, 1)
         root.addWidget(c4, 0, 300)
         self.pending_image = None
+        self.want = ("", "")   # portal and item asked for by a job checklist
         ctx.job_changed.connect(self._job_changed)
 
     def showEvent(self, e):
         cur = self.portals.currentItem().text() if self.portals.currentItem() else None
+        (portal, doc_type), self.want = self.want, ("", "")
+        cur = portal or cur
         self.portals.clear()
         names = [r["portal"] for r in self.ctx.catalog.q("SELECT DISTINCT portal FROM portal_preset ORDER BY portal")]
         self.portals.addItems(names)
@@ -96,6 +99,10 @@ class PortalScreen(QWidget):
             self.portals.setCurrentRow(names.index(cur))
         elif names:
             self.portals.setCurrentRow(0)
+        for i, p in enumerate(self.presets):
+            if doc_type and p["doc_type"] == doc_type:
+                self.table.setCurrentCell(i, 0)
+                break
         super().showEvent(e)
 
     def _job_changed(self, job_id: int):
@@ -113,8 +120,9 @@ class PortalScreen(QWidget):
         else:
             self.preview.clear()
 
-    def receive(self, image=None, **_):
-        """Called when another screen hands over a picture (e.g. the passport photo)."""
+    def receive(self, image=None, portal: str = "", doc_type: str = "", **_):
+        """Called when another screen hands over a picture (e.g. the passport photo) or asks for a portal's item."""
+        self.want = (portal, doc_type)
         self.pending_image = image
         if image is not None:
             self.status.setText("Passport photo received: select the photo item to size it.")
@@ -136,11 +144,11 @@ class PortalScreen(QWidget):
                                    size, kb, status, note]):
                 self.table.setItem(r, c, QTableWidgetItem(v))
         if self.presets:
-            self.table.selectRow(0)
+            self.table.setCurrentCell(0, 0)
         if self.pending_image is not None:
             for i, p in enumerate(self.presets):
                 if p["doc_type"] == "photo":
-                    self.table.selectRow(i)
+                    self.table.setCurrentCell(i, 0)
                     img, self.pending_image = self.pending_image, None
                     self._captured(img, "item", "passport desk")
                     break
@@ -193,7 +201,7 @@ class PortalScreen(QWidget):
         self.preview.show_file(out)
         if nxt < len(self.presets) - 1:
             with QSignalBlocker(self.table):   # ready for the next item, with this one still on show
-                self.table.selectRow(nxt)
+                self.table.setCurrentCell(nxt, 0)
 
     def _open_folder(self):
         try:

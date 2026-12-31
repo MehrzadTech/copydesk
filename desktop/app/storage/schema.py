@@ -233,6 +233,28 @@ CREATE TABLE IF NOT EXISTS expense (
     created_at TEXT NOT NULL
 );
 
+-- Document lists of job adverts the shop changed ("ad:<id>") or added itself ("own:<n>").
+CREATE TABLE IF NOT EXISTS job_checklist (
+    key TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT '',
+    last_date TEXT NOT NULL DEFAULT '',
+    fee_type TEXT NOT NULL DEFAULT 'ask',
+    fee_note TEXT NOT NULL DEFAULT '',
+    ad_url TEXT NOT NULL DEFAULT '',
+    items_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- What a customer (token) already has ready from a list.
+CREATE TABLE IF NOT EXISTS job_checklist_tick (
+    job_id INTEGER NOT NULL REFERENCES job(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    item TEXT NOT NULL,
+    PRIMARY KEY (job_id, key, item)
+);
+
 """
 
 CATALOG_SCHEMA = """
@@ -304,7 +326,9 @@ CREATE TABLE IF NOT EXISTS official_link (
     label TEXT NOT NULL,
     url TEXT NOT NULL,
     free_service_note TEXT NOT NULL DEFAULT '',
-    verified_on TEXT NOT NULL DEFAULT ''
+    verified_on TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    charge TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS blocked_pattern (
