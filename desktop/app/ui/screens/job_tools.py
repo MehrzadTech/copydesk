@@ -564,7 +564,7 @@ class LinksScreen(_Page):
         self.table.setRowCount(0)
         for r, x in enumerate(rows):
             self.table.insertRow(r)
-            for col, v in enumerate((T._tr(x["label"]), x["url"].removeprefix("https://"), T._tr(J.CHARGES[x["charge"]]))):
+            for col, v in enumerate((T._tr(x["label"]), _ltr(x["url"].removeprefix("https://")), T._tr(J.CHARGES[x["charge"]]))):
                 self.table.setItem(r, col, QTableWidgetItem(v))
             self.table.item(r, 0).setData(DATA, x)
         if rows:

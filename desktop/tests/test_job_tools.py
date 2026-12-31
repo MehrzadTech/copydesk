@@ -227,7 +227,8 @@ def test_rows_can_be_picked_in_urdu(shop, qapp):
         qapp.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         shop.go("links")
         qapp.processEvents()
-        assert shop.screens["links"].now
+        x = shop.screens["links"]
+        assert x.now and all(x.table.item(r, 1).text()[0] == "\u2066" for r in range(x.table.rowCount()))   # 8171.bisp... keeps its order
         shop.go("portal", portal="NTS", doc_type="photo")
         p = shop.screens["portal"]
         assert p.portals.currentItem().text() == "NTS" and p.table.currentRow() == 0
