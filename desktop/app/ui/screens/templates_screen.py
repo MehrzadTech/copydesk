@@ -202,7 +202,15 @@ class TemplatesScreen(QWidget):
             T.warn(self, f"This template could not be read: {e}")
             names = []
         today = datetime.now().strftime("%d-%m-%Y")
+        self.entries = {}
+        groups = TP.cv_groups(names) if t.folder == "CVs" else {}
         for n in names:
+            key, _, num = n.rpartition(" ")
+            group = next((g for g, keys in groups.items() if key in keys and num.isdigit()), None)
+            if group:
+                if group not in self.entries:
+                    self._entry_section(group, groups[group])
+                continue
             e = QLineEdit()
             if n == "Date":
                 e.setText(today)
@@ -215,6 +223,53 @@ class TemplatesScreen(QWidget):
         self.del_btn.setVisible(t.source == "mine")
         self.preview.clear("Opening…")
         self._show_soon()
+
+    def _entry_section(self, title, keys):
+        host = QWidget()
+        layout = QVBoxLayout(host)
+        layout.setContentsMargins(0, 8, 0, 8)
+        rows = self.entries[title] = []
+
+        def update_labels():
+            for i, (_, heading, remove, _) in enumerate(rows, 1):
+                heading.setText(f"{title} {i}")
+                remove.setVisible(len(rows) > 1)
+            self._show_soon()
+
+        def remove_entry(row):
+            if any(field.text().strip() for field in row[3].values()):
+                if not T.ask(self, f"Remove {row[1].text()} and its details?"):
+                    return
+            rows.remove(row)
+            layout.removeWidget(row[0])
+            row[0].deleteLater()
+            update_labels()
+
+        def add_entry(focus=True):
+            panel = QWidget()
+            form = QFormLayout(panel)
+            form.setContentsMargins(0, 0, 0, 0)
+            bar = QHBoxLayout()
+            heading = T.label("", "H2")
+            remove = T.button("Remove", "ghost", lambda: remove_entry(row))
+            bar.addWidget(heading, 1)
+            bar.addWidget(remove)
+            form.addRow(bar)
+            fields = {}
+            for key in keys:
+                field = fields[key] = QLineEdit()
+                field.textChanged.connect(self._show_soon)
+                form.addRow(key, field)
+            row = (panel, heading, remove, fields)
+            rows.append(row)
+            layout.insertWidget(len(rows) - 1, panel)
+            update_labels()
+            if focus:
+                next(iter(fields.values())).setFocus()
+
+        layout.addWidget(T.button("+ Add " + title.lower(), "", lambda: add_entry()))
+        self.form.addRow(host)
+        add_entry(False)
 
     def _show_soon(self, *_):
         self.showing.start(300)
@@ -239,7 +294,11 @@ class TemplatesScreen(QWidget):
             self.preview.show_pdf(pages, "Totals are worked out in Excel." if self.cur.kind == "xlsx" else "", keep_page=True)
 
     def _values(self) -> dict:
-        return {k: e.text() for k, e in self.boxes.items()}
+        values = {k: e.text() for k, e in self.boxes.items()}
+        for rows in self.entries.values():
+            for i, (_, _, _, fields) in enumerate(rows, 1):
+                values.update({f"{key} {i}": field.text() for key, field in fields.items()})
+        return values
 
     def _opts(self, save: bool = True) -> TP.FillOptions:
         on = self.h_on.isChecked()

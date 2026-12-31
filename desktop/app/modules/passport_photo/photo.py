@@ -231,6 +231,19 @@ DRESSES = {
 DRESS_FACE = 420
 DRESS_CHIN = (630, 189)
 
+# (row, centre x) along each source portrait's neckline, knot and tie.
+# The second point marks the base of the visible neck opening.
+_GARMENT_AXIS = {
+    "coat-black": ((170, 640), (276, 690), (350, 700), (480, 718)),
+    "coat-navy": ((165, 627), (304, 570), (350, 565), (480, 525)),
+    "coat-striped-tie": ((162, 632), (260, 607), (335, 590), (480, 581)),
+    "coat-red-tie": ((160, 614), (264, 552), (340, 545), (470, 495)),
+    "coat-blue-tie": ((160, 641), (275, 663), (350, 670), (480, 688)),
+    "coat-charcoal": ((170, 628), (300, 581), (360, 557), (470, 523)),
+    "coat-grey": ((165, 631), (294, 685), (360, 700), (480, 729)),
+    "ladies-coat": ((170, 625), (360, 613), (490, 604)),
+}
+
 
 @dataclass
 class Person:
@@ -368,6 +381,14 @@ def dress_picture(style: str) -> tuple[np.ndarray, np.ndarray]:
     cv2.fillConvexPoly(opening, cv2.convexHull(cv2.findNonZero(collar)), 1.0)
     pic[..., :3] *= a[..., None]
     pic[..., 3] = a
+    # Straighten the garment once in template coordinates. Apply the same
+    # horizontal correction to the neck opening and premultiplied colour.
+    anchors = _GARMENT_AXIS[DRESSES[style]]
+    ys, xs = zip(*anchors)
+    yy, xx = np.indices(a.shape, dtype=np.float32)
+    xx += (np.interp(np.arange(len(a)), ys, xs) - cx)[:, None]
+    pic = cv2.remap(pic, xx, yy, cv2.INTER_LINEAR)
+    opening = cv2.remap(opening, xx, yy, cv2.INTER_LINEAR)
     return pic, cv2.dilate(opening, np.ones((5, 5), np.uint8))
 
 
@@ -386,7 +407,12 @@ def put_dress(pic: np.ndarray, info: FaceInfo, style: str, m: np.ndarray, skin: 
     chin, cx = y + fh, x + fw / 2
     coat, opening = dress_picture(style)
     s = fh / DRESS_FACE * size
-    to = np.array([[s, 0, cx + side * fh - DRESS_CHIN[0] * s], [0, s, chin + (down - 0.08) * fh - DRESS_CHIN[1] * s]], np.float32)
+    # Keep the knot close to the jaw even when resizing the shoulders.
+    garment = DRESSES[style]
+    knot_y = _GARMENT_AXIS[garment][1][0]
+    gap = 0.30 if garment == "ladies-coat" else 0.06
+    to = np.array([[s, 0, cx + side * fh - DRESS_CHIN[0] * s],
+                   [0, s, chin + (down + gap) * fh - knot_y * s]], np.float32)
     if s < 0.6:   # shrink cleanly
         half = cv2.resize(coat, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
         coat = cv2.warpAffine(half, to @ np.array([[2, 0, 0.5], [0, 2, 0.5], [0, 0, 1]], np.float32), (w, h))
@@ -405,6 +431,11 @@ def put_dress(pic: np.ndarray, info: FaceInfo, style: str, m: np.ndarray, skin: 
     seen = cv2.erode(neck.astype(np.float32), np.ones((5, 5), np.uint8))
     trust = np.clip(cv2.GaussianBlur(seen, (0, 0), 0.12 * fh) * 4, 0, 1)[..., None]
     throat = _spread(pic, seen, 0.05 * fh) * trust + shade * (1 - trust)
+    # Fade the shadow under the chin into the exposed neck. Keep it off
+    # the face, beard and shirt, which are composited in the next layers.
+    distance = np.maximum(yy - chin, 0) / fh
+    shadow = np.exp(-distance / 0.065) * np.exp(-((np.arange(w) - cx) / (0.38 * fw)) ** 2)
+    throat *= 1 - 0.16 * shadow[..., None]
     out = behind * (1 - opening) + throat * opening
     out = out * (1 - own) + pic * own
     out = out * (1 - coat[..., 3:]) + coat[..., :3]

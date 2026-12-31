@@ -23,6 +23,7 @@ from ...modules.bills import counter as C
 from ...modules.cnic_copy import batch as B
 from ...modules.cnic_copy.layout import preview_image
 from ...sync import content as CT
+from ...sync import recruitment as RC
 from ...sync.cloud import K_DEVICE_KEY, CloudClient, CloudError, Offline
 from .. import theme as T
 from ..dialogs import print_two_sided
@@ -95,11 +96,13 @@ class JobsScreen(QWidget):
         self.ctx, self.go = ctx, go
         self.client = CloudClient()
         self.jobs: list[dict] = []
+        self.filled_copy = None
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
         top = WrapRow()
-        top.addWidget(T.page_header("Govt jobs and results", "New government jobs with forms to print, results, admit cards, "
-                                    "admissions and scholarships. Updated by Mehrzad Technologies; no app update needed."), 1, 420)
+        top.addWidget(T.page_header("Govt jobs and forms", "SPSC, PPSC and CopyDesk · checks every 30 minutes while the app is open."), 1, 360)
+        self.updating = False
+        self.failures = []
         self.when = T.label("", "Muted")
         top.addWidget(self.when)
         top.addWidget(T.button("Refresh", "", self.refresh_online))
@@ -121,26 +124,39 @@ class JobsScreen(QWidget):
         bar.addWidget(self.q, 1, 220)
         bar.addWidget(self.kind)
         bar.addWidget(self.prov)
+        self.source = QComboBox()
+        self.source.addItem("All sources", "")
+        for name in (*RC.SOURCES, "CopyDesk"):
+            self.source.addItem(name, name)
+        self.source.currentIndexChanged.connect(self._fill)
+        bar.addWidget(self.source)
+        self.closed = QCheckBox("Include closed")
+        self.closed.toggled.connect(self._fill)
         bar.addWidget(self.soon)
+        bar.addWidget(self.closed)
         root.addLayout(bar)
         split = QSplitter()
-        self.table = _table(["Type", "Post", "Province", "Last date", "Days left"], 1)
+        self.table = _table(["Source", "Post", "Last date", "Days left"], 1)
+        self.table.setWordWrap(False)
         self.table.itemSelectionChanged.connect(self._show)
         split.addWidget(self.table)
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(8, 0, 0, 0)
         self.detail = QTextBrowser()
-        self.detail.setOpenExternalLinks(True)
+        self.detail.setOpenExternalLinks(False)
         rl.addWidget(self.detail, 1)
         self.files = QListWidget()
-        self.files.setMaximumHeight(140)
+        self.files.setMaximumHeight(86)
         rl.addWidget(T.label("Forms and adverts", "Muted"))
         rl.addWidget(self.files)
         b1 = WrapRow()
         b1.addWidget(T.button("Open", "", self._open_file))
-        b1.addWidget(T.button("Print (Print inbox)", "primary", self._to_inbox, "Puts the form in the Print inbox with its page count and price"))
-        b1.addWidget(T.button("Save as…", "", self._save_as))
+        self.edit_btn = T.button("Fill / edit copy", "primary", self._edit_file)
+        self.edit_btn.setEnabled(False)
+        b1.addWidget(self.edit_btn)
+        b1.addWidget(T.button("Print…", "", self._to_inbox, "Check pages and price in the Print inbox"))
+        b1.addWidget(T.button("Download…", "", self._save_as))
         rl.addLayout(b1)
         b2 = WrapRow()
         b2.addWidget(T.button("Official page", "ghost", self._official))
@@ -149,7 +165,7 @@ class JobsScreen(QWidget):
         rl.addLayout(b2)
         rl.addWidget(T.label("Always check the official advert before applying; the department's notice is final.", "Muted", wrap=True))
         split.addWidget(right)
-        self.preview = DocPreview("Pick a form to see it here", 420)
+        self.preview = DocPreview("Pick a form to see it here", 360)
         pw = QWidget()
         pl = QVBoxLayout(pw)
         pl.setContentsMargins(8, 0, 0, 0)
@@ -165,47 +181,82 @@ class JobsScreen(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_online)
         self._load_cache()
+        if config.cloud_url() == config.CLOUD_URL:
+            self.timer.start(30 * 60 * 1000)
+            QTimer.singleShot(6000, self._refresh_due)
+
+    def _refresh_due(self):
+        data = self.ctx.db.get(RC.CACHE, {})
+        if any(not data.get(k) or (datetime.now() - datetime.fromisoformat(data[k]["at"])).total_seconds() >= 1800
+               for k in RC.SOURCES):
+            self.refresh_online()
 
     def showEvent(self, e):
-        self._load_cache()
-        if not self.timer.isActive():
-            self.timer.start(20 * 60 * 1000)
-        c = CT.cached(self.ctx.db)
-        if not c.get("at") or (datetime.now() - datetime.fromisoformat(c["at"])).total_seconds() > 600:
-            self.refresh_online()
         super().showEvent(e)
-
-    def hideEvent(self, e):
-        self.timer.stop()
-        super().hideEvent(e)
+        self._load_cache()
+        if config.cloud_url() == config.CLOUD_URL:
+            self._refresh_due()
 
     def _load_cache(self):
         c = CT.cached(self.ctx.db)
-        self.jobs = CT.live(c.get("jobs", []))
+        data = self.ctx.db.get(RC.CACHE, {})
+        self.jobs = list(c.get("jobs", []))
+        times = {"CopyDesk": c.get("at")}
+        for source in RC.SOURCES:
+            snapshot = data.get(source, {})
+            times[source] = snapshot.get("at")
+            self.jobs.extend(snapshot.get("jobs", []))
+        today = date.today().isoformat()
+        self.jobs.sort(key=lambda j: (bool(j.get("last_date") and j["last_date"] < today),
+                                      j.get("kind") == "form", j.get("last_date") or "9999"))
         keep = self.prov.currentData()
         self.prov.blockSignals(True)
         self.prov.clear()
         self.prov.addItem("All provinces", "")
-        for p in c.get("provinces", []):
-            if p != "All Pakistan":
-                self.prov.addItem(p, p)
-        i = self.prov.findData(keep)
-        self.prov.setCurrentIndex(max(0, i))
+        provinces = set(c.get("provinces", [])) | {j.get("province") for j in self.jobs}
+        for province in sorted(p for p in provinces if p and p != "All Pakistan"):
+            self.prov.addItem(province, province)
+        self.prov.setCurrentIndex(max(0, self.prov.findData(keep)))
         self.prov.blockSignals(False)
-        self.when.setText(f"Updated {c['at'][:16].replace('T', ' ')}" if c.get("at") else "Not loaded yet")
+        stamp = max((t for t in times.values() if t), default="")
+        status = "Updated " + stamp[:16].replace("T", " ") if stamp else "Not loaded yet"
+        if self.failures:
+            status = "Unavailable · " + ", ".join(self.failures) + " (saved list if available)"
+        self.when.setText("Updating…" if self.updating else status)
+        self.when.setToolTip("\n".join(f"{name} · {(at or 'Never')[:16].replace('T',' ')}" for name, at in times.items()))
         self._fill()
 
     def refresh_online(self):
+        if self.updating:
+            return
+        self.updating = True
         self.when.setText("Updating…")
+        previous = self.ctx.db.get(RC.CACHE, {})
+        client = self.client
+
+        def fetch():
+            snapshots, failed = RC.fetch(previous)
+            try:
+                cloud = client.call("GET", "/v1/jobs")
+            except CloudError:
+                cloud = None
+                failed.append("CopyDesk")
+            return snapshots, failed, cloud
 
         def done(res, err):
+            self.updating = False
             if err:
-                c = CT.cached(self.ctx.db)
-                self.when.setText(("Offline: showing the list from " + c["at"][:16].replace("T", " ")) if c.get("at")
-                                  else "No internet: the list loads when the PC is online.")
-                return
-            self._load_cache()
-        run_bg(self, lambda: CT.refresh(self.ctx.db, self.client), done)
+                self.failures = list(RC.SOURCES) + ["CopyDesk"]
+            else:
+                snapshots, self.failures, cloud = res
+                self.ctx.db.set(RC.CACHE, snapshots)
+                if cloud is not None:
+                    CT.store_feed(self.ctx.db, cloud)
+            if self.filled_copy is None:
+                self._load_cache()
+            else:
+                self.when.setText("Refresh finished. Reopen this screen to see the list.")
+        run_bg(self, fetch, done)
 
     def _match(self, j) -> bool:
         q = self.q.text().strip().lower()
@@ -214,33 +265,47 @@ class JobsScreen(QWidget):
         p = self.prov.currentData()
         if p and j.get("province") not in (p, "All Pakistan"):
             return False
-        if self.soon.isChecked():
-            dl = j.get("days_left")
-            if dl is None or dl > 7 or j.get("kind") in ("result", "notice", "admit_card"):
-                return False
+        if self.source.currentData() and self.source.currentData() != j.get("source", "CopyDesk"):
+            return False
+        days = (date.fromisoformat(j["last_date"]) - date.today()).days if j.get("last_date") else None
+        if days is not None and days < 0 and not self.closed.isChecked():
+            return False
+        if self.soon.isChecked() and (days is None or not 0 <= days <= 7 or j.get("kind") in ("result", "notice", "admit_card")):
+            return False
         if q:
-            hay = " ".join(str(j.get(k) or "") for k in ("title", "department", "test_body", "province", "district", "qualification")).lower()
+            hay = " ".join(str(j.get(k) or "") for k in ("title", "department", "test_body", "province", "district", "qualification", "source", "how_to_apply")).lower()
             return q in hay
         return True
 
     def _fill(self):
+        selected = (self._job() or {}).get("id")
+        self.table.blockSignals(True)
+        self.table.setCurrentCell(-1, -1)
         self.table.setRowCount(0)
         today = date.today()
+        index = -1
         for j in self.jobs:
             if not self._match(j):
                 continue
             days = ""
-            if j.get("last_date") and j.get("kind") not in ("result", "notice", "admit_card"):
-                days = str((date.fromisoformat(j["last_date"]) - today).days)
-            title = ("🆕 " if j.get("is_new") else "") + j.get("title", "")
-            _row(self.table, [CT.KINDS.get(j.get("kind"), ""), title, ", ".join(x for x in (j.get("district"), j.get("province")) if x),
-                              j.get("last_date") or "", days], j)
-        self.detail.setHtml("<p style='color:#667'>Pick a post to see its details and forms.</p>")
+            if j.get("last_date"):
+                left = (date.fromisoformat(j["last_date"]) - today).days
+                days = "Closed" if left < 0 else str(left) if left else "Today"
+            title = ("NEW · " if j.get("is_new") else "") + j.get("title", "")
+            _row(self.table, [j.get("source", "CopyDesk"), title, j.get("last_date") or "", days], j)
+            self.table.item(self.table.rowCount() - 1, 1).setToolTip(title)
+            if j.get("id") == selected:
+                index = self.table.rowCount() - 1
+        self.table.blockSignals(False)
+        self.detail.setPlainText("Pick a post to see its details." if self.table.rowCount() else
+                                 "No matches. Try another filter or include closed posts.")
         self.files.clear()
+        if index >= 0:
+            self.table.selectRow(index)
 
     def _job(self) -> dict | None:
-        r = self.table.currentRow()
-        return self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) if r >= 0 else None
+        item = self.table.item(self.table.currentRow(), 0)
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def _show(self):
         j = self._job()
@@ -248,14 +313,16 @@ class JobsScreen(QWidget):
         if not j:
             return
         esc = lambda s: (str(s or "")).replace("&", "&amp;").replace("<", "&lt;").replace("\n", "<br>")  # noqa: E731
-        rows = [("Department", j.get("department")), ("Test by", j.get("test_body")),
+        rows = [("Type", CT.KINDS.get(j.get("kind"))), ("Department", j.get("department")), ("Test by", j.get("test_body")),
                 ("Where", ", ".join(x for x in (j.get("district"), j.get("province")) if x)), ("Posts", j.get("posts")),
                 ("Last date", j.get("last_date")), ("Who can apply", j.get("qualification")), ("Age", j.get("age_limit")),
                 ("Fee", j.get("fee")), ("How to apply", j.get("how_to_apply"))]
         html = f"<h3>{esc(j.get('title'))}</h3><table cellpadding=3>" + "".join(
             f"<tr><td style='color:#667'>{k}</td><td>{esc(v)}</td></tr>" for k, v in rows if v) + "</table>"
-        if j.get("official_url"):
-            html += f"<p><a href='{esc(j['official_url'])}'>Official page</a></p>"
+        if j.get("last_date") and j["last_date"] < date.today().isoformat():
+            html = "<b>Closed · for reference only</b>" + html
+        if not j.get("files"):
+            html += "<p>No form attached. Check the official page.</p>"
         self.detail.setHtml(html)
         for f in j.get("files", []):
             it = QListWidgetItem(self._form_name(f))
@@ -266,22 +333,31 @@ class JobsScreen(QWidget):
 
     @staticmethod
     def _form_name(f: dict) -> str:
-        return (f"{f.get('label', 'Form')}: {f.get('name')} ({max(1, f.get('size', 0) // 1024)} KB)"
-                + ("  ✓ on this PC" if CT.local_file(f).exists() else ""))
+        size = f" ({max(1, f['size'] // 1024)} KB)" if f.get("size") else ""
+        return (f"{f.get('label', 'Form')}: {f.get('name')}{size}"
+                + ("  ✓ on this PC" if CT.ready(f) else ""))
 
     def _show_form(self):
         """The picked form: at once when it is on this PC, else after a short wait so that moving through
         the list doesn't download every form."""
         self.fetch.stop()
+        self.filled_copy = None
+        self.edit_btn.setEnabled(False)
         it = self.files.currentItem()
         if not it:
             self.preview.clear()
             return
         f = it.data(Qt.ItemDataRole.UserRole)
-        if CT.local_file(f).exists():
+        copy = it.data(Qt.ItemDataRole.UserRole + 1)
+        if copy:
+            self.filled_copy = Path(copy)
+            self.preview.show_file(self.filled_copy)
+            return
+        self.edit_btn.setEnabled(f.get("label") != "Advert" and CT.local_file(f).suffix.lower() in (".docx", ".pdf"))
+        if CT.ready(f):
             self.preview.show_file(CT.local_file(f))
-        elif f.get("size", 0) > AUTO_FORM_BYTES:
-            self.preview.clear("This form is large. Press Open to download it.")
+        elif f.get("official_pdf") or f.get("size", 0) > AUTO_FORM_BYTES:
+            self.preview.clear("Choose Open to preview, or Download to save a copy.")
         else:
             self.preview.clear("Downloading the form…")
             self.fetch.start(700)
@@ -309,42 +385,81 @@ class JobsScreen(QWidget):
             T.warn(self, "This post has no form file. Use Official page.")
             return
         f = it.data(Qt.ItemDataRole.UserRole)
-        if CT.local_file(f).exists():
+        if self.filled_copy:
+            if self.filled_copy.exists():
+                then(self.filled_copy)
+            else:
+                T.warn(self, "The filled copy is no longer available.")
+            return
+        if CT.ready(f):
             then(CT.local_file(f))
             return
-        self.when.setText("Downloading the form…")
+        self.fetch.stop()
+        self.preview.clear("Downloading…")
 
         def done(path, err):
-            self.when.setText("")
+            now = self.files.currentItem()
+            if not now or now.data(Qt.ItemDataRole.UserRole) != f or not self.isVisible():
+                return
             if err:
+                self.preview.clear("Download failed. Check the official page.")
                 T.warn(self, "The form could not be downloaded. Check the internet and try again." if isinstance(err, OSError) else str(err))
                 return
-            self._show()
+            now.setText(self._form_name(f))
             then(path)
         run_bg(self, lambda: CT.download(self.client, f), done)
 
     def _open_file(self):
-        self._with_file(lambda p: QDesktopServices.openUrl(QUrl.fromLocalFile(str(p))))
+        self._with_file(self.preview.show_file)
+
+    def _edit_file(self):
+        def edit(path):
+            try:
+                from .templates_screen import DocEditor
+                from ...modules.templates import FillOptions
+                from ..job_form import JobFormDialog
+                original = self._job()["id"]
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+                if path.suffix.lower() == ".pdf":
+                    editor = JobFormDialog(path, self)
+                    if not editor.exec():
+                        return
+                    dest = self.ctx.token_folder() / f"Filled form {stamp}.pdf"
+                    dest.write_bytes(editor.result_pdf)
+                    self.ctx.register(dest, "form")
+                else:
+                    dest = self.ctx.token_folder() / f"Job form {stamp}.docx"
+                    shutil.copyfile(path, dest)
+                    if not DocEditor(self.ctx, dest, FillOptions(), self).exec():
+                        return
+                    dest = dest.with_name(dest.stem + " (edited).docx")
+                if (self._job() or {}).get("id") == original:
+                    item = QListWidgetItem(dest.name)
+                    item.setData(Qt.ItemDataRole.UserRole + 1, str(dest))
+                    self.files.addItem(item)
+                    self.files.setCurrentItem(item)
+                if T.ask(self, f"Saved {dest.name} in the token folder. Open this filled copy in Print inbox?"):
+                    self.go("print_inbox", path=dest)
+            except Exception as e:
+                T.warn(self, f"Could not edit this form. {e}")
+        self._with_file(edit)
 
     def _to_inbox(self):
-        def put(p: Path):
-            dest_dir = config.phone_docs_dir()
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            dest = dest_dir / ("Job form - " + p.name.split("_", 1)[-1])
-            shutil.copyfile(p, dest)
-            self.go("print_inbox")
-        self._with_file(put)
+        self._with_file(lambda path: self.go("print_inbox", path=path))
 
     def _save_as(self):
         def save(p: Path):
             out, _ = QFileDialog.getSaveFileName(self, "Save form as", str(Path.home() / "Documents" / p.name.split("_", 1)[-1]))
             if out:
-                shutil.copyfile(p, out)
+                try:
+                    shutil.copyfile(p, out)
+                except OSError as e:
+                    T.warn(self, f"Cannot save this file. {e}")
         self._with_file(save)
 
     def _official(self):
         j = self._job()
-        if j and j.get("official_url"):
+        if j and QUrl(j.get("official_url") or "").scheme() in ("http", "https"):
             QDesktopServices.openUrl(QUrl(j["official_url"]))
         elif j:
             T.info(self, "This post has no official link.")

@@ -87,7 +87,17 @@ def check_pin(pin: str, pin_hash: str, salt_hex: str) -> bool:
 
 
 def valid_pin_format(pin: str) -> bool:
-    return pin.isdigit() and 4 <= len(pin) <= 6
+    return pin == "" or (pin.isdigit() and 4 <= len(pin) <= 6)
+
+
+def _staff_credentials(pin: str) -> tuple[str, str]:
+    if not valid_pin_format(pin):
+        raise ValueError("Leave PIN blank or enter 4 to 6 digits")
+    return hash_pin(pin) if pin else ("no-pin", "")
+
+
+def has_pin(staff: sqlite3.Row) -> bool:
+    return (staff["pin_hash"], staff["pin_salt"]) != ("no-pin", "")
 
 
 # --------------------------------------------------------------------------- shop.db
@@ -191,16 +201,12 @@ class ShopDB(_Base):
                   (key, json.dumps(value)))
 
     # ---- staff
-    def add_staff(self, name: str, role: str, pin: str) -> int:
-        if not valid_pin_format(pin):
-            raise ValueError("PIN must be 4 to 6 digits")
-        h, s = hash_pin(pin)
+    def add_staff(self, name: str, role: str, pin: str = "") -> int:
+        h, s = _staff_credentials(pin)
         return self.exec("INSERT INTO staff(name,role,pin_hash,pin_salt) VALUES(?,?,?,?)", (name, role, h, s))
 
     def set_pin(self, staff_id: int, pin: str) -> None:
-        if not valid_pin_format(pin):
-            raise ValueError("PIN must be 4 to 6 digits")
-        h, s = hash_pin(pin)
+        h, s = _staff_credentials(pin)
         self.exec("UPDATE staff SET pin_hash=?, pin_salt=? WHERE id=?", (h, s, staff_id))
 
     def staff_list(self, active_only: bool = True) -> list[sqlite3.Row]:
@@ -209,13 +215,18 @@ class ShopDB(_Base):
 
     def verify_pin(self, staff_id: int, pin: str) -> sqlite3.Row | None:
         r = self.one("SELECT * FROM staff WHERE id=? AND active=1", (staff_id,))
+        if r and not has_pin(r):
+            return r if pin == "" else None
         if r and check_pin(pin, r["pin_hash"], r["pin_salt"]):
             return r
         return None
 
     def verify_owner_pin(self, pin: str) -> sqlite3.Row | None:
+        # An operator must still get explicit owner approval or switch accounts.
+        if not pin:
+            return None
         for r in self.q("SELECT * FROM staff WHERE role='owner' AND active=1"):
-            if check_pin(pin, r["pin_hash"], r["pin_salt"]):
+            if has_pin(r) and check_pin(pin, r["pin_hash"], r["pin_salt"]):
                 return r
         return None
 

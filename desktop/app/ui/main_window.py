@@ -103,6 +103,8 @@ class SignInPage(QWidget):
         self.pad = PinPad()
         self.pad.submitted.connect(self._check)
         cl.addWidget(self.pad)
+        self.sign_in = T.button("Sign in", "primary", lambda: self._check(""))
+        cl.addWidget(self.sign_in)
         self.err = T.label("")
         self.err.setStyleSheet(f"color: {T.BAD};")
         cl.addWidget(self.err)
@@ -114,23 +116,33 @@ class SignInPage(QWidget):
         self.fails = 0
 
     def reload(self):
+        from ..storage.db import has_pin
         s = self.ctx.db.shop()
         self.shop.setText(f"{s['name']} · {s['city']}" if s else "")
         while self.staff_row.count():
             w = self.staff_row.takeAt(0).widget()
             if w:
                 w.deleteLater()
+        self.group.deleteLater()
         self.group = QButtonGroup(self)
+        self.group.buttonClicked.connect(self._show_input)
         for i, r in enumerate(self.ctx.db.staff_list()):
             b = QPushButton(f"{r['name']}\n{r['role']}")
             b.setCheckable(True)
             b.setMinimumHeight(64)
             b.setProperty("staff_id", r["id"])
+            b.setProperty("has_pin", has_pin(r))
             b.setStyleSheet("QPushButton:checked { background: #E6EEFF; border: 2px solid #2447A8; }")
             if i == 0:
                 b.setChecked(True)
             self.group.addButton(b)
             self.staff_row.addWidget(b)
+        self._show_input(self.group.checkedButton())
+
+    def _show_input(self, button):
+        needs_pin = bool(button and button.property("has_pin"))
+        self.pad.setVisible(needs_pin)
+        self.sign_in.setVisible(button is not None and not needs_pin)
         self.pad.clear()
         self.err.setText("")
 
