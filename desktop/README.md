@@ -97,6 +97,10 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
   "check" until confirmed in an update pack; a custom size is always available.
 * **Scan to PDF** — pages from any source, cleaned (deskew, shadows, B&W/grey/colour),
   reordered by drag, merged into one PDF with an optional KB limit.
+* **Bulk ID cards** — school, staff and club cards from an Excel or CSV list and a folder of photos
+  (matched by roll number or name). Ten cards on an A4 sheet with the back behind the front, or one per
+  page for a PVC card printer. Official wording, CNIC numbers and CNIC-like colours are refused
+  (`app/modules/id_cards/guard.py`), and this can't be switched off.
 * **PVC copy** — school, staff, club, business and event cards only. Green CNIC-style
   layouts and machine-readable zones are refused, logged, and offered as a paper copy.
 * **Print inbox** — new files from the WhatsApp Desktop download folder, other watched
