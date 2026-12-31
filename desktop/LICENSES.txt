@@ -8,6 +8,7 @@ Third-party software included in the installed app
 - OpenCV — Apache 2.0
 - YuNet face detection model (OpenCV Zoo, Shiqi Yu) — MIT
 - MediaPipe face mesh and selfie segmentation models (Google) — Apache 2.0
+- HarfBuzz and uharfbuzz (Urdu text on ID cards) — MIT and Apache 2.0
 - NumPy — BSD
 - Pillow — HPND (MIT-CMU)
 - ReportLab — BSD
