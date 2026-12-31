@@ -14,7 +14,7 @@ SECTIONS = [
      ("counter", "id_copy", "passport", "scan_pdf", "print_inbox", "pvc", "id_batch", "portal")),
     ("Forms and typing", "#0F766E", "#DDF4F1", ("forms", "templates", "urdu", "customers", "jobs")),
     ("Shop and accounts", "#B45309", "#FDF0DC",
-     ("customers_book", "ledger", "cash", "stock", "shop_today", "expenses", "settings")),
+     ("customers_book", "ledger", "cash", "stock", "shop_today", "savings", "expenses", "settings")),
 ]
 
 

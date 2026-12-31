@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainW
                                QVBoxLayout, QWidget)
 
 from .. import config, i18n
+from ..modules import savings
 from ..modules.bills import counter as C
 from ..storage import backup as B
 from ..storage import workspace as ws
@@ -28,6 +29,7 @@ from .screens.passport import PassportScreen
 from .screens.portal import PortalScreen
 from .screens.print_inbox import PrintInboxScreen
 from .screens.pvc import PvcScreen
+from .screens.savings import SavingsScreen
 from .screens.scan_pdf import ScanPdfScreen
 from .screens.settings import SettingsScreen
 from .screens.shop_tools import CustomersScreen, ExpensesScreen
@@ -54,6 +56,7 @@ NAV = [
     ("ledger", "Ledger", LedgerScreen, "ledger_read", False),
     ("cash", "Cash close", CashCloseScreen, "ledger_read", False),
     ("stock", "Stock", StockScreen, None, False),
+    ("savings", "Time saved", SavingsScreen, None, False),
     ("expenses", "Expenses and profit", ExpensesScreen, None, True),
     ("settings", "Settings", SettingsScreen, None, True),
 ]
@@ -182,6 +185,8 @@ class MainWindow(QMainWindow):
         self.banner_lbl = QLabel("")
         self.banner_lbl.setWordWrap(True)
         bl.addWidget(self.banner_lbl, 1)
+        self.saved_btn = T.button("See time saved", "", lambda: self.go("savings"))
+        bl.addWidget(self.saved_btn)
         bl.addWidget(T.button("Licence…", "", lambda: self.go("settings", tab=6)))
         right.addWidget(self.banner)
         top = QFrame()
@@ -453,6 +458,10 @@ class MainWindow(QMainWindow):
             if st.state == "valid" and st.days_left <= warn:
                 msg = (f"Licence expiring in {st.days_left} day(s). Renew on copydesk.mehrzad.pk (My account) or the "
                        f"CopyDesk phone app to keep working." + (" " + st.message.split(". ", 1)[1] if "internet" in st.message else ""))
+            trial = savings.trial_message(self.ctx.db, st) if st.state == "expired" or st.days_left <= warn else ""
+            if trial:   # what the shop gets from CopyDesk, before it decides
+                msg = trial + (" " + st.message.split(". ", 1)[1] if st.state == "valid" and "internet" in st.message else "")
+            self.saved_btn.setVisible(bool(trial))
             self.banner_lbl.setText(msg)
 
     def _current(self) -> str:

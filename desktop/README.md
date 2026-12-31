@@ -108,6 +108,10 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
 * **Ledger** — customers, balances, payments, udhaar, owner adjustments, statement PDF.
 * **Cash close** — expected vs counted cash, digital and udhaar totals, summary PDF and a
   backup.
+* **Time saved** — about how much counter time CopyDesk saved: the real count of ID copies, photo
+  sheets, forms, scans, prints and day closings on this PC, times the minutes each one saves. The
+  minutes are estimates (`KINDS` in `app/modules/savings.py`); the owner changes them on the screen.
+  In the last days of a free trial, and after it ends, the yellow or red line at the top says the same.
 * **Settings (owner PIN)** — shop, prices, staff and PINs, printers and duplex profiles,
   scanner, watched folders, privacy (auto-delete 1–72 h, screen lock), backup/restore with the
   recovery code, licence, update packs, audit log.

@@ -603,7 +603,7 @@ class IdBatchScreen(QWidget):
         for c in todo:
             try:
                 job = C.new_job(self.ctx.db, self.ctx.staff_id)
-                C.add_item(self.ctx.db, job, "id_copy", c.copies, f"ID card copy × {c.copies} ({c.label})")
+                C.add_item(self.ctx.db, job, "id_copy", c.copies, f"ID card copy × {c.copies} ({c.label})", source="batch")
                 c.job_id = job
                 self.ctx.set_job(job)
                 pdf = self._render(c)
