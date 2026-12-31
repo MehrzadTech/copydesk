@@ -279,6 +279,7 @@ class MainWindow(QMainWindow):
         ctx.phone_batch.connect(self._phone_batch)
         ctx.language_changed.connect(self._restart_for_language)
         ctx.cloud_done.connect(lambda _: (self._brand(), self._stock_check()))
+        ctx.start_page_meter()
         QTimer.singleShot(60_000, self._check_update)
         self.update_timer = QTimer(self)
         self.update_timer.timeout.connect(self._check_update)
