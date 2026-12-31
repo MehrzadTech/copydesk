@@ -94,6 +94,11 @@ function nowIso() {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+/** When a shop day begins, as a stored UTC time: midnight in Karachi is 19:00 UTC the evening before. */
+function dayStart(day) {
+  return new Date(day + "T00:00:00+05:00").toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 function todayIso() {
   // Shops are in Pakistan (UTC+5); the shop day follows Karachi time.
   return new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
@@ -900,7 +905,7 @@ async function ownerSnapshot(env, request, shopId, url) {
     udhaar_total: last ? last.udhaar_total : 0, closed: false, counted: null,
   };
   const cmds = (await db.prepare("SELECT id, pc, payload, created_at, done_at, ok, result FROM shop_commands WHERE shop_id = ? AND created_at >= ? ORDER BY id DESC LIMIT 100")
-    .bind(shop.id, day).all()).results;
+    .bind(shop.id, dayStart(day)).all()).results;
   const l = lic.results[0];
   const devs = devices.results.map((d) => ({ id: d.id, kind: d.kind, name: d.name, last_seen: d.last_seen }));
   for (const o of owners.results) devs.push({ id: o.id, kind: "owner", name: o.device_name || "Owner phone", last_seen: o.last_used_at });
