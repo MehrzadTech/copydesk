@@ -43,7 +43,8 @@ PALETTES = {
     "red": Palette("Red", "#A81F1F", "#D08A1E", "#FFF8F4"),
     "black": Palette("Black", "#1C1C1E", "#8C7440", "#FFFFFF"),
 }
-_ROLES = {   # role: (Latin font, Urdu font); names and headings are bold in Urdu
+# Never ask for bold Nastaliq: its bold file calls itself regular, so Qt smears the letters instead.
+_ROLES = {   # role: (Latin font, Urdu font)
     "name": ("Great Vibes", "Noto Nastaliq Urdu"),
     "head": ("Crimson Text SemiBold", "Noto Nastaliq Urdu"),
     "body": ("Crimson Text", "Noto Nastaliq Urdu"),
@@ -70,7 +71,6 @@ def _font(role: str, size: float, urdu: bool) -> QFont:
     latin, nast = _ROLES[role]
     f = QFont()
     f.setFamilies([nast, "Crimson Text"] if urdu else [latin, "Noto Nastaliq Urdu"])
-    f.setBold(urdu and role in ("name", "head", "title"))
     f.setPixelSize(max(1, round(size * U)))
     f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     return f

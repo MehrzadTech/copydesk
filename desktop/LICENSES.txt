@@ -19,7 +19,8 @@ Third-party software included in the installed app
 - watchdog — Apache 2.0
 - pywin32 — PSF
 - Noto Nastaliq Urdu and Noto Naskh Arabic fonts — SIL Open Font License 1.1
-  (see assets/fonts/NOTO-FONTS-LICENSE.txt)
+  (see assets/fonts/NOTO-FONTS-LICENSE.txt). Noto Nastaliq Urdu is changed: how letters are tied
+  together is stored by position only (installer/fix_urdu_font.py), so words are not broken in Qt.
 - Great Vibes, Crimson Text and Poppins fonts (wedding and visiting cards) — SIL Open Font License 1.1
   (see assets/fonts/CARD-FONTS-LICENSE.txt)
 - Lucide icons (app/ui/icons.py): full notice below
