@@ -112,6 +112,7 @@ DEFAULT_PRICES = [
     ("urdu_typing", "Urdu composing", "اردو کمپوزنگ", "page", 300, None, None),
     ("form_print", "Online form / result printout", "فارم پرنٹ", "page", 40, None, None),
     ("lamination", "Lamination", "لیمینیشن", "page", 50, None, None),
+    ("card_design", "Wedding / visiting card design", "شادی یا وزٹنگ کارڈ ڈیزائن", "job", 300, None, None),
     ("binding", "Binding", "بائنڈنگ", "job", 80, None, None),
 ]
 
@@ -138,6 +139,13 @@ class ShopDB(_Base):
                          ("order_note", "TEXT NOT NULL DEFAULT ''")):
             if col not in cols:
                 self.exec(f"ALTER TABLE job ADD COLUMN {col} {ddl}")
+        if not self.get("rates_cards") and self.one("SELECT 1 FROM shop WHERE id=1") \
+                and self.val("SELECT COUNT(*) FROM price_item", (), 0):   # a service newer than this shop's rates
+            code, en, ur, unit, price, _, _ = next(r for r in DEFAULT_PRICES if r[0] == "card_design")
+            price = round_to(price * AREA_FACTOR.get(self.shop()["area_type"], 1.0), 5)
+            self.exec("INSERT OR IGNORE INTO price_item(service_code,label_en,label_ur,unit,unit_price) VALUES(?,?,?,?,?)",
+                      (code, en, ur, unit, price))
+            self.set("rates_cards", 1)
         if self.get("rates_v6") or not self.one("SELECT 1 FROM shop WHERE id=1"):
             return
         from ..modules import rates  # noqa: PLC0415

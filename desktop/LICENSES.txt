@@ -20,6 +20,8 @@ Third-party software included in the installed app
 - pywin32 — PSF
 - Noto Nastaliq Urdu and Noto Naskh Arabic fonts — SIL Open Font License 1.1
   (see assets/fonts/NOTO-FONTS-LICENSE.txt)
+- Great Vibes, Crimson Text and Poppins fonts (wedding and visiting cards) — SIL Open Font License 1.1
+  (see assets/fonts/CARD-FONTS-LICENSE.txt)
 - Lucide icons (app/ui/icons.py): full notice below
 
 ISC License

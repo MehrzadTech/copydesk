@@ -103,6 +103,8 @@ def purge_due(db: ShopDB, now: datetime | None = None, root: Path | None = None)
                     _shred(f)
             except OSError:
                 pass
+    from ..modules.cards import cards  # noqa: PLC0415
+    cards.recent(db, now)   # wedding and visiting cards kept for corrections go after the same hours
     # Remove empty folders.
     for d in sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
         try:
