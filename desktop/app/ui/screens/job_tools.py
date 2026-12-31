@@ -20,7 +20,6 @@ from ...modules import job_checklist as J
 from ...modules import rates
 from ...modules.bills import counter as C
 from ...modules.forms.render_qt import pick_font
-from ...sync import content as CT
 from .. import theme as T
 from ..capture import qr_pixmap
 from ..dialogs import PrintOptions
@@ -175,8 +174,7 @@ class ChecklistsScreen(_Page):
 
     def _load(self, key: str = ""):
         key = key or (self.now.key if self.now else "")
-        ads = [a for a in CT.live(CT.cached(self.ctx.db)["jobs"]) if a.get("kind") in J.AD_KINDS]
-        self.lists = [*J.own(self.ctx.db, self.ctx.catalog), *(J.for_ad(self.ctx.db, self.ctx.catalog, a) for a in ads)]
+        self.lists = [*J.own(self.ctx.db, self.ctx.catalog), *(J.for_ad(self.ctx.db, self.ctx.catalog, a) for a in J.adverts(self.ctx.db))]
         if self.want:
             self.q.clear()
         self._fill(key=key)

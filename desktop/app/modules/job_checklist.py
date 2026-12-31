@@ -15,6 +15,7 @@ from .. import i18n
 from ..storage.db import now_iso
 from ..storage.hub_seed import APPLY, INTERVIEW, TEST
 from ..storage.hub_seed import item as hub_item  # noqa: F401  (a new row in the editor)
+from ..sync import content as CT
 
 WHEN = [APPLY, TEST, INTERVIEW]
 FEES = {"psid": "Online with a PSID", "challan": "Bank challan", "wallet": "Easypaisa or JazzCash", "free": "No fee",
@@ -45,6 +46,14 @@ class Checklist:
     verified_on: str = ""
     ad_url: str = ""
     edited: bool = False           # the shop changed the items
+
+
+def adverts(db) -> list[dict]:
+    """Open jobs, admissions and scholarships kept on this PC: from CopyDesk, and read from the commissions' own pages."""
+    jobs = list(CT.cached(db)["jobs"])
+    for snapshot in (db.get("recruitment_sources_v1") or {}).values():
+        jobs += snapshot.get("jobs", [])
+    return [j for j in CT.live(jobs) if j.get("kind") in AD_KINDS]
 
 
 def bodies(catalog) -> list[str]:

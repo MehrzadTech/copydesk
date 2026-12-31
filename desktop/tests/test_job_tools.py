@@ -59,6 +59,14 @@ def test_links_are_https_and_marked(catalog):
     assert [r["label"] for r in J.links(catalog, "nadra", H.ID)] and not J.links(catalog, "nadra", H.STUDY)
 
 
+def test_adverts_from_the_commissions_own_pages_count_too(db, catalog):
+    db.set("recruitment_sources_v1", {"SPSC": {"jobs": [
+        {"id": "officialab", "kind": "job", "title": "Advertisement 10/26", "department": "Sindh Public Service Commission"},
+        {"id": "x", "kind": "form", "title": "Preference form"}, {"id": "y", "kind": "job", "title": "Old", "last_date": "2020-01-01"}]}})
+    ads = J.adverts(db)
+    assert [a["id"] for a in ads] == ["officialab"] and J.for_ad(db, catalog, ads[0]).body == "SPSC"
+
+
 def test_older_catalogue_gets_the_new_rows_once(home):
     from app.storage.db import CatalogDB
     c = CatalogDB(home / "old.db")
