@@ -109,6 +109,20 @@ class PrintInboxScreen(QWidget):
             f += FW.removable_drives()
         return f
 
+    def receive(self, path: Path):
+        self.opened[str(path)] = time.time()
+        self.files = []
+        self.rescan()
+        # Start with only this form selected, never the last customer's files.
+        with QSignalBlocker(self.table):
+            for r, candidate, _, _ in self._rows(only_checked=False):
+                match = candidate == path
+                self.table.item(r, 0).setCheckState(Qt.CheckState.Checked if match else Qt.CheckState.Unchecked)
+                if match:
+                    self.table.setCurrentCell(r, 2)
+        self._totals()
+        self._show_soon()
+
     def open_files(self):
         """Open any PDF, picture or Office file on this PC (for example one saved from WhatsApp)."""
         exts = " ".join("*" + e for e in sorted(FW.PRINTABLE))

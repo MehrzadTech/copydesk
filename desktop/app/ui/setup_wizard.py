@@ -180,7 +180,7 @@ class SetupWizard(QDialog):
         return w
 
     def _p_staff(self):
-        w, lay = self._wrap("Owner and staff", "The owner PIN opens settings, prices, cash close and ledger edits.")
+        w, lay = self._wrap("Owner and staff", "Without a PIN, anyone can sign in as that person, including the owner.")
         c, cl = T.card(title="Owner")
         f = QFormLayout()
         self.owner, self.pin1, self.pin2 = QLineEdit(), QLineEdit(), QLineEdit()
@@ -188,7 +188,9 @@ class SetupWizard(QDialog):
             p.setEchoMode(QLineEdit.EchoMode.Password)
             p.setMaxLength(6)
         f.addRow("Owner name", self.owner)
-        f.addRow("PIN (4–6 digits)", self.pin1)
+        self.pin1.setPlaceholderText("4–6 digits")
+        self.pin2.setPlaceholderText("Repeat only if you set a PIN")
+        f.addRow("PIN (optional)", self.pin1)
         f.addRow("PIN again", self.pin2)
         cl.addLayout(f)
         lay.addWidget(c)
@@ -198,7 +200,8 @@ class SetupWizard(QDialog):
         self.op_pin.setEchoMode(QLineEdit.EchoMode.Password)
         self.op_pin.setMaxLength(6)
         f2.addRow("Operator name", self.op_name)
-        f2.addRow("Operator PIN", self.op_pin)
+        self.op_pin.setPlaceholderText("4–6 digits")
+        f2.addRow("Operator PIN (optional)", self.op_pin)
         cl2.addLayout(f2)
         self.ops = QListWidget()
         self.ops.setMaximumHeight(80)
@@ -267,9 +270,9 @@ class SetupWizard(QDialog):
                 self.act_state.setText(f"Cannot read that file: {e}")
 
     def _add_op(self):
-        n, p = self.op_name.text().strip(), self.op_pin.text().strip()
+        n, p = self.op_name.text().strip(), self.op_pin.text()
         if not n or not valid_pin_format(p):
-            self.err.setText("Operator needs a name and a 4–6 digit PIN.")
+            self.err.setText("Enter the operator name. Leave the PIN blank or enter 4–6 digits.")
             return
         self._ops.append((n, p))
         self.ops.addItem(n)
@@ -310,7 +313,7 @@ class SetupWizard(QDialog):
                 self.err.setText("Type the owner's name.")
                 return
             if self.pin1.text() != self.pin2.text() or not valid_pin_format(self.pin1.text()):
-                self.err.setText("Owner PIN must be 4 to 6 digits and both boxes must match.")
+                self.err.setText("Leave both PIN boxes blank or enter the same 4–6 digits twice.")
                 return
         if i < len(STEPS) - 1:
             self._go(i + 1)

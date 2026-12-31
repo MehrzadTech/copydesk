@@ -239,9 +239,11 @@ class SettingsScreen(QWidget):
         return w
 
     def _ask_pin(self, who: str) -> str | None:
-        pin, ok = QInputDialog.getText(self, "PIN", f"New PIN for {who} (4 to 6 digits)", QLineEdit.EchoMode.Password)
+        pin, ok = QInputDialog.getText(self, "PIN", f"PIN for {who} (optional, 4–6 digits)\nLeave blank for no PIN.", QLineEdit.EchoMode.Password)
         if not ok:
             return None
+        if not pin:
+            return "" if T.ask(self, "Anyone can sign in as this person. Continue without a PIN?") else None
         pin2, ok = QInputDialog.getText(self, "PIN", "Type the PIN again", QLineEdit.EchoMode.Password)
         if not ok or pin != pin2:
             T.warn(self, "The two PINs do not match.")
@@ -255,7 +257,7 @@ class SettingsScreen(QWidget):
         name, ok = QInputDialog.getText(self, "Add staff", "Name")
         if ok and name.strip():
             pin = self._ask_pin(name)
-            if pin:
+            if pin is not None:
                 self.ctx.db.add_staff(name.strip(), role, pin)
                 self._audit(f"staff added: {name} ({role})")
                 self.refresh()
@@ -268,7 +270,7 @@ class SettingsScreen(QWidget):
         sid = self._sel_staff()
         if sid:
             pin = self._ask_pin("this person")
-            if pin:
+            if pin is not None:
                 self.ctx.db.set_pin(sid, pin)
                 self._audit(f"PIN changed for staff {sid}")
                 T.info(self, "PIN changed.")

@@ -268,7 +268,7 @@ def test_job_form_downloads_and_shows(window, qapp, tmp_path, monkeypatch):
     scr = window.screens["jobs"]
     window.go("jobs")
     it = QListWidgetItem("Form")
-    it.setData(Qt.ItemDataRole.UserRole, {"name": "form.pdf", "size": 5000})
+    it.setData(Qt.ItemDataRole.UserRole, {"name": "form.pdf"})
     scr.files.addItem(it)
     scr.files.setCurrentRow(0)
     assert _until(qapp, lambda: scr.preview.src is not None)
