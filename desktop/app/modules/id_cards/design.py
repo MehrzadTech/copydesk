@@ -20,7 +20,7 @@ from ..cnic_copy.detect import load_image
 from ..cnic_copy.layout import Placement, mirror_for_back
 from ..passport_photo import photo as P
 from ..pvc_copy import pvc
-from . import guard, nastaliq
+from . import guard
 from .roster import Person
 
 U = 20                      # drawing units in a millimetre
@@ -209,6 +209,8 @@ def _font(text: str, mm: float, bold: bool) -> QFont:
     f = QFont(next((n for n in names if n in _families()), names[-1]))
     f.setPixelSize(max(1, round(mm * U * (0.82 if _script(text) == "ur" else 1.0))))
     f.setBold(bold)
+    if _script(text) == "ur":
+        f.setWordSpacing(0.2 * f.pixelSize())
     f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     return f
 
@@ -239,8 +241,6 @@ def _put(p: QPainter, box: QRectF, text: str, mm: float, colour, bold: bool = Fa
         return True
     r = QRectF(box.x() * U, box.y() * U, box.width() * U, box.height() * U)
     size, least, fits = mm, max(1.25, mm * 0.55), False
-    if _script(text) == "ur" and nastaliq.usable():
-        return _put_urdu(p, r, text, size, least, QColor(colour), bold, align, lines, middle)
     rtl = _script(text) != "en"
     while True:
         f = _font(text, size, bold)
@@ -265,26 +265,6 @@ def _put(p: QPainter, box: QRectF, text: str, mm: float, colour, bold: bool = Fa
         ln.draw(p, QPointF(want - (ln.naturalTextRect().x() - ln.position().x()) - ln.position().x(), y))
     p.restore()
     return fits
-
-
-def _put_urdu(p: QPainter, r: QRectF, text: str, size: float, least: float, colour: QColor, bold: bool, align: str, lines: int,
-              middle: bool) -> bool:
-    def at(words: str, mm: float) -> tuple[nastaliq.Text, bool]:
-        t = nastaliq.Text(words, mm * U * 0.86, bold, r.width(), _font("0", mm, bold))
-        return t, t.fits and len(t.lines) <= lines and t.height <= max(r.height() * 1.15, t.high)
-    t, fits = at(text, size)
-    while not fits and size > least:
-        size = max(least, size * 0.94)
-        t, fits = at(text, size)
-    whole, words = fits, text.split()
-    while not fits and len(words) > 1:   # leave out the last words
-        words.pop()
-        t, fits = at(" ".join(words), size)
-    p.save()
-    p.setClipRect(r.adjusted(-U, -U, U, U), Qt.ClipOperation.IntersectClip)
-    t.draw(p, r.x(), r.y() + ((r.height() - t.height) / 2 if middle else 0), align, colour)
-    p.restore()
-    return whole
 
 
 # ---------------------------------------------------------------- one card

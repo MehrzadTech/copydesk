@@ -177,19 +177,11 @@ def test_long_names_shrink_and_only_absurd_ones_are_cut(D):
         assert D.cut_short(d, person(name="A" * 90)) == ["A" * 90]
 
 
-def test_urdu_letters_sit_on_the_line_and_numbers_read_left_to_right(D):
-    from PySide6.QtGui import QFont
-    from app.modules.id_cards import nastaliq as N
-    assert N.usable()
-    for word in ("عبد", "محمد"):   # Qt alone puts the first letter far below the line
-        path, wide = N._word(False, word)
-        assert path.boundingRect().bottom() < 300 and wide > 0
-    assert N.Text._order("گلی نمبر 5 Block A جیکب آباد".split()) == ["گلی", "نمبر", "A", "Block", "5", "جیکب", "آباد"]
-    t = N.Text("سن رائز پبلک ہائی اسکول", 60, True, 260, QFont("Arial"))
-    assert len(t.lines) > 1 and t.fits and sum(t.lines, []) == "سن رائز پبلک ہائی اسکول".split()
-    d = D.Design(org="سن رائز پبلک ہائی اسکول جیکب آباد", lang="ur")
-    assert D.cut_short(d, person(name="سیدہ فاطمۃ الزہرا رضوی", father="سید غلام مصطفیٰ شاہ")) == []
-    assert D.cut_short(d, person(name="محمد " * 40)) != []
+def test_urdu_names_fit(D):
+    for style in D.STYLES:
+        d = D.Design(org="سن رائز پبلک ہائی اسکول جیکب آباد", lang="ur", style=style)
+        assert D.cut_short(d, person(name="سیدہ فاطمۃ الزہرا رضوی", father="سید غلام مصطفیٰ شاہ")) == [], style
+        assert D.cut_short(d, person(name="محمد " * 40)) != []
 
 
 @pytest.mark.parametrize("style, layout, back, per", [
