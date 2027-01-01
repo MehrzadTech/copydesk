@@ -40,18 +40,63 @@ def test_job_folder_keep_and_delete(db, tmp_path):
     ws.register_file(db, j, f, "id_scan", 1)
     rows = archive.files(db, j)
     assert len(rows) == 1 and rows[0]["delete_after"] and "Jobs" in rows[0]["path"]
-    archive.keep(db, j, True)
-    assert archive.files(db, j)[0]["delete_after"] is None
-    from datetime import date, timedelta
-    assert archive.purge_due(db, date.today() + timedelta(days=400)) == 0      # kept
-    archive.keep(db, j, False)
-    assert archive.purge_due(db, date.today() + timedelta(days=31)) == 1      # ID copy after 30 days
+    from datetime import datetime, timedelta
+    now = datetime.now()
+    archive.keep(db, j, True)                                                 # Keep files never covers ID copies
+    assert archive.purge_due(db, now + timedelta(hours=23)) == 0
+    assert archive.purge_due(db, now + timedelta(hours=25)) == 1 and archive.files(db, j) == []
     j2 = C.new_job(db, 1)
     g = tmp_path / "letter.pdf"
     g.write_bytes(b"%PDF")
     ws.register_file(db, j2, g, "pdf", 1)
     assert archive.files(db, j2)[0]["delete_after"] is None                   # other files: kept until deleted
+    assert archive.purge_due(db, now + timedelta(days=400)) == 0
     assert archive.delete_now(db, j2) == 1 and archive.files(db, j2) == []
+
+
+def _registered(db, tmp_path, job, name, kind):
+    from app.storage import workspace as ws
+    f = tmp_path / name
+    f.write_bytes(b"x")
+    ws.register_file(db, job, f, kind, 1)
+    return next(Path(r["path"]) for r in archive.files(db, job) if Path(r["path"]).stem.startswith(f.stem))
+
+
+def test_id_copies_saved_before_the_token_line_and_from_id_batch(db, tmp_path):
+    from datetime import datetime, timedelta
+    db.set(shopfiles.K_ROOT, str(tmp_path / "shop"))
+    later = datetime.now() + timedelta(hours=25)
+    j = C.new_job(db, 1)
+    scan = _registered(db, tmp_path, j, "scan-1.pdf", "pdf")                  # saved first, ID copy line added after
+    C.add_item(db, j, "id_copy", 1)
+    batch = _registered(db, tmp_path, C.new_job(db, 1), "customer 1.pdf", "id_scan")
+    kept = C.new_job(db, 1)
+    C.add_item(db, kept, "id_copy", 1)
+    letter = _registered(db, tmp_path, kept, "letter.pdf", "pdf")
+    card = _registered(db, tmp_path, kept, "id-copy-101010.pdf", "pdf")
+    archive.keep(db, kept, True)
+    archive.purge_due(db)
+    assert scan.exists() and batch.exists() and card.exists()
+    archive.purge_due(db, later)
+    assert not scan.exists() and not batch.exists() and not card.exists()
+    assert letter.exists()                                                    # kept by the shop, not from the ID copy screen
+
+
+def test_older_id_copies_go_within_the_window_after_the_update(db, tmp_path):
+    from datetime import datetime, timedelta
+    db.set(shopfiles.K_ROOT, str(tmp_path / "shop"))
+    now = datetime.now()
+    j = C.new_job(db, 1)
+    card = _registered(db, tmp_path, j, "id-front.jpg", "id_scan")
+    photo = _registered(db, tmp_path, j, "photo.jpg", "photo")
+    db.exec("UPDATE job SET keep=1 WHERE id=?", (j,))
+    db.exec("UPDATE archive_file SET delete_after=NULL, created_at='2026-01-01 10:00:00'")   # as 0.6 left them
+    assert archive.purge_due(db, now) == 0 and card.exists()                  # the shop is told first
+    assert db.get(archive.K_ID_NOTICE) == 1
+    archive.keep(db, j, True)
+    assert archive.purge_due(db, now + timedelta(hours=23)) == 0
+    assert archive.purge_due(db, now + timedelta(hours=25)) == 1
+    assert not card.exists() and photo.exists()
 
 
 def test_templates_fill_and_my_copy(db, tmp_path):

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QDialog, QSlider
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QStackedWidget,
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from .. import config, i18n
@@ -426,7 +426,20 @@ class MainWindow(QMainWindow):
         from .screens.shop_tools import K_EXPENSES  # noqa: PLC0415
         self.home.tiles["expenses"].setVisible(bool(self.ctx.db.get(K_EXPENSES)) and R.is_main_pc(self.ctx.db) and self.ctx.is_owner)
 
+    def _id_copies_notice(self):
+        """Told once after the update, before the older ID copies go."""
+        from ..storage import archive  # noqa: PLC0415
+        if not self.ctx.db.get(archive.K_ID_NOTICE):
+            return
+        self.ctx.db.set(archive.K_ID_NOTICE, 0)
+        self.id_notice = QMessageBox(QMessageBox.Icon.Information, "CopyDesk", i18n.tr(
+            "CopyDesk now deletes ID card copies on time, as its privacy policy says, even for jobs marked Keep "
+            "files. The older ID card copies on this PC will be deleted within the hours set in Settings > Privacy (24 unless you "
+            "changed it). Other files are not affected."), parent=self)
+        self.id_notice.open()
+
     def _after_signin(self):
+        self._id_copies_notice()
         self.refresh_nav()
         self.home.who.setText(f"{self.ctx.staff['name']} · {self.ctx.staff['role']}")
         self._brand()
@@ -546,6 +559,8 @@ class MainWindow(QMainWindow):
             ws.purge_due(self.ctx.db)
             from ..storage import archive  # noqa: PLC0415
             archive.purge_due(self.ctx.db)
+            from ..modules import customer_profiles  # noqa: PLC0415
+            customer_profiles.purge_old(self.ctx.db)
         except Exception:  # noqa: BLE001  (a locked file is retried on the next run)
             pass
 

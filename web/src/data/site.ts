@@ -26,7 +26,7 @@ export const site = {
   pilotShops: 20,
   pilotCities: ['Karachi', 'Jacobabad'],
   launch: 'May 2027',
-  lastUpdated: '26 December 2026',
+  lastUpdated: '28 December 2026',
 
   // CopyDesk cloud (backend/) and the Google sign-in Web client id it accepts.
   api: 'https://copydesk-api.mehrzad.pk',

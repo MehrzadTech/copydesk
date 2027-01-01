@@ -162,9 +162,11 @@ builds; PyInstaller is used here because it is simpler to get working first.
 
 ## 6. Privacy rules in the code
 
-Scans and PDFs live only in the job workspace and are deleted 24 hours after the job (owner
-can choose 1–72 hours, never off); no CNIC number field, no OCR of ID numbers, no search by
-ID; consent line on every ticket; owner PIN and audit entry for exports; screen locks when
+ID card copies are deleted 24 hours after they are made (owner can choose 1–72 hours, never off),
+both the working copy and the one in the dated job folder, even when the job is marked Keep files.
+Working copies of other scans and PDFs go on the same timer; their job folder copies stay until
+deleted or for the days set in Settings. No OCR of ID numbers; a CNIC number is stored only in the
+optional customer forms service, with the customer's consent, and goes after 90 days unused; consent line on every ticket; owner PIN and audit entry for exports; screen locks when
 idle; backups never contain ID images.
 
 ## 7. Known limits

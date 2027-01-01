@@ -196,8 +196,8 @@ CREATE TABLE IF NOT EXISTS customer_profile (
     last_used TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
--- Daily job folders on the shop's drive (a CopyDesk folder on D: or the Desktop, one folder per day). ID copies go after id_keep_days
--- (default 30) unless the job is kept for the customer; other files stay until deleted (or other_keep_days).
+-- Daily job folders on the shop's drive (a CopyDesk folder on D: or the Desktop, one folder per day). ID copies go after purge_hours
+-- (default 24, at most 72) even when the job is kept; other files stay until deleted (or other_keep_days).
 CREATE TABLE IF NOT EXISTS archive_file (
     id INTEGER PRIMARY KEY,
     job_id INTEGER REFERENCES job(id),

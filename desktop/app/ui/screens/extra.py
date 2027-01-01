@@ -722,7 +722,7 @@ class IdBatchScreen(QWidget):
                 c.job_id = job
                 self.ctx.set_job(job)
                 pdf = self._render(c)
-                self.ctx.register(pdf, "id_copy")
+                self.ctx.register(pdf, "id_scan")
                 mode = self._sides(self.ctx.db.printer_profile(printer))
                 if mode == "same_page" or c.back_img is None:
                     printers.print_pdf(pdf, printer, False, "none", 1)

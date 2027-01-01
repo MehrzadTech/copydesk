@@ -130,7 +130,7 @@ class CustomersScreen(QWidget):
         if not jid:
             return
         for f in archive.files(self.ctx.db, jid):
-            _row(self.files, [Path(f["path"]).name, "kept" if not f["delete_after"] else f["delete_after"]], f["path"])
+            _row(self.files, [Path(f["path"]).name, "kept" if not f["delete_after"] else f["delete_after"][:16]], f["path"])
         if self.files.rowCount():
             self.files.selectRow(0)
 
@@ -190,7 +190,7 @@ class CustomersScreen(QWidget):
             return
         on = not bool(self.ctx.db.val("SELECT keep FROM job WHERE id=?", (jid,), 0))
         archive.keep(self.ctx.db, jid, on)
-        T.info(self, "Kept for the customer." if on else "Back to the shop's normal rule.")
+        T.info(self, "Kept for the customer. ID card copies are still deleted on time." if on else "Back to the shop's normal rule.")
         self._jobs()
 
     def _delete(self):

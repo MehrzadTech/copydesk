@@ -2,7 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { site } from '../data/site';
 ---
-<Base title="Privacy policy" description="How CopyDesk handles customer ID images, shop data and this website. Scans stay on the shop PC and are deleted within 24 hours.">
+<Base title="Privacy policy" description="How CopyDesk handles customer ID images, shop data and this website. Scans stay on the shop PC and ID card copies are deleted within 24 hours.">
   <section class="section alt">
     <div class="wrap">
       <span class="eyebrow">Privacy</span>
@@ -17,8 +17,8 @@ import { site } from '../data/site';
       <h2>In short</h2>
       <ul class="ticks">
         <li>Customer CNIC images, scans and photos stay on the shop’s own PC. CopyDesk never uploads them.</li>
-        <li>They are deleted automatically 24 hours after each job.</li>
-        <li>CopyDesk has no field for CNIC numbers and does not read ID numbers from images.</li>
+        <li>ID card copies are deleted automatically within 24 hours, or up to 72 hours if the shop chooses.</li>
+        <li>CopyDesk does not read ID numbers from images. A shop can save a CNIC number only in the optional customer forms service, and only if the customer agrees.</li>
         <li>This website uses no cookies, no analytics and no advertising trackers.</li>
       </ul>
 
@@ -26,14 +26,16 @@ import { site } from '../data/site';
       <p>CopyDesk is made by {site.company}, Pakistan. In this policy, “we” means {site.company}, “the shop” means a photostate or computer shop that uses CopyDesk, and “customer” means a person who brings documents to the shop.</p>
 
       <h2>Customer ID images and documents</h2>
-      <p>When a shop makes a CNIC copy, passport photo, scan or PDF, the images are kept in a job folder on the shop PC.</p>
+      <p>When a shop makes a CNIC copy, passport photo, scan or PDF, the files are kept in job folders on the shop PC.</p>
       <ul>
-        <li><strong>Automatic deletion.</strong> Job files are deleted 24 hours after each job. The shop owner can shorten this time, but cannot switch deletion off or extend it beyond 72 hours. Staff can also delete a job’s files at once from the job ticket.</li>
+        <li><strong>Automatic deletion of ID card copies.</strong> Copies made with the ID copy and ID batch screens are deleted 24 hours after they are made. The shop owner can set this from 1 to 72 hours, but cannot switch it off, and marking a job “Keep files” does not stop it. If the PC is off or CopyDesk is closed at that time, they are deleted the next time CopyDesk runs.</li>
+        <li><strong>Other job files.</strong> CopyDesk’s working copies of photos, scans, forms and PDFs are deleted on the same timer. The shop can also keep a copy of these files in a dated job folder on its own PC for reprints, until it deletes them or for a number of days it sets. A card scanned with another screen, such as Scan to PDF, counts as one of these files unless its token also has an ID copy and the job is not marked “Keep files”.</li>
+        <li><strong>Delete on request.</strong> Staff can delete a job’s files at once from the job ticket when the customer asks.</li>
         <li><strong>Never uploaded.</strong> ID images, scans, photos and form contents are never sent to our servers, are never included in backups and are never part of update packs.</li>
-        <li><strong>No ID database.</strong> There is no CNIC number field, no reading of ID numbers from images and no search by ID number.</li>
+        <li><strong>CNIC numbers.</strong> CopyDesk does not read ID numbers from images. The optional customer forms service, which is off until the shop owner switches it on, can save a customer’s details, including name, mobile number, address and CNIC number, to fill their next form faster. The shop must first confirm that the customer agrees. Staff can search these saved details by name, mobile or CNIC number. They stay on that PC and in the shop’s own encrypted backups, are never sent to us, and are deleted from the PC after 90 days without use, or at once when the customer asks.</li>
         <li><strong>Purpose stamp.</strong> The shop can print “For [purpose] only, [date]” across ID copies, in line with NADRA’s advice on misuse of copies.</li>
         <li><strong>Audit log.</strong> Every print, export and share of an ID file is written to a log on the shop PC that the owner can review.</li>
-        <li><strong>Consent line.</strong> Job tickets state what was copied and that soft copies are deleted within 24 hours.</li>
+        <li><strong>Consent line.</strong> Job tickets state what was copied and how soon ID card copies are deleted.</li>
       </ul>
 
       <h2>The Android app</h2>
@@ -41,7 +43,7 @@ import { site } from '../data/site';
       <p>In owner mode, the owner sees the shop’s daily totals. See “Shop data” below.</p>
 
       <h2>Shop data</h2>
-      <p>The shop’s ledger (tokens, prices, payments and udhaar balances) is kept on the shop PC. Customer records hold only a display name and an optional phone number, for regular customers, schools and offices. Walk-in jobs need no customer details at all. Ledger backups made by CopyDesk are encrypted.</p>
+      <p>The shop’s ledger (tokens, prices, payments and udhaar balances) is kept on the shop PC. Customer records in the ledger hold only a display name and an optional phone number, for regular customers, schools and offices. Walk-in jobs need no customer details at all. Ledger backups made by CopyDesk are encrypted.</p>
       <p>When the shop PC is online, it sends us only:</p>
       <ul>
         <li>the licence ID, a one-way hashed hardware ID and the app version, to activate and check the licence and to deliver signed updates; and</li>
@@ -65,7 +67,7 @@ import { site } from '../data/site';
       <p>Licence and account records are kept while the shop holds a licence and for up to 2 years after it ends, unless the law requires longer. A shop owner can ask us to delete their account at any time.</p>
 
       <h2>Your choices</h2>
-      <p>Shop owners can ask to see, correct or delete their account data. Customers whose documents were handled by a shop should contact that shop first; because ID images are deleted within 24 hours and never reach us, we hold no copies of them.</p>
+      <p>Shop owners can ask to see, correct or delete their account data. Customers whose documents were handled by a shop should contact that shop first; because ID images never reach us, we hold no copies of them.</p>
 
       <h2>Law</h2>
       <p>Pakistan’s Personal Data Protection Bill has not yet been enacted. CopyDesk follows the rules above as if such a law were already in force.</p>
