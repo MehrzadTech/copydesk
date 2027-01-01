@@ -170,6 +170,8 @@ class ChecklistsScreen(_Page):
     def showEvent(self, e):
         _set_language(self.lang, self.ctx.db)
         self._load(self.want)
+        if self.want and self.now is None:
+            self.title.setText("Advert unavailable. Select a checklist from the list.")
         self.want = ""
         super().showEvent(e)
 
@@ -199,7 +201,7 @@ class ChecklistsScreen(_Page):
             self.ads.addItem(it)
             if c.key == key:
                 self.ads.setCurrentItem(it)
-        if self.ads.currentRow() < 0 and self.ads.count():
+        if self.ads.currentRow() < 0 and self.ads.count() and not self.want:
             self.ads.setCurrentRow(0)
         self.ads.blockSignals(False)
         self._pick()

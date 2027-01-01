@@ -72,7 +72,10 @@ def issuer(tmp_path):
 @pytest.fixture(scope="session")
 def qapp():
     from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
+    from app.ui import theme
+    app = QApplication.instance() or QApplication([])
+    theme.load_fonts()  # match desktop startup even on machines with no system fonts
+    return app
 
 
 @pytest.fixture(autouse=True)

@@ -147,10 +147,16 @@ QTabBar::tab {{ padding: 7px 14px; }}
 
 
 def load_fonts() -> None:
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if getattr(app, "_copydesk_fonts_loaded", False):
+        return
     d = config.assets_dir() / "fonts"
     if d.exists():
         for f in d.glob("*.ttf"):
             QFontDatabase.addApplicationFont(str(f))
+        if app is not None:
+            app._copydesk_fonts_loaded = True
 
 
 def urdu_font(size: int = 15) -> QFont:

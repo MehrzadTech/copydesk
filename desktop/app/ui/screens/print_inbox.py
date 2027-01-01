@@ -17,7 +17,7 @@ from ...modules.bills import counter as C
 from ...modules import doc_presets as DP
 from .. import theme as T
 from ..responsive import WrapRow
-from ..dialogs import PrintOptions
+from ..dialogs import PrintOptions, print_two_sided
 from ..presets import PresetsDialog
 from ..preview import DocPreview
 
@@ -28,6 +28,7 @@ class PrintInboxScreen(QWidget):
         self.ctx, self.go = ctx, go
         self.files: list[FW.InboxFile] = []
         self.done: set[str] = set()
+        self.booklets: set[Path] = set()
         self.opened: dict[str, float] = {}   # files picked with Open files (not copied) → when
         self.bt_since: float | None = None   # Bluetooth receive window opened at
         root = QVBoxLayout(self)
@@ -109,7 +110,12 @@ class PrintInboxScreen(QWidget):
             f += FW.removable_drives()
         return f
 
-    def receive(self, path: Path):
+    def receive(self, path: Path, booklet: bool = False):
+        if booklet:
+            self.booklets.add(path)
+            # A preset could reflow the already imposed sheets. Keep the shop default in the DB.
+            with QSignalBlocker(self.preset):
+                self.preset.setCurrentIndex(0)
         self.opened[str(path)] = time.time()
         self.files = []
         self.rescan()
@@ -311,13 +317,26 @@ class PrintInboxScreen(QWidget):
             if preset:
                 dlg.copies.setValue(preset["copies"])
                 dlg.setWindowTitle("Print: " + preset["name"])
+            if any(path in self.booklets for _, path, _, _ in rows):
+                if preset or len(rows) != 1:
+                    T.warn(self, "Print one booklet at a time with no preset.")
+                    return
+                dlg.setWindowTitle("A4 booklet · short-edge duplex")
+                dlg.colour.setEnabled(False)  # set on the inbox row
             if not dlg.exec():
                 return
             o = dlg.opts
         errors = []
         for r, path, pages, colour in rows:
             try:
-                if print_ and preset:
+                if print_ and path in self.booklets:
+                    name = o["printer"]
+                    manual = o["duplex"] == "manual_flip" or not printers.can_duplex(name)
+                    if not print_two_sided(self, path, name, colour, "manual_short" if manual else "auto_short", o["copies"]):
+                        T.warn(self, "Booklet stopped. Check printed sides before billing.")
+                        continue
+                    self.ctx.db.audit("print", self.ctx.staff_id, f"booklet {path.name}")
+                elif print_ and preset:
                     printers.print_with_preset(path, preset, DP.header(self.ctx.db), o["printer"],
                                                config.workspace_dir() / "_convert", colour, o["copies"])
                 elif print_:

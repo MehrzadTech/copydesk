@@ -21,7 +21,7 @@ PAPER_MM = {"A4": (210.0, 297.0), "Legal": (215.9, 355.6)}
 FONT_PREF = {
     "ur": ["Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Urdu Typesetting", "Noto Naskh Arabic", "Arial"],
     "sd": ["Noto Naskh Arabic", "Noto Sans Arabic", "MB Lateefi", "Arial"],
-    "en": ["Calibri", "Arial", "Liberation Sans", "DejaVu Sans"],
+    "en": ["Calibri", "Arial", "Liberation Sans", "DejaVu Sans", "Poppins"],
 }
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 

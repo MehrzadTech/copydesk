@@ -62,9 +62,13 @@ def print_pdf(path: Path, printer: str | None = None, colour: bool = True, duple
     if not idx:
         return 0
     pr = _printer(printer, colour, duplex, copies, len(idx) * max(1, copies) if count is None else count)
-    first = doc.pagePointSize(idx[0])
-    pr.setPageSize(QPageSize(QSizeF(first.width(), first.height()), QPageSize.Unit.Point, "Doc"))
-    pr.setPageOrientation(QPageLayout.Orientation.Portrait)
+    def set_sheet(pt):
+        # Let the driver see landscape A4 rather than an unsupported wide custom paper.
+        wide = pt.width() > pt.height()
+        pr.setPageSize(QPageSize(pt.transposed() if wide else pt, QPageSize.Unit.Point, "Doc"))
+        pr.setPageOrientation(QPageLayout.Orientation.Landscape if wide else QPageLayout.Orientation.Portrait)
+
+    set_sheet(doc.pagePointSize(idx[0]))
     painter = QPainter()
     if not painter.begin(pr):
         raise PrintError("The printer did not start. Check it is on and not paused.")
@@ -74,7 +78,7 @@ def print_pdf(path: Path, printer: str | None = None, colour: bool = True, duple
             if k:
                 # Setting the size again makes Windows drivers start a new sheet, which breaks double-sided.
                 if pt != doc.pagePointSize(idx[k - 1]):
-                    pr.setPageSize(QPageSize(QSizeF(pt.width(), pt.height()), QPageSize.Unit.Point, "Doc"))
+                    set_sheet(pt)
                 pr.newPage()
             img = doc.render(i, QSize(int(pt.width() / 72 * dpi), int(pt.height() / 72 * dpi)))
             if not colour:
