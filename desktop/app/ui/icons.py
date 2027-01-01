@@ -44,6 +44,17 @@ SHAPES = {
         '<path d="M9 3h3" />'
         '<rect x="3" y="11" width="10" height="10" rx="1" />'
     ),
+    "checklists": (   # list-checks
+        '<path d="M13 5h8" />'
+        '<path d="M13 12h8" />'
+        '<path d="M13 19h8" />'
+        '<path d="m3 17 2 2 4-4" />'
+        '<path d="m3 7 2 2 4-4" />'
+    ),
+    "links": (   # link
+        '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />'
+        '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />'
+    ),
     "scan_pdf": (   # scan-text
         '<path d="M3 7V5a2 2 0 0 1 2-2h2" />'
         '<path d="M17 3h2a2 2 0 0 1 2 2v2" />'

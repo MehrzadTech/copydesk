@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .. import config
+from . import hub_seed
 from .schema import CATALOG_SCHEMA, SHOP_SCHEMA
 
 
@@ -314,12 +315,6 @@ SEED_BLOCKED = [
     ("layout", "mrz_band"),
 ]
 
-SEED_LINKS = [
-    ("BISP status (official)", "https://8171.bisp.gov.pk", "This check is free. Never pay an agent and never share a PIN or OTP."),
-    ("FPSC (official)", "https://www.fpsc.gov.pk", "Apply only on the official site; fees by PSID."),
-    ("Passport (official DGIP)", "https://onlinemrp.dgip.gov.pk", "Check photo rules on the official site."),
-]
-
 
 class CatalogDB(_Base):
     def __init__(self, path: Path | str | None = None, seed: bool = True):
@@ -328,6 +323,26 @@ class CatalogDB(_Base):
             self.conn.executescript(CATALOG_SCHEMA)
         if seed and not self.one("SELECT 1 FROM meta WHERE key='seeded'"):
             self.seed()
+        self.load_hub()
+
+    def load_hub(self) -> None:
+        """Checklists and official links: also on PCs whose catalogue is older than this version of the app."""
+        with self._lock:
+            have = {r[1] for r in self.conn.execute("PRAGMA table_info(official_link)")}
+            for col in ("category", "charge"):
+                if col not in have:
+                    self.conn.execute(f"ALTER TABLE official_link ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        if int(self.val("SELECT value FROM meta WHERE key='hub_version'", (), 0)) >= hub_seed.HUB_VERSION:
+            return
+        with self.tx():
+            self.conn.execute("DELETE FROM checklist")
+            self.conn.execute("DELETE FROM official_link")
+            for name, match, portal, fee, items, url, seen in hub_seed.CHECKLISTS:
+                self.conn.execute("INSERT INTO checklist(exam_or_portal,items_json,source_url,verified_on) VALUES(?,?,?,?)",
+                                  (name, json.dumps({"match": match, "portal": portal, "fee": fee, "items": items}, ensure_ascii=False), url, seen))
+            self.conn.executemany("INSERT INTO official_link(label,url,category,charge,free_service_note,verified_on) "
+                                  "VALUES(?,?,?,?,?,?)", hub_seed.LINKS)
+            self.conn.execute("INSERT OR REPLACE INTO meta VALUES('hub_version', ?)", (str(hub_seed.HUB_VERSION),))
 
     def seed(self, forms_dir: Path | None = None) -> None:
         with self.tx():
@@ -342,8 +357,6 @@ class CatalogDB(_Base):
                                   "background,sheet_layouts) VALUES(?,?,?,?,?,?,?)", row)
             for row in SEED_BLOCKED:
                 self.conn.execute("INSERT INTO blocked_pattern(kind,value) VALUES(?,?)", row)
-            for row in SEED_LINKS:
-                self.conn.execute("INSERT INTO official_link(label,url,free_service_note) VALUES(?,?,?)", row)
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES('seeded', ?)", (now_iso(),))
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES('pack_version', 'builtin-0.1')")
         self.load_forms(forms_dir or (config.shared_dir() / "print-templates" / "forms"))

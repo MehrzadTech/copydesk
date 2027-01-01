@@ -12,7 +12,7 @@ from .responsive import AutoGrid, WrapRow
 SECTIONS = [
     ("Copies, photos and scans", "#2447A8", "#E6EEFF",
      ("counter", "id_copy", "passport", "scan_pdf", "print_inbox", "pvc", "id_batch", "portal")),
-    ("Forms and typing", "#0F766E", "#DDF4F1", ("forms", "templates", "cards", "urdu", "bulk_cards", "school_paper", "customers", "jobs")),
+    ("Forms and typing", "#0F766E", "#DDF4F1", ("forms", "templates", "cards", "urdu", "bulk_cards", "school_paper", "customers", "jobs", "checklists", "links")),
     ("Shop and accounts", "#B45309", "#FDF0DC",
      ("customers_book", "ledger", "cash", "stock", "shop_today", "savings", "expenses", "settings")),
 ]

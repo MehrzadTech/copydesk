@@ -26,6 +26,7 @@ from .screens.cards import CardsScreen
 from .screens.counter import CounterScreen
 from .screens.forms_screen import FormsScreen, UrduPadScreen
 from .screens.id_copy import IdCopyScreen
+from .screens.job_tools import ChecklistsScreen, LinksScreen
 from .screens.ledger import CashCloseScreen, LedgerScreen
 from .screens.passport import PassportScreen
 from .screens.portal import PortalScreen
@@ -57,6 +58,8 @@ NAV = [
     ("school_paper", "School paper maker", SchoolPaperScreen, "forms", False),
     ("customers", "Customer forms", CustomerFormsScreen, "forms", False),
     ("jobs", "Govt jobs", JobsScreen, None, False),
+    ("checklists", "Job checklists", ChecklistsScreen, None, False),
+    ("links", "Official links", LinksScreen, None, False),
     ("shop_today", "Shop today (all PCs)", ShopTodayScreen, None, False),
     ("customers_book", "Customers and orders", CustomersScreen, None, False),
     ("ledger", "Ledger", LedgerScreen, "ledger_read", False),
