@@ -460,7 +460,9 @@ class JobsScreen(QWidget):
 
     def _checklist(self):
         j = self._job()
-        if j and j.get("kind") in ("job", "admission", "scholarship"):
+        if j and j.get("last_date") and j["last_date"] < date.today().isoformat():
+            T.info(self, "This advert has closed. Its checklist is no longer available.")
+        elif j and j.get("kind") in ("job", "admission", "scholarship"):
             self.go("checklists", advert=f"ad:{j['id']}")
         elif j:
             T.info(self, "Only jobs, admissions and scholarships have a checklist.")

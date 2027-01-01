@@ -119,7 +119,11 @@ class Style:
         if key not in self._fonts:
             f = QFont(self._fam[arabic])
             f.setPointSizeF(self.size * scale * (1.08 if arabic else 1.0))
-            f.setBold(bold)
+            # Avoid synthetic bold (duplicate PDF text) with the bundled semibold face.
+            if bold and f.family() == "Poppins":
+                f.setWeight(QFont.Weight.DemiBold)
+            else:
+                f.setBold(bold)
             self._fonts[key] = f
         return self._fonts[key]
 

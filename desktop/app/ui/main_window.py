@@ -31,6 +31,7 @@ from .screens.ledger import CashCloseScreen, LedgerScreen
 from .screens.passport import PassportScreen
 from .screens.portal import PortalScreen
 from .screens.print_inbox import PrintInboxScreen
+from .screens.pdf_tools import PdfToolsScreen
 from .screens.pvc import PvcScreen
 from .screens.savings import SavingsScreen
 from .screens.scan_pdf import ScanPdfScreen
@@ -47,6 +48,7 @@ NAV = [
     ("passport", "Passport photo", PassportScreen, "passport", False),
     ("portal", "Portal presets", PortalScreen, "portal", False),
     ("scan_pdf", "Scan to PDF", ScanPdfScreen, "scan_pdf", False),
+    ("pdf_tools", "PDF tools", PdfToolsScreen, "scan_pdf", False),
     ("pvc", "PVC copy", PvcScreen, "pvc_copy", False),
     ("bulk_cards", "Bulk ID cards", BulkCardsScreen, "pvc_copy", False),
     ("id_batch", "ID batch", IdBatchScreen, "id_copy", False),
@@ -69,7 +71,7 @@ NAV = [
     ("expenses", "Expenses and profit", ExpensesScreen, None, True),
     ("settings", "Settings", SettingsScreen, None, True),
 ]
-JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch",
+JOB_SCREENS = {"id_copy", "pdf_tools", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch",
                "bulk_cards", "cards", "school_paper"}
 
 

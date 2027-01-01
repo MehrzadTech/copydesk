@@ -551,15 +551,18 @@ PAPERS = {"4x6 photo paper": (101.6, 152.4), "A4": (210.0, 297.0), "5x7 photo pa
 
 
 def sheet_positions(n: int, spec: PhotoSpec, paper=(101.6, 152.4), gap: float = 2.0,
-                    margin: float = 4.0) -> list[tuple[float, float]]:
+                    margin: float = 4.0, columns: int = 0) -> list[tuple[float, float]]:
     pw, ph = paper
     w, h = spec.width_mm, spec.height_mm
     best = None
     for cols in range(1, n + 1):
+        if columns and columns != cols:
+            continue
         rows = math.ceil(n / cols)
         tw, th = cols * w + (cols - 1) * gap, rows * h + (rows - 1) * gap
         if tw <= pw - 2 * margin and th <= ph - 2 * margin:
-            waste = abs((pw - tw) - (ph - th))
+            # Prefer complete rows, then a grid with the paper’s aspect ratio.
+            waste = (cols * rows - n, abs(math.log(tw * ph / (th * pw))))
             if best is None or waste < best[0]:
                 best = (waste, cols, rows, tw, th)
     if best is None:
@@ -580,14 +583,14 @@ def counts_that_fit(spec: PhotoSpec, paper) -> list[int]:
     return out
 
 
-def sheet_pdf(photo: np.ndarray, spec: PhotoSpec, n: int, out: Path, paper=(101.6, 152.4)) -> Path:
+def sheet_pdf(photo: np.ndarray, spec: PhotoSpec, n: int, out: Path, paper=(101.6, 152.4), columns: int = 0) -> Path:
     pw, ph = paper
     c = canvas.Canvas(str(out), pagesize=(pw * mm, ph * mm))
     ok, buf = cv2.imencode(".png", photo)
     r = ImageReader(io.BytesIO(buf.tobytes()))
     c.setLineWidth(0.2)
     c.setStrokeGray(0.6)
-    for x, y in sheet_positions(n, spec, paper):
+    for x, y in sheet_positions(n, spec, paper, columns=columns):
         X, Y = x * mm, (ph - y - spec.height_mm) * mm
         c.drawImage(r, X, Y, spec.width_mm * mm, spec.height_mm * mm)
         c.rect(X, Y, spec.width_mm * mm, spec.height_mm * mm)  # cut guide
@@ -596,13 +599,13 @@ def sheet_pdf(photo: np.ndarray, spec: PhotoSpec, n: int, out: Path, paper=(101.
     return out
 
 
-def sheet_image(photo: np.ndarray, spec: PhotoSpec, n: int, paper=(101.6, 152.4), dpi: int = 300) -> np.ndarray:
+def sheet_image(photo: np.ndarray, spec: PhotoSpec, n: int, paper=(101.6, 152.4), dpi: int = 300, columns: int = 0) -> np.ndarray:
     pw, ph = paper
     W, H = int(pw / 25.4 * dpi), int(ph / 25.4 * dpi)
     sheet = np.full((H, W, 3), 255, np.uint8)
     pw_px, ph_px = int(spec.width_mm / 25.4 * dpi), int(spec.height_mm / 25.4 * dpi)
     tile = cv2.resize(photo, (pw_px, ph_px), interpolation=cv2.INTER_AREA)
-    for x, y in sheet_positions(n, spec, paper):
+    for x, y in sheet_positions(n, spec, paper, columns=columns):
         X, Y = int(x / 25.4 * dpi), int(y / 25.4 * dpi)
         sheet[Y:Y + ph_px, X:X + pw_px] = tile
         cv2.rectangle(sheet, (X, Y), (X + pw_px - 1, Y + ph_px - 1), (170, 170, 170), 1)

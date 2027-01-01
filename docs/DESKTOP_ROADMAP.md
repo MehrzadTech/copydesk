@@ -12,7 +12,19 @@ Open a PDF to cache it for offline use. **Fill / edit copy** lets the operator p
 
 Run the desktop virtual environment's Python with `-m unittest discover -s tests -p test_job_sources.py -v`. Recheck live URLs after a site redesign. Verify that stale lists stay marked, deadlines use the shop PC's date and no former customer's print selection carries over.
 
-## Proposed next phases
+## Phase 2 · Current desktop coverage
+
+Job checklists keep document ticks with the customer token and link to the official portal. A closed post cannot open another advert's checklist. School paper and answer key printing, bulk cards and page checks are also available. The remaining application work includes resumable drafts, multiple education and employment records in saved profiles, fee and receipt tracking, and more verified sources.
+
+## Phase 3 · Desktop trial
+
+Open **PDF tools** from Home. Add unlocked, print-ready PDFs, drag pages into order, then rotate, remove or extract selected pages. Preview before saving a new PDF or splitting to a new folder. Signed and interactive forms need a separate print-ready copy. Compression may convert text to images. Check readability and final KB before uploading. Searchable output uses the offline Windows English OCR language pack for image-only pages. Check recognition manually.
+
+**A4 booklet** pads the end with blank pages. Use **Print** directly from PDF tools to pass the booklet to Print inbox. Select only that booklet without a preset. Print a single proof first. Turn manual sheets on the short edge. If printing a saved PDF elsewhere, choose landscape A4, actual size and short-edge duplex. Check the fold and both sides before making a batch.
+
+In **Passport photo**, choose an automatic or custom grid that fits the sheet. **Official photo · crop only** retains the original lighting, clothes and background. Confirm the authority's photo rules and measure a printed proof at actual size.
+
+## Rollout checklist
 
 Work through small releases and review each with urban and rural operators before increasing scope.
 

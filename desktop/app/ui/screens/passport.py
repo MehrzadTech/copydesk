@@ -97,6 +97,10 @@ class PassportScreen(QWidget):
         self.move_dress = QCheckBox("Arrows move the dress")
         self.move_dress.setToolTip("The arrows, + and - then move and resize the dress, not the photo.")
         self.move_dress.hide()
+        self.official = QCheckBox("Official photo · crop only")
+        self.official.setToolTip("Keeps the original face, clothes, light and background. Check the issuing authority’s rules.")
+        self.official.toggled.connect(self._official_mode)
+        l2.addWidget(self.official)
         l2.addWidget(self.white)
         l2.addWidget(self.dress)
         ticks = WrapRow()
@@ -121,10 +125,13 @@ class PassportScreen(QWidget):
         self.paper.addItems(list(P.PAPERS))
         self.paper.setCurrentText("A4")
         self.paper.currentIndexChanged.connect(self._counts)
-        self.count.currentIndexChanged.connect(self._show_sheet)
+        self.grid = QComboBox()
+        self.grid.currentIndexChanged.connect(self._show_sheet)
+        self.count.currentIndexChanged.connect(self._grids)
         sh.addWidget(self.count, 1)
         sh.addWidget(self.paper, 1)
         l3.addLayout(sh)
+        l3.addWidget(self.grid)
         self.border = QCheckBox("Black border")
         self.border.setToolTip("A thin black line around every photo. The size of the photo stays the same.")
         self.border.setChecked(ctx.db.get("photo_border", "0") == "1")
@@ -162,7 +169,7 @@ class PassportScreen(QWidget):
             self.spec.setCurrentIndex(at)
             self.spec.blockSignals(False)
         self._spec_at = self.spec.currentIndex()
-        if spec.background or self._spec.background:    # a blue form photo must not leave the next passport blue
+        if not self.official.isChecked() and (spec.background or self._spec.background):    # a blue form photo must not leave the next passport blue
             self.white.setCurrentIndex(self.white.findText(f"{spec.background or 'White'} background"))
         self._spec = spec
         self._counts()
@@ -226,12 +233,46 @@ class PassportScreen(QWidget):
         if keep is not None and self.count.findData(keep) >= 0:
             self.count.setCurrentIndex(self.count.findData(keep))
         self.count.blockSignals(False)
+        self._grids()
+
+    def _grids(self):
+        n = self.count.currentData()
+        old = self.grid.currentData()
+        self.grid.blockSignals(True)
+        self.grid.clear()
+        self.grid.addItem(tr("Auto grid"), 0)
+        for cols in range(1, (n or 0) + 1):
+            try:
+                P.sheet_positions(n, self._spec, P.PAPERS[self.paper.currentText()], columns=cols)
+            except ValueError:
+                continue
+            self.grid.addItem(f"{cols} columns × {(n + cols - 1) // cols} rows", cols)
+        self.grid.setCurrentIndex(max(0, self.grid.findData(old)))
+        self.grid.blockSignals(False)
         self._show_sheet()
+
+    def _official_mode(self, enabled):
+        controls = (self.white, self.dress, self.straight, self.light, self.border)
+        if enabled:
+            self._previous = (self.white.currentIndex(), self.dress.currentIndex(),
+                              self.straight.isChecked(), self.light.isChecked(), self.border.isChecked())
+        values = (0, 0, False, False, False) if enabled else self._previous
+        for control, value in zip(controls, values):
+            control.blockSignals(True)
+            if isinstance(control, QComboBox):
+                control.setCurrentIndex(value)
+            else:
+                control.setChecked(value)
+            control.blockSignals(False)
+            control.setEnabled(not enabled)
+        self.move_dress.setChecked(False)
+        self.move_dress.setVisible(self.dress.currentData() != "None")
+        self._render(redetect=True)
 
     def _show_sheet(self, *_):
         """The sheet as it will print, on the chosen paper."""
         if self.final is not None:
-            img = P.sheet_image(self.photo, self._spec, self.count.currentData(), P.PAPERS[self.paper.currentText()], 100)
+            img = P.sheet_image(self.photo, self._spec, self.count.currentData(), P.PAPERS[self.paper.currentText()], 100, self.grid.currentData())
             self.sheet.setPixmap(T.bgr_to_pixmap(img, 238, 208))
 
     def _overlay(self, frame):
@@ -289,7 +330,7 @@ class PassportScreen(QWidget):
                 self._work, self.info = P.straighten(self._work, self.info)
             self._person = P.find_person(self._work, self.info)
         self.view.setPixmap(T.bgr_to_pixmap(P.guide_overlay(self._work, self.info, self._spec), 520, 390))
-        self.final = P.crop_to_spec(self._work, self.info, self._spec, 300, self.nx, self.ny, self.zoom, self._person,
+        self.final = P.crop_to_spec(self._work, self.info, self._spec, 300, self.nx, self.ny, self.zoom, None if self.official.isChecked() else self._person,
                                     self.white.currentData(), self.dress.currentData(), self.light.isChecked(),
                                     self.dress_y, self.dress_size, self.dress_x)
         self.photo = P.with_border(self.final) if self.border.isChecked() else self.final
@@ -311,7 +352,7 @@ class PassportScreen(QWidget):
             T.warn(self, "Take or import a photo first.")
             return None
         out = self.ctx.token_folder() / f"photo-sheet-{datetime.now():%H%M%S}.pdf"
-        P.sheet_pdf(self.photo, self._spec, self.count.currentData(), out, P.PAPERS[self.paper.currentText()])
+        P.sheet_pdf(self.photo, self._spec, self.count.currentData(), out, P.PAPERS[self.paper.currentText()], self.grid.currentData())
         self.ctx.register(out, "photo")
         return out
 
