@@ -108,6 +108,7 @@ DEFAULT_PRICES = [
     ("portal_pack", "Portal upload pack", "پورٹل اپلوڈ", "job", 100, None, None),
     ("scan_pdf", "Scan to PDF", "اسکین پی ڈی ایف", "page", 30, None, None),
     ("pvc_card", "PVC card copy", "پی وی سی کارڈ", "card", 150, None, None),
+    ("bulk_card", "School / staff ID card (from a list)", "اسکول / اسٹاف کارڈ (لسٹ سے)", "card", 60, 50, 50),
     ("form_typing", "Form / application typing", "درخواست ٹائپنگ", "job", 300, None, None),
     ("urdu_typing", "Urdu composing", "اردو کمپوزنگ", "page", 300, None, None),
     ("form_print", "Online form / result printout", "فارم پرنٹ", "page", 40, None, None),
@@ -138,7 +139,11 @@ class ShopDB(_Base):
                          ("order_note", "TEXT NOT NULL DEFAULT ''")):
             if col not in cols:
                 self.exec(f"ALTER TABLE job ADD COLUMN {col} {ddl}")
-        if self.get("rates_v6") or not self.one("SELECT 1 FROM shop WHERE id=1"):
+        shop = self.shop()
+        if shop and self.val("SELECT COUNT(*) FROM price_item", (), 0) \
+                and not self.one("SELECT 1 FROM price_item WHERE service_code='bulk_card'"):
+            self.seed_prices(shop["area_type"], only="bulk_card")
+        if self.get("rates_v6") or not shop:
             return
         from ..modules import rates  # noqa: PLC0415
         if self.val("SELECT COUNT(*) FROM price_item", (), 0):
@@ -160,9 +165,12 @@ class ShopDB(_Base):
             "area_type=excluded.area_type, language=excluded.language",
             (name, city, area_type, language))
 
-    def seed_prices(self, area_type: str, replace: bool = False) -> None:
+    def seed_prices(self, area_type: str, replace: bool = False, only: str = "") -> None:
+        """only: just this rate, for shops that set up before it existed."""
         f = AREA_FACTOR.get(area_type, 1.0)
         for code, en, ur, unit, price, bulk, bulk_from in DEFAULT_PRICES:
+            if only and code != only:
+                continue
             p = round_to(price * f, 1 if price * f < 10 else 5)
             b = round_to(bulk * f, 1) if bulk else None
             if replace:
@@ -174,7 +182,8 @@ class ShopDB(_Base):
                 self.exec("INSERT OR IGNORE INTO price_item(service_code,label_en,label_ur,unit,unit_price,"
                           "bulk_price,bulk_from_qty) VALUES(?,?,?,?,?,?,?)",
                           (code, en, ur, unit, p, b, bulk_from))
-        self.set("rates_v6", 1)
+        if not only:
+            self.set("rates_v6", 1)
 
     # ---- settings
     def get(self, key: str, default: Any = None) -> Any:

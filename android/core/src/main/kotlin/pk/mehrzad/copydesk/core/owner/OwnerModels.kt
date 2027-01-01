@@ -41,10 +41,15 @@ data class DayTotals(
     val udhaarTotal: Long,
     val closed: Boolean,
     val counted: Long?,
+    /** Pages the shop's PCs printed, and the pages billed for them; null when no PC counts its prints. */
+    val printed: Int? = null,
+    val printedBilled: Int? = null,
 ) {
     val expectedCash: Long get() = opening + cashIn - cashOut
     val takings: Long get() = cashIn + digitalIn
     val difference: Long? get() = counted?.let { it - expectedCash }
+    /** Pages printed without a bill. */
+    val missedPages: Int? get() = printed?.let { (it - (printedBilled ?: 0)).coerceAtLeast(0) }
 }
 
 /** Token-level job line: services and money only, never a customer's name or ID. */
@@ -163,6 +168,12 @@ object OwnerAlerts {
         totals.difference?.let { diff ->
             if (diff != 0L) out += Alert("Cash drawer difference", "Counted cash differs from expected by Rs ${kotlin.math.abs(diff)}.", AlertLevel.WARN)
         }
+        totals.missedPages?.let { n ->
+            if (n >= MISSED_WARN_FROM) out += Alert("Missed billing", "$n pages were printed without a bill: ${totals.printed} printed, ${totals.printedBilled ?: 0} billed.", AlertLevel.WARN)
+        }
         return out
     }
+
+    /** A few spoiled pages a day are normal; the desktop uses the same number. */
+    const val MISSED_WARN_FROM = 10
 }
