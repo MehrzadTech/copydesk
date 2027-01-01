@@ -110,6 +110,10 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
   PDF. Designing is billed once per token (rate "Wedding / visiting card design"), and each printed side as
   a normal colour or B&W page. The designs are drawn by `app/modules/cards/render.py`.
 * **Urdu typing** — phonetic keyboard pad, PDF/.docx.
+* **School paper maker** — MCQs, short and long questions in English, Urdu or Sindhi (or two languages in
+  one question). Type them, or paste many from Word or WhatsApp. Two papers on one A4 or one, text sized to
+  fit, marks added up, "attempt any 5", lines to write on. The answer key is a page of its own. Papers are
+  saved by themselves for next term. The bill gets the typing once and every page printed.
 * **Ledger** — customers, balances, payments, udhaar, owner adjustments, statement PDF.
 * **Cash close** — expected vs counted cash, digital and udhaar totals, summary PDF and a
   backup.
