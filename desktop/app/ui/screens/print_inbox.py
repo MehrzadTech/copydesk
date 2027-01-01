@@ -5,8 +5,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QSpinBox, QTableWidget,
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHeaderView, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ... import config
@@ -16,8 +16,10 @@ from ...devices import printers
 from ...modules.bills import counter as C
 from ...modules import doc_presets as DP
 from .. import theme as T
+from ..responsive import WrapRow
 from ..dialogs import PrintOptions
 from ..presets import PresetsDialog
+from ..preview import DocPreview
 
 
 class PrintInboxScreen(QWidget):
@@ -30,9 +32,9 @@ class PrintInboxScreen(QWidget):
         self.bt_since: float | None = None   # Bluetooth receive window opened at
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
+        top = WrapRow()
         top.addWidget(T.page_header("Print inbox", "Files from WhatsApp Desktop, the CopyDesk phone app, Bluetooth, "
-                                    "USB drives, or Open files. Files that arrived together are grouped."), 1)
+                                    "USB drives, or Open files. Files that arrived together are grouped."), 1, 420)
         self.window = QComboBox()
         for h, t in ((2, "Last 2 hours"), (8, "Today (8 h)"), (24, "Last 24 hours")):
             self.window.addItem(t, h)
@@ -47,33 +49,45 @@ class PrintInboxScreen(QWidget):
                                "Opens Windows' Bluetooth receive window; received files appear here"))
         top.addWidget(T.button("Refresh", "", self.rescan))
         root.addLayout(top)
+        body = WrapRow(spacing=14, fill=True)
         c, l = T.card()
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["✓", "Arrived", "File", "Type", "Pages", "Colour", "Price"])
         hh = self.table.horizontalHeader()
+        for i in (0, 1, 3, 5):
+            hh.setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.itemChanged.connect(self._totals)
+        self.table.currentCellChanged.connect(lambda r, _c, was, _d: self._show_soon() if r != was else None)
         l.addWidget(self.table, 1)
-        bottom = QHBoxLayout()
         self.folders = T.label("", "Muted", wrap=True)
-        bottom.addWidget(self.folders, 1)
+        l.addWidget(self.folders)
+        bottom = WrapRow()
         self.total = T.label("", "H2")
         bottom.addWidget(self.total)
+        bottom.addStretch(1)
         bottom.addWidget(T.label("Preset", "Muted"))
         self.preset = QComboBox()
         self.preset.setMinimumWidth(220)
         self.preset.setToolTip("Page size, margins, colour, copies, sides and certificate header for these files")
         self.preset.currentIndexChanged.connect(self._preset_changed)
-        bottom.addWidget(self.preset)
+        bottom.addWidget(self.preset, 0, 220)
         bottom.addWidget(T.button("Presets…", "", self._edit_presets, "Add or change presets and the certificate header"))
-        bottom.addWidget(T.button("Preview", "", self._preview, "Save the selected file as a PDF with this preset and open it"))
         bottom.addWidget(T.button("Open file", "", self._open))
         bottom.addWidget(T.button("Add to ticket only", "", lambda: self._go(print_=False)))
         bottom.addWidget(T.button("Print selected", "primary", lambda: self._go(print_=True)))
         l.addLayout(bottom)
-        root.addWidget(c, 1)
+        body.addWidget(c, 1, 620)
+        pc, pl = T.card(title="Preview", sub="As it will print")
+        self.preview = DocPreview("Click a file to see it here", 420)
+        pl.addWidget(self.preview, 1)
+        body.addWidget(pc, 0, 330)
+        root.addLayout(body, 1)
+        self.showing = QTimer(self)
+        self.showing.setSingleShot(True)
+        self.showing.timeout.connect(self._show)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.rescan)
         self._load_presets()
@@ -94,6 +108,20 @@ class PrintInboxScreen(QWidget):
         if self.usb.isChecked():
             f += FW.removable_drives()
         return f
+
+    def receive(self, path: Path):
+        self.opened[str(path)] = time.time()
+        self.files = []
+        self.rescan()
+        # Start with only this form selected, never the last customer's files.
+        with QSignalBlocker(self.table):
+            for r, candidate, _, _ in self._rows(only_checked=False):
+                match = candidate == path
+                self.table.item(r, 0).setCheckState(Qt.CheckState.Checked if match else Qt.CheckState.Unchecked)
+                if match:
+                    self.table.setCurrentCell(r, 2)
+        self._totals()
+        self._show_soon()
 
     def open_files(self):
         """Open any PDF, picture or Office file on this PC (for example one saved from WhatsApp)."""
@@ -151,36 +179,43 @@ class PrintInboxScreen(QWidget):
             return
         checked = {self.table.item(r, 2).data(Qt.ItemDataRole.UserRole) for r in range(self.table.rowCount())
                    if self.table.item(r, 0) and self.table.item(r, 0).checkState() == Qt.CheckState.Checked}
+        current = self._current_path()
         self.files = files
-        self.table.setRowCount(0)
-        for gi, group in enumerate(FW.group_by_arrival(files)):
-            for f in group:
-                r = self.table.rowCount()
-                self.table.insertRow(r)
-                chk = QTableWidgetItem()
-                chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-                chk.setCheckState(Qt.CheckState.Checked if str(f.path) in checked else Qt.CheckState.Unchecked)
-                self.table.setItem(r, 0, chk)
-                arr = QTableWidgetItem(datetime.fromtimestamp(f.mtime).strftime("%H:%M") + f"  (group {gi + 1})")
-                self.table.setItem(r, 1, arr)
-                name = QTableWidgetItem(("✔ " if str(f.path) in self.done else "") + f.path.name)
-                name.setData(Qt.ItemDataRole.UserRole, str(f.path))
-                name.setToolTip(str(f.path))
-                self.table.setItem(r, 2, name)
-                self.table.setItem(r, 3, QTableWidgetItem(f.kind))
-                sp = QSpinBox()
-                sp.setRange(1, 999)
-                sp.setValue(f.pages or 1)
-                if f.pages is None:
-                    sp.setToolTip("Page count unknown for this type; set it before printing.")
-                    sp.setStyleSheet(f"border: 1px solid {T.WARN};")
-                sp.valueChanged.connect(self._totals)
-                self.table.setCellWidget(r, 4, sp)
-                col = QCheckBox()
-                col.toggled.connect(self._totals)
-                self.table.setCellWidget(r, 5, col)
-                self.table.setItem(r, 6, QTableWidgetItem(""))
+        with QSignalBlocker(self.table):  # itemChanged would total rows that are only half filled
+            self.table.setRowCount(0)
+            for gi, group in enumerate(FW.group_by_arrival(files)):
+                for f in group:
+                    r = self.table.rowCount()
+                    self.table.insertRow(r)
+                    chk = QTableWidgetItem()
+                    chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                    chk.setCheckState(Qt.CheckState.Checked if str(f.path) in checked else Qt.CheckState.Unchecked)
+                    self.table.setItem(r, 0, chk)
+                    arr = QTableWidgetItem(datetime.fromtimestamp(f.mtime).strftime("%H:%M") + f"  (group {gi + 1})")
+                    self.table.setItem(r, 1, arr)
+                    name = QTableWidgetItem(("✔ " if str(f.path) in self.done else "") + f.path.name)
+                    name.setData(Qt.ItemDataRole.UserRole, str(f.path))
+                    name.setToolTip(str(f.path))
+                    self.table.setItem(r, 2, name)
+                    self.table.setItem(r, 3, QTableWidgetItem(f.kind))
+                    sp = QSpinBox()
+                    sp.setRange(1, 999)
+                    sp.setValue(f.pages or 1)
+                    if f.pages is None:
+                        sp.setToolTip("Page count unknown for this type; set it before printing.")
+                        sp.setStyleSheet(f"border: 1px solid {T.WARN};")
+                    sp.valueChanged.connect(self._totals)
+                    self.table.setCellWidget(r, 4, sp)
+                    col = QCheckBox()
+                    col.toggled.connect(self._totals)
+                    col.toggled.connect(self._show_soon)
+                    self.table.setCellWidget(r, 5, col)
+                    self.table.setItem(r, 6, QTableWidgetItem(""))
+            rows = [self.table.item(r, 2).data(Qt.ItemDataRole.UserRole) for r in range(self.table.rowCount())]
+            if rows:
+                self.table.setCurrentCell(rows.index(current) if current in rows else 0, 2)
         self._totals()
+        self._show_soon()
 
     def _rows(self, only_checked=True):
         for r in range(self.table.rowCount()):
@@ -200,11 +235,12 @@ class PrintInboxScreen(QWidget):
 
     def _totals(self, *_):
         total = 0.0
-        for r, _, pages, colour in self._rows(False):
-            p = self._price(pages, colour)
-            it = self.table.item(r, 6)
-            if it:
-                it.setText(C.money(p))
+        with QSignalBlocker(self.table):  # writing a price must not start another total
+            for r, _, pages, colour in self._rows(False):
+                p = self._price(pages, colour)
+                it = self.table.item(r, 6)
+                if it:
+                    it.setText(C.money(p))
         for _, _, pages, colour in self._rows(True):
             total += self._price(pages, colour)
         self.total.setText(f"Selected: {C.money(total)}")
@@ -233,30 +269,28 @@ class PrintInboxScreen(QWidget):
                 w = self.table.cellWidget(r, 5)
                 if w:
                     w.setChecked(p["colour"])
+        self._show_soon()
 
     def _edit_presets(self):
         PresetsDialog(self.ctx, self).exec()
         self._load_presets()
+        self._show_soon()
 
-    def _preview(self):
-        p = self._current_preset()
-        r = self.table.currentRow()
-        if r < 0:
-            T.warn(self, "Select a file first.")
+    # ---------------------------------------------------------------- preview
+    def _current_path(self) -> str | None:
+        it = self.table.item(self.table.currentRow(), 2) if self.table.currentRow() >= 0 else None
+        return it.data(Qt.ItemDataRole.UserRole) if it else None
+
+    def _show_soon(self, *_):
+        self.showing.start(80)   # a preset can change many rows at once
+
+    def _show(self):
+        path = self._current_path()
+        if not path:
+            self.preview.clear()
             return
-        if not p:
-            self._open()
-            return
-        path = Path(self.table.item(r, 2).data(Qt.ItemDataRole.UserRole))
-        out = config.workspace_dir() / f"preview_{path.stem}.pdf"
-        try:
-            printers.preview_pdf(path, p, DP.header(self.ctx.db), out, config.workspace_dir() / "_convert")
-        except printers.PrintError as e:
-            T.warn(self, str(e))
-            return
-        from PySide6.QtCore import QUrl  # noqa: PLC0415
-        from PySide6.QtGui import QDesktopServices  # noqa: PLC0415
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
+        colour = self.table.cellWidget(self.table.currentRow(), 5).isChecked()
+        self.preview.show_file(path, self._current_preset(), DP.header(self.ctx.db), colour, on_paper=True)
 
     def _open(self):
         r = self.table.currentRow()

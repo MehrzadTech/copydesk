@@ -18,6 +18,7 @@ from ...storage.db import valid_pin_format
 from ...sync import cloud as CL
 from ...sync import packs
 from .. import theme as T
+from ..responsive import PageScroll, WrapRow
 
 AREA = [("urban", "Urban (city, volume shop)"), ("town", "Small town"), ("village", "Village point")]
 from ...i18n import LANGUAGES as LANGS
@@ -32,14 +33,14 @@ class SettingsScreen(QWidget):
         root.addWidget(T.page_header("Settings", "Owner only. Changes are written to the audit log."))
         self.tabs = QTabWidget()
         root.addWidget(self.tabs, 1)
-        self.tabs.addTab(self._shop_tab(), "Shop")
-        self.tabs.addTab(self._prices_tab(), "Prices")
-        self.tabs.addTab(self._staff_tab(), "Staff and PINs")
-        self.tabs.addTab(self._devices_tab(), "Devices and printers")
-        self.tabs.addTab(self._privacy_tab(), "Privacy")
-        self.tabs.addTab(self._backup_tab(), "Backup")
-        self.tabs.addTab(self._licence_tab(), "Licence and updates")
-        self.tabs.addTab(self._audit_tab(), "Audit log")
+        self.tabs.addTab(PageScroll(self._shop_tab()), "Shop")
+        self.tabs.addTab(PageScroll(self._prices_tab()), "Prices")
+        self.tabs.addTab(PageScroll(self._staff_tab()), "Staff and PINs")
+        self.tabs.addTab(PageScroll(self._devices_tab()), "Devices and printers")
+        self.tabs.addTab(PageScroll(self._privacy_tab()), "Privacy")
+        self.tabs.addTab(PageScroll(self._backup_tab()), "Backup")
+        self.tabs.addTab(PageScroll(self._licence_tab()), "Licence and updates")
+        self.tabs.addTab(PageScroll(self._audit_tab()), "Audit log")
         self.tabs.currentChanged.connect(lambda _: self.refresh())
 
     def showEvent(self, e):
@@ -69,7 +70,7 @@ class SettingsScreen(QWidget):
         self.s_exp = QCheckBox("Expenses and profit page (this PC, owner only)")
         f.addRow(self.s_copier)
         f.addRow(self.s_exp)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Save", "primary", self._save_shop))
         row.addWidget(T.button("Reset prices to area defaults", "", self._reset_prices))
         row.addStretch(1)
@@ -119,6 +120,7 @@ class SettingsScreen(QWidget):
         self.p_table = QTableWidget(0, 7)
         self.p_table.setHorizontalHeaderLabels(["Code", "Name", "Urdu name", "Unit", "Price (Rs)", "Bulk price",
                                                 "Bulk from qty"])
+        self.p_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.p_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.p_table.verticalHeader().hide()
         lay.addWidget(self.p_table, 1)
@@ -225,7 +227,7 @@ class SettingsScreen(QWidget):
         lay = QVBoxLayout(w)
         self.st_list = QListWidget()
         lay.addWidget(self.st_list, 1)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Add operator", "", lambda: self._add_staff("operator")))
         row.addWidget(T.button("Add owner", "", lambda: self._add_staff("owner")))
         row.addWidget(T.button("Change PIN", "", self._change_pin))
@@ -237,9 +239,11 @@ class SettingsScreen(QWidget):
         return w
 
     def _ask_pin(self, who: str) -> str | None:
-        pin, ok = QInputDialog.getText(self, "PIN", f"New PIN for {who} (4 to 6 digits)", QLineEdit.EchoMode.Password)
+        pin, ok = QInputDialog.getText(self, "PIN", f"PIN for {who} (optional, 4–6 digits)\nLeave blank for no PIN.", QLineEdit.EchoMode.Password)
         if not ok:
             return None
+        if not pin:
+            return "" if T.ask(self, "Anyone can sign in as this person. Continue without a PIN?") else None
         pin2, ok = QInputDialog.getText(self, "PIN", "Type the PIN again", QLineEdit.EchoMode.Password)
         if not ok or pin != pin2:
             T.warn(self, "The two PINs do not match.")
@@ -253,7 +257,7 @@ class SettingsScreen(QWidget):
         name, ok = QInputDialog.getText(self, "Add staff", "Name")
         if ok and name.strip():
             pin = self._ask_pin(name)
-            if pin:
+            if pin is not None:
                 self.ctx.db.add_staff(name.strip(), role, pin)
                 self._audit(f"staff added: {name} ({role})")
                 self.refresh()
@@ -266,7 +270,7 @@ class SettingsScreen(QWidget):
         sid = self._sel_staff()
         if sid:
             pin = self._ask_pin("this person")
-            if pin:
+            if pin is not None:
                 self.ctx.db.set_pin(sid, pin)
                 self._audit(f"PIN changed for staff {sid}")
                 T.info(self, "PIN changed.")
@@ -307,6 +311,7 @@ class SettingsScreen(QWidget):
         lay.addWidget(T.label("Printer profiles (double-sided)", "H2"))
         self.pp = QTableWidget(0, 4)
         self.pp.setHorizontalHeaderLabels(["Printer", "Double-sided", "Back offset X mm", "Back offset Y mm"])
+        self.pp.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.pp.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.pp.verticalHeader().hide()
         lay.addWidget(self.pp, 1)
@@ -314,9 +319,9 @@ class SettingsScreen(QWidget):
                               "the front cross. Copiers without auto-duplex: choose Manual flip.", "Muted", wrap=True))
         lay.addWidget(T.label("Watched folders (print inbox)", "H2"))
         self.wf = QListWidget()
-        self.wf.setMaximumHeight(110)
+        self.wf.setMaximumHeight(130)
         lay.addWidget(self.wf)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Add folder", "", self._add_folder))
         row.addWidget(T.button("Remove folder", "", self._rm_folder))
         row.addStretch(1)
@@ -384,7 +389,7 @@ class SettingsScreen(QWidget):
         self.pv_lock.setRange(1, 60)
         self.pv_lock.setSuffix(" minutes")
         f.addRow("Lock the screen when idle for", self.pv_lock)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Save", "primary", self._save_privacy))
         row.addWidget(T.button("Delete all job files now", "danger", self._purge_all))
         row.addStretch(1)
@@ -426,7 +431,7 @@ class SettingsScreen(QWidget):
         row.addWidget(self.bk_dir, 1)
         row.addWidget(T.button("Choose…", "", self._pick_backup))
         f.addRow("Backup folder (second drive or USB)", row)
-        b = QHBoxLayout()
+        b = WrapRow()
         b.addWidget(T.button("Save folder", "", self._save_backup_dir))
         b.addWidget(T.button("Back up now", "primary", self._backup_now))
         b.addWidget(T.button("Show recovery code", "", self._show_code))
@@ -508,9 +513,9 @@ class SettingsScreen(QWidget):
         lay.addLayout(mc)
         self.lc_code = QPlainTextEdit()
         self.lc_code.setPlaceholderText("Paste the licence code from WhatsApp (starts with CDL1-)")
-        self.lc_code.setMaximumHeight(90)
+        self.lc_code.setMaximumHeight(110)
         lay.addWidget(self.lc_code)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Activate pasted code", "primary", self._activate_code))
         row.addWidget(T.button("Load licence file…", "", self._activate_file))
         row.addWidget(T.button("Apply update pack…", "", self._apply_pack))
@@ -642,6 +647,7 @@ class SettingsScreen(QWidget):
         lay = QVBoxLayout(w)
         self.au = QTableWidget(0, 4)
         self.au.setHorizontalHeaderLabels(["Time", "Staff", "Action", "Detail"])
+        self.au.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.au.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.au.verticalHeader().hide()
         self.au.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -686,7 +692,7 @@ class SettingsScreen(QWidget):
                 if c == 0:
                     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if c == 2:
-                    it.setFont(T.urdu_font(11))
+                    it.setFont(T.urdu_font(12))
                 self.p_table.setItem(i, c, it)
         self.st_list.clear()
         from PySide6.QtWidgets import QListWidgetItem  # noqa: PLC0415

@@ -1,7 +1,9 @@
 """True-size card layouts on A4: duplex (front page 1, back page 2) or both sides on one page.
 
 Coordinates are millimetres from the top-left of the page. For a long-edge flip a front at x
-needs its back at 210 − x − w at the same y. Printer calibration offsets are added to back
+needs its back at 210 − x − w at the same y. In two columns, each face of the sheet carries fronts on
+the left and backs on the right, so a row always shows both sides of the card and the same face
+printed behind it completes both copies. Printer calibration offsets are added to back
 pages only.
 """
 from __future__ import annotations
@@ -22,6 +24,7 @@ from ... import config
 
 PAGE_W, PAGE_H = config.A4_W_MM, config.A4_H_MM
 MAX_PER_SIDE = 10
+ROW_GAP, COL_GAP = 10.0, 16.7  # millimetres between cards on a sheet of four rows
 
 
 @dataclass
@@ -47,15 +50,20 @@ def grid_positions(n: int, w: float, h: float, page_w: float = PAGE_W, page_h: f
     cols = min(cols, 2) if w < 100 else 1
     rows = math.ceil(n / cols)
     avail_h = page_h - 2 * margin
-    gap = 8.0 if rows * h + (rows - 1) * 8.0 <= avail_h else max(0.0, (avail_h - rows * h) / max(rows - 1, 1))
-    gap = min(gap, 8.0)
+    gap = min(ROW_GAP, max(0.0, (avail_h - rows * h) / max(rows - 1, 1)))
     if rows * h + (rows - 1) * gap > avail_h + 0.01:
         raise ValueError(f"{n} cards of {w} x {h} mm do not fit on one page")
-    gap_x = 10.0
+    gap_x = min(COL_GAP, max(3.0, page_w - 2 * margin - cols * w))
     total_w = cols * w + (cols - 1) * gap_x
     total_h = rows * h + (rows - 1) * gap
     x0 = (page_w - total_w) / 2
-    y0 = (page_h - total_h) / 2 if rows > 2 else 20.0
+    # Fewer rows than a full sheet start where a full sheet of four starts, so the paper can be cut the same way.
+    full = max(rows, 4)
+    y0 = (page_h - total_h) / 2
+    if full * h + (full - 1) * ROW_GAP <= avail_h:
+        y0 = (page_h - full * h - (full - 1) * ROW_GAP) / 2
+    elif rows <= 2:
+        y0 = 20.0
     out = []
     for i in range(n):
         r, c = divmod(i, cols)
@@ -78,17 +86,75 @@ def duplex_layout(copies: int, size_mm: tuple[float, float], duplex_mode: str = 
     w, h = size_mm
     fronts = grid_positions(copies, w, h)
     backs = [mirror_for_back(p, duplex_mode, ox, oy) for p in fronts]
-    return Layout(pages=[[(p, "front", i) for i, p in enumerate(fronts)],
-                         [(p, "back", i) for i, p in enumerate(backs)]], mode="duplex")
+    left = min(p.x for p in fronts)
+    side = ["front" if p.x == left else "back" for p in fronts]  # right column: back on this face, front behind it
+    other = {"front": "back", "back": "front"}
+    return Layout(pages=[[(p, s, i) for i, (p, s) in enumerate(zip(fronts, side))],
+                         [(p, other[s], i) for i, (p, s) in enumerate(zip(backs, side))]], mode="duplex")
+
+
+def fronts_layout(copies: int, size_mm: tuple[float, float]) -> Layout:
+    """Only the front was captured: nothing is left empty for a back."""
+    return Layout(pages=[[(p, "front", i) for i, p in enumerate(grid_positions(copies, *size_mm))]], mode="same_page")
+
+
+def fits(size_mm: tuple[float, float], most: int) -> int:
+    """How many cards of this size go on one A4 page, up to `most`."""
+    for n in range(most, 0, -1):
+        try:
+            grid_positions(n, *size_mm)
+            return n
+        except ValueError:
+            continue
+    return 0
+
+
+@dataclass
+class Job:
+    """Any number of copies: full sheets, all alike, then one sheet with what is left."""
+    layout: Layout
+    per_sheet: int
+    sheets: int
+    print_runs: list[tuple[list[int], int]]  # (pages of the file, times to print them)
+
+
+def copies_job(copies: int, size_mm: tuple[float, float], mode: str = "same_page", has_back: bool = True,
+               duplex_mode: str = "auto_long", ox: float = 0.0, oy: float = 0.0) -> Job:
+    """mode: same_page (front beside back) or duplex (back behind front). Without a back, fronts only."""
+    if copies < 1:
+        raise ValueError("At least one copy")
+    pairs = fits(size_mm, MAX_PER_SIDE) // 2
+    per = pairs if has_back and mode == "same_page" else fits(size_mm, MAX_PER_SIDE)
+
+    def sheet(n: int) -> Layout:
+        if not has_back:
+            return fronts_layout(n, size_mm)
+        if mode == "duplex":
+            return duplex_layout(n, size_mm, duplex_mode, ox, oy)
+        if pairs:
+            return same_page_layout(n, size_mm)
+        place = grid_positions(1, *size_mm)[0]  # too big for both on one page: a page each
+        return Layout(pages=[[(place, "front", 0)], [(place, "back", 0)]], mode="same_page")
+    per = max(per, 1)
+    full, rest = divmod(copies, per)
+    pages: list = []
+    runs = []
+    if full:
+        one = sheet(per).pages
+        pages = one * full
+        runs.append((list(range(len(one))), full))
+    if rest:
+        last = sheet(rest).pages
+        runs.append((list(range(len(pages), len(pages) + len(last))), 1))
+        pages = pages + last
+    paper = len(pages) // 2 if has_back and mode == "duplex" else len(pages)
+    return Job(Layout(pages=pages, mode="duplex" if has_back and mode == "duplex" else "same_page"), per, paper, runs)
 
 
 def same_page_layout(copies: int, size_mm: tuple[float, float]) -> Layout:
     """Front and back side by side (one-sided copiers). copies = sets per page (max 5 for ID-1)."""
     w, h = size_mm
-    if 2 * w + 10 > PAGE_W - 8:  # big cards: front above back
-        pairs = grid_positions(copies * 2, w, h)
-    else:
-        pairs = grid_positions(copies * 2, w, h)
+    pairs = grid_positions(copies * 2, w, h)  # big cards take one column: front above back
     page = []
     for i, p in enumerate(pairs):
         page.append((p, "front" if i % 2 == 0 else "back", i // 2))
@@ -172,9 +238,12 @@ def render_docx(layout: Layout, front: np.ndarray, back: np.ndarray | None, out:
     from docx.oxml.ns import qn  # noqa: PLC0415
     from docx.shared import Mm, Pt  # noqa: PLC0415
 
-    def png(img):
-        ok, buf = cv2.imencode(".png", img)
-        return io.BytesIO(buf.tobytes())
+    made = {}
+
+    def png(side):  # each side is encoded once, however many copies there are
+        if side not in made:
+            made[side] = cv2.imencode(".png", front if side == "front" else back)[1].tobytes()
+        return io.BytesIO(made[side])
 
     doc = Document()
     for pi, page in enumerate(layout.pages):
@@ -255,7 +324,7 @@ def render_docx(layout: Layout, front: np.ndarray, back: np.ndarray | None, out:
                     side = lookup.get((col_x[ci], row_y[ri]))
                     img = front if side == "front" else back
                     if side and img is not None:
-                        p.add_run().add_picture(png(img), width=Mm(w), height=Mm(h))
+                        p.add_run().add_picture(png(side), width=Mm(w), height=Mm(h))
     # Word needs a paragraph after the last table; section-break paragraphs follow the others.
     doc.add_paragraph()
     for para in doc.paragraphs:

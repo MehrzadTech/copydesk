@@ -96,3 +96,39 @@ def test_stamp_changes_image():
     card = detect.process_card(img).image
     st = L.apply_stamp(card, "For bank account only, 25-12-2026")
     assert st.shape == card.shape and np.abs(st.astype(int) - card.astype(int)).sum() > 0
+
+
+def test_rows_show_front_and_back_on_each_face():
+    lay = L.duplex_layout(8, (85.6, 54))
+    for page in lay.pages:
+        rows = {}
+        for p, side, _ in page:
+            rows.setdefault(p.y, {})[p.x] = side
+        # front on the left, back on the right, in all four rows of both faces
+        assert len(rows) == 4 and all([r[x] for x in sorted(r)] == ["front", "back"] for r in rows.values())
+    for (f, s1, _), (b, s2, _) in zip(*lay.pages):
+        assert {s1, s2} == {"front", "back"} and 210 - (b.x + b.w) == pytest.approx(f.x, abs=0.01)
+
+
+def test_four_sets_on_one_page_and_fronts_only():
+    page = L.same_page_layout(4, (85.6, 54)).pages[0]
+    assert [s for _, s, _ in page] == ["front", "back"] * 4
+    assert all(s == "front" for _, s, _ in L.fronts_layout(4, (85.6, 54)).pages[0])
+
+
+@pytest.mark.parametrize("mode, back, copies, pages, sheets", [
+    ("same_page", True, 1, 1, 1), ("same_page", True, 5, 1, 1), ("same_page", True, 6, 2, 2), ("same_page", True, 123, 25, 25),
+    ("duplex", True, 1, 2, 1), ("duplex", True, 23, 6, 3), ("same_page", False, 12, 2, 2)])
+def test_any_number_of_copies(mode, back, copies, pages, sheets):
+    job = L.copies_job(copies, (85.6, 54), mode, back)
+    placed = [side for page in job.layout.pages for _, side, _ in page]
+    assert placed.count("front") == copies and placed.count("back") == (copies if back else 0)
+    assert len(job.layout.pages) == pages and job.sheets == sheets
+    # what goes to the printer: the same number again, with full sheets sent as copies of one sheet
+    printed = [side for run, times in job.print_runs for _ in range(times) for i in run for _, side, _ in job.layout.pages[i]]
+    assert sorted(printed) == sorted(placed) and len(job.print_runs) <= 2
+
+
+def test_big_cards_take_a_page_each():
+    job = L.copies_job(2, (190, 190))
+    assert [[s for _, s, _ in p] for p in job.layout.pages] == [["front"], ["back"]] * 2

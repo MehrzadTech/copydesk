@@ -3,10 +3,9 @@ from __future__ import annotations
 
 from datetime import date
 
-from PySide6.QtCore import QDate, Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-                               QHBoxLayout, QHeaderView, QLineEdit, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                               QHeaderView, QLineEdit, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
 from ... import config
@@ -14,6 +13,8 @@ from ...modules.bills import counter as C
 from ...modules.bills import reports
 from ...storage import backup as B
 from .. import theme as T
+from ..preview import show_pdf_file
+from ..responsive import WrapRow
 from ..dialogs import CustomerPicker
 
 
@@ -70,20 +71,20 @@ class LedgerScreen(QWidget):
         self.ctx = ctx
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
+        top = WrapRow()
         top.addWidget(T.page_header("Ledger (udhaar)", "Regulars, schools and offices who pay later. Operators can "
-                                    "add udhaar and payments; only the owner can adjust."), 1)
+                                    "add udhaar and payments; only the owner can adjust."), 1, 420)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search name or phone")
         self.search.textChanged.connect(self.refresh)
-        top.addWidget(self.search)
+        top.addWidget(self.search, 0, 220)
         root.addLayout(top)
-        body = QHBoxLayout()
+        body = WrapRow(spacing=14, fill=True)
         c1, l1 = T.card(title="Customers")
         self.cust = _table(["Name", "Kind", "Phone", "Balance", "Last entry"])
         self.cust.itemSelectionChanged.connect(self._entries)
         l1.addWidget(self.cust, 1)
-        b = QHBoxLayout()
+        b = WrapRow()
         b.addWidget(T.button("New customer", "", self._new))
         b.addWidget(T.button("WhatsApp reminder", "", self._remind, "Polite Urdu reminder of the amount due"))
         b.addWidget(T.button("Save list…", "ghost", self._export, "Excel, Word or PDF"))
@@ -91,16 +92,16 @@ class LedgerScreen(QWidget):
         self.total = T.label("", "H2")
         b.addWidget(self.total)
         l1.addLayout(b)
-        body.addWidget(c1, 3)
+        body.addWidget(c1, 3, 400)
         c2, l2 = T.card(title="Entries")
         self.ent = _table(["Date", "Type", "Details", "Amount", "Balance"], 2)
         l2.addWidget(self.ent, 1)
-        a = QHBoxLayout()
+        a = WrapRow()
         a.addWidget(T.button("Receive payment", "success", self._pay))
         a.addWidget(T.button("Add udhaar", "", self._credit))
         a.addWidget(T.button("Adjust (owner)", "", self._adjust))
         l2.addLayout(a)
-        s = QHBoxLayout()
+        s = WrapRow()
         self.d1, self.d2 = QDateEdit(), QDateEdit()
         for d in (self.d1, self.d2):
             d.setCalendarPopup(True)
@@ -112,7 +113,7 @@ class LedgerScreen(QWidget):
         s.addWidget(self.d2)
         s.addWidget(T.button("Make PDF", "primary", self._statement))
         l2.addLayout(s)
-        body.addWidget(c2, 4)
+        body.addWidget(c2, 4, 420)
         root.addLayout(body, 1)
 
     def showEvent(self, e):
@@ -236,16 +237,15 @@ class LedgerScreen(QWidget):
         reports.statement_pdf(self.ctx.db, cid, out, self.d1.date().toString("yyyy-MM-dd"),
                               self.d2.date().toString("yyyy-MM-dd"))
         self.ctx.db.audit("export", self.ctx.staff_id, f"statement {name}")
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
+        show_pdf_file(self, out, "Statement")
 
 
 class CashCloseScreen(QWidget):
     def __init__(self, ctx, go):
         super().__init__()
         self.ctx = ctx
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
         left = QVBoxLayout()
         left.addWidget(T.page_header("Cash close", "Count the drawer at day end. Closing needs the owner PIN and "
                                      "starts a backup."))
@@ -253,7 +253,7 @@ class CashCloseScreen(QWidget):
         self.t = _table(["", "Amount"])
         self.t.setMinimumHeight(360)
         l1.addWidget(self.t)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Cash paid out…", "", self._cash_out))
         row.addWidget(T.button("Set opening cash (owner)…", "ghost", self._opening))
         row.addStretch(1)
@@ -267,7 +267,6 @@ class CashCloseScreen(QWidget):
         lw.setLayout(left)
         root.addWidget(lw, 1)
         c2, l2 = T.card(title="Close the day")
-        c2.setFixedWidth(340)
         self.expected = T.label("", "Big")
         l2.addWidget(T.label("Expected in drawer", "Muted"))
         l2.addWidget(self.expected)
@@ -275,7 +274,7 @@ class CashCloseScreen(QWidget):
         self.counted.setRange(0, 100_000_000)
         self.counted.setDecimals(0)
         self.counted.setPrefix("Rs ")
-        self.counted.setStyleSheet("font-size: 18px;")
+        self.counted.setStyleSheet("font-size: 22px;")
         self.counted.valueChanged.connect(self._diff)
         l2.addWidget(T.label("Counted cash"))
         l2.addWidget(self.counted)
@@ -288,7 +287,7 @@ class CashCloseScreen(QWidget):
         l2.addWidget(T.label("Past closes", "H2"))
         self.hist = _table(["Day", "Expected", "Counted"])
         l2.addWidget(self.hist, 1)
-        root.addWidget(c2)
+        root.addWidget(c2, 0, 330)
 
     def showEvent(self, e):
         self.refresh()
@@ -396,5 +395,5 @@ class CashCloseScreen(QWidget):
         except Exception as e:  # noqa: BLE001
             msg += f"\nBackup failed: {e}. Check the backup drive in Settings."
         T.info(self, msg)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
+        show_pdf_file(self, out, "Cash close")
         self.refresh()

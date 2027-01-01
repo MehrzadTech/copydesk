@@ -39,7 +39,7 @@ def main() -> int:
     app.setApplicationName(config.APP_NAME)
     app.setOrganizationName(config.PUBLISHER)
     T.load_fonts()
-    app.setStyleSheet(T.QSS)
+    T.apply(app)
     icon = config.assets_dir() / "icons" / "copydesk.png"
     if icon.exists():
         from PySide6.QtGui import QIcon
@@ -53,16 +53,21 @@ def main() -> int:
     from app.ui.setup_wizard import SetupWizard
 
     ctx = AppContext()
-    from app import i18n
-    i18n.load_from(ctx.db)
-    i18n.install(app)
-    if not ctx.db.is_set_up():
-        if SetupWizard(ctx).exec() != SetupWizard.DialogCode.Accepted:
-            return 0
-        ctx.refresh_licence()
-    win = MainWindow(ctx)
-    win.show()
-    return app.exec()
+    try:
+        from app import i18n
+        i18n.load_from(ctx.db)
+        i18n.install(app)
+        if not ctx.db.is_set_up():
+            if SetupWizard(ctx).exec() != SetupWizard.DialogCode.Accepted:
+                return 0
+            ctx.refresh_licence()
+        win = MainWindow(ctx)
+        win.show()
+        return app.exec()
+    finally:
+        ctx.shutdown()  # stop the phone link before its database closes
+        ctx.db.close()
+        ctx.catalog.close()
 
 
 if __name__ == "__main__":

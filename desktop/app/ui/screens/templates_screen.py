@@ -6,19 +6,22 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QTextCharFormat
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
-                               QScrollArea, QSpinBox, QTextEdit, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QSpinBox, QTextEdit, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from ... import config
 from ...modules import doc_presets as DP
 from ...modules import templates as TP
 from .. import theme as T
+from ..preview import DocPreview, quick_office
+from ..responsive import AutoGrid, ScrollColumn, WrapRow
 
 
 def open_with_system(path: Path) -> None:
@@ -35,9 +38,8 @@ class TemplatesScreen(QWidget):
         self.items: list[TP.Template] = []
         self.cur: TP.Template | None = None
         self.boxes: dict[str, QLineEdit] = {}
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
 
         left = QVBoxLayout()
         left.addWidget(T.page_header("Word and Excel templates", "CVs, affidavits, court papers, agreements, applications, "
@@ -50,7 +52,7 @@ class TemplatesScreen(QWidget):
         self.tree.setHeaderHidden(True)
         self.tree.itemSelectionChanged.connect(self._picked)
         left.addWidget(self.tree, 1)
-        row = QHBoxLayout()
+        row = WrapRow()
         row.addWidget(T.button("Refresh online", "ghost", self._refresh, "Get new and updated templates and forms"))
         row.addWidget(T.button("Add my own file…", "ghost", self._add_own, "Keep a Word or Excel file of yours as a template"))
         left.addLayout(row)
@@ -58,9 +60,11 @@ class TemplatesScreen(QWidget):
         left.addWidget(self.src)
         lw = QWidget()
         lw.setLayout(left)
-        lw.setMaximumWidth(380)
-        root.addWidget(lw)
+        root.addWidget(lw, 0, 280)
 
+        middle = QVBoxLayout()
+        middle.setContentsMargins(0, 0, 0, 0)
+        middle.setSpacing(14)
         mid, ml = T.card(title="Fill the blanks", sub="Empty blanks print as a line to write on")
         self.title = T.label("Pick a template", "H2", wrap=True)
         ml.addWidget(self.title)
@@ -68,14 +72,10 @@ class TemplatesScreen(QWidget):
         ml.addWidget(self.desc)
         self.form_host = QWidget()
         self.form = QFormLayout(self.form_host)
-        sc = QScrollArea()
-        sc.setWidgetResizable(True)
-        sc.setWidget(self.form_host)
-        ml.addWidget(sc, 1)
-        root.addWidget(mid, 1)
+        ml.addWidget(self.form_host)
+        middle.addWidget(mid)
 
         right, rl = T.card(title="Header and paper")
-        right.setFixedWidth(330)
         self.h_on = QCheckBox("Header on top")
         rl.addWidget(self.h_on)
         f = QFormLayout()
@@ -89,13 +89,22 @@ class TemplatesScreen(QWidget):
         self.stamp.setRange(0, 200)
         self.stamp.setSuffix(" mm")
         self.stamp_row = QWidget()
-        sr = QHBoxLayout(self.stamp_row)
-        sr.setContentsMargins(0, 0, 0, 0)
+        sr = WrapRow(self.stamp_row)
         sr.addWidget(T.label("Blank at top for the stamp"))
         sr.addWidget(self.stamp)
         sr.addWidget(T.button("Test page", "ghost", self._stamp_test, "Print a Legal page with lines at these distances to check your stamp paper"))
         rl.addWidget(self.stamp_row)
-        rl.addSpacing(8)
+        middle.addWidget(right)
+        middle.addStretch(1)
+        mw = QWidget()
+        mw.setLayout(middle)
+        root.addWidget(ScrollColumn(mw), 1, 380)
+
+        pc, pl = T.card(title="Preview", sub="Changes as you type")
+        self.preview = DocPreview("Pick a template to see it here", 420)
+        pl.addWidget(self.preview, 1)
+        bg = AutoGrid(cell=130, most=3)
+        pl.addLayout(bg)
         for text, kind, slot, tip in (
                 ("Open in Word / Excel", "primary", self._open_office, "Fills the blanks and opens the file in Microsoft Word or Excel"),
                 ("Edit here", "", self._edit_here, "A simple editor inside CopyDesk, no Word needed"),
@@ -104,12 +113,19 @@ class TemplatesScreen(QWidget):
                 ("Make my own copy", "ghost", self._make_mine, "Your copy stays on this PC; updates never change it"),
                 ("Delete my copy", "ghost", self._delete_mine, "")):
             b = T.button(text, kind, slot, tip)
-            b.setMinimumHeight(40)
-            rl.addWidget(b)
+            b.setMinimumHeight(44)
+            bg.addWidget(b)
             if text == "Delete my copy":
                 self.del_btn = b
-        rl.addStretch(1)
-        root.addWidget(right)
+        root.addWidget(pc, 1, 440)
+        self.showing = QTimer(self)
+        self.showing.setSingleShot(True)
+        self.showing.timeout.connect(self._show)
+        for box in (self.h_title, self.h_line, self.left_pic.path, self.right_pic.path):
+            box.textChanged.connect(self._show_soon)
+        for tick in (self.h_on, self.left_pic, self.right_pic):
+            tick.toggled.connect(self._show_soon)
+        self.stamp.valueChanged.connect(self._show_soon)
 
     def _pic_row(self, lay, label):
         w = QWidget()
@@ -186,23 +202,107 @@ class TemplatesScreen(QWidget):
             T.warn(self, f"This template could not be read: {e}")
             names = []
         today = datetime.now().strftime("%d-%m-%Y")
+        self.entries = {}
+        groups = TP.cv_groups(names) if t.folder == "CVs" else {}
         for n in names:
+            key, _, num = n.rpartition(" ")
+            group = next((g for g, keys in groups.items() if key in keys and num.isdigit()), None)
+            if group:
+                if group not in self.entries:
+                    self._entry_section(group, groups[group])
+                continue
             e = QLineEdit()
             if n == "Date":
                 e.setText(today)
+            e.textChanged.connect(self._show_soon)
             self.form.addRow(n, e)
             self.boxes[n] = e
         self.stamp_row.setVisible(t.layout == "stamp")
         self.h_on.setChecked(t.folder in ("Certificates", "Applications") or t.id.startswith("cv-"))
         self.right_pic.setChecked(False)
         self.del_btn.setVisible(t.source == "mine")
+        self.preview.clear("Opening…")
+        self._show_soon()
+
+    def _entry_section(self, title, keys):
+        host = QWidget()
+        layout = QVBoxLayout(host)
+        layout.setContentsMargins(0, 8, 0, 8)
+        rows = self.entries[title] = []
+
+        def update_labels():
+            for i, (_, heading, remove, _) in enumerate(rows, 1):
+                heading.setText(f"{title} {i}")
+                remove.setVisible(len(rows) > 1)
+            self._show_soon()
+
+        def remove_entry(row):
+            if any(field.text().strip() for field in row[3].values()):
+                if not T.ask(self, f"Remove {row[1].text()} and its details?"):
+                    return
+            rows.remove(row)
+            layout.removeWidget(row[0])
+            row[0].deleteLater()
+            update_labels()
+
+        def add_entry(focus=True):
+            panel = QWidget()
+            form = QFormLayout(panel)
+            form.setContentsMargins(0, 0, 0, 0)
+            bar = QHBoxLayout()
+            heading = T.label("", "H2")
+            remove = T.button("Remove", "ghost", lambda: remove_entry(row))
+            bar.addWidget(heading, 1)
+            bar.addWidget(remove)
+            form.addRow(bar)
+            fields = {}
+            for key in keys:
+                field = fields[key] = QLineEdit()
+                field.textChanged.connect(self._show_soon)
+                form.addRow(key, field)
+            row = (panel, heading, remove, fields)
+            rows.append(row)
+            layout.insertWidget(len(rows) - 1, panel)
+            update_labels()
+            if focus:
+                next(iter(fields.values())).setFocus()
+
+        layout.addWidget(T.button("+ Add " + title.lower(), "", lambda: add_entry()))
+        self.form.addRow(host)
+        add_entry(False)
+
+    def _show_soon(self, *_):
+        self.showing.start(300)
+
+    def _show(self):
+        """The filled template, made in a folder that is deleted at once: no token, no bill."""
+        if not self.cur:
+            self.preview.clear()
+            return
+        base = config.workspace_dir() / "_convert"
+        base.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=base, ignore_cleanup_errors=True) as d:
+            out = Path(d) / f"preview.{self.cur.kind}"
+            try:
+                TP.fill(self.cur, self._values(), out, self._opts(save=False))
+                pages = quick_office(out)
+            except Exception:  # noqa: BLE001  (a template that can't be filled says so when it is used)
+                pages = None
+        if pages is None:
+            self.preview.clear("No preview for this template. Use Open in Word / Excel.")
+        else:
+            self.preview.show_pdf(pages, "Totals are worked out in Excel." if self.cur.kind == "xlsx" else "", keep_page=True)
 
     def _values(self) -> dict:
-        return {k: e.text() for k, e in self.boxes.items()}
+        values = {k: e.text() for k, e in self.boxes.items()}
+        for rows in self.entries.values():
+            for i, (_, _, _, fields) in enumerate(rows, 1):
+                values.update({f"{key} {i}": field.text() for key, field in fields.items()})
+        return values
 
-    def _opts(self) -> TP.FillOptions:
+    def _opts(self, save: bool = True) -> TP.FillOptions:
         on = self.h_on.isChecked()
-        if self.cur is not None and self.cur.layout == "stamp":
+        if save and self.cur is not None and self.cur.layout == "stamp":
             self.ctx.db.set(TP.K_STAMP_TOP, self.stamp.value())
         return TP.FillOptions(header_title=self.h_title.text().strip() if on else "",
                               header_line=self.h_line.text().strip() if on else "",
@@ -311,6 +411,7 @@ class TemplatesScreen(QWidget):
         if self.cur and self.cur.source == "mine" and T.ask(self, f"Delete your template “{self.cur.title}” from this PC?"):
             TP.delete_mine(self.ctx.db, self.cur)
             self.cur = None
+            self.preview.clear()
             self.items = TP.catalog(self.ctx.db)
             self._fill_tree()
 

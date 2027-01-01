@@ -73,3 +73,33 @@ def issuer(tmp_path):
 def qapp():
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(home, issuer, qapp, monkeypatch):
+    from app.licence.licence import LicenceService
+    from app.storage.db import ShopDB
+    from app.ui import theme as T
+    from app.ui.context import AppContext
+    from app.ui.main_window import MainWindow
+    from app.ui.screens.shop_tools import K_COPIER, K_EXPENSES
+    monkeypatch.setattr(T, "warn", lambda *a, **k: None)
+    monkeypatch.setattr(T, "info", lambda *a, **k: None)
+    old = qapp.styleSheet()
+    T.apply(qapp)
+    db = ShopDB()
+    db.save_shop("Test Photostate", "Jacobabad", "urban", "en")
+    db.seed_prices("urban")
+    db.add_staff("Owner", "owner", "1234")
+    db.set(K_COPIER, True)
+    db.set(K_EXPENSES, True)
+    lic = LicenceService(db, keys_path=issuer.keys_path)
+    assert lic.install(issuer.licence(lic.machine, plan="pro")).can_work
+    ctx = AppContext(db=db, licence=lic)
+    mw = MainWindow(ctx)
+    mw.showNormal()
+    mw.signin._check("1234")
+    yield mw
+    mw.hide()
+    ctx.shutdown()
+    qapp.setStyleSheet(old)

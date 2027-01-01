@@ -128,8 +128,9 @@ def fields(t: Template) -> list[str]:
     if t.kind == "docx":
         from docx import Document  # noqa: PLC0415
         for p in _docx_texts(Document(str(t.path))):
+            school = t.folder == "CVs" and "{{Last class passed}}" in p.text
             for m in BLANK.finditer(p.text):
-                n = m.group(1).strip()
+                n = m.group(1).strip() + (" 1" if school else "")
                 if not n.startswith("CD_") and n not in names:
                     names.append(n)
     elif t.kind == "xlsx":
@@ -144,6 +145,91 @@ def fields(t: Template) -> list[str]:
                             if n not in names:
                                 names.append(n)
     return names
+
+
+# Numbered fields that belong to the same CV entry must move together.
+_CV_SECTIONS = {
+    "Qualification": ("Degree / certificate", "Board / university", "Degree", "Institute",
+                      "Year", "Marks / grade", "Marks / CGPA", "Marks", "Last class passed", "School"),
+    "Experience": ("Post", "Job title", "Designation", "Work", "Organisation", "Company", "Place",
+                   "Hospital", "School or college", "From", "To", "Years", "Duties", "Classes", "Subjects",
+                   "Department", "Project", "Achievement", "Internship or project"),
+    "Skill": ("Skill", "Clinical skill", "Software or tool"),
+}
+
+
+def cv_groups(names):
+    return {title: fields for title, keys in _CV_SECTIONS.items()
+            if (fields := [key for key in keys if key + " 1" in names])}
+
+
+def _expand_cv(doc, values):
+    """Repeat the original Word row, bullet block or sidebar runs before substitution."""
+    from copy import deepcopy
+    from docx.oxml.ns import qn
+
+    # The simple CV originally used unnumbered school fields.
+    for p in doc.paragraphs:
+        if "{{Last class passed}}" in p.text:
+            for run in p.runs:
+                run.text = BLANK.sub(lambda m: "{{" + m[1] + " 1}}", run.text)
+
+    def repeat(nodes, keys):
+        numbers = [int(num) for name in values for base, _, num in [name.rpartition(" ")]
+                   if base in keys and num.isdecimal()]
+        if not numbers:
+            return
+        first = [node for node in nodes if any("{{" + k + " 1}}" in (node.text or "") for k in keys)]
+        if not first:
+            return
+        anchor = nodes[0]
+        for i in range(1, max(numbers) + 1):
+            for original in first:
+                clone = deepcopy(original)
+                for text in clone.iter(qn("w:t")):
+                    if text.text:
+                        text.text = BLANK.sub(lambda m: "{{" + m[1][:-1] + str(i) + "}}"
+                                              if m[1].endswith(" 1") else m[0], text.text)
+                anchor.addprevious(clone)
+        for node in nodes:
+            node.getparent().remove(node)
+
+    for table in doc.tables:
+        rows = table.rows
+        if len(rows) < 2:
+            continue
+        keys = [c.text for c in rows[0].cells]
+        if keys[0] not in ("Degree", "Degree / certificate", "Post"):
+            continue
+        if not all(c.text == "{{" + k + " 1}}" for c, k in zip(rows[1].cells, keys)):
+            continue
+        # Shipped grids contain empty writing lines after the first entry.
+        if any(c.text.strip() for row in rows[2:] for c in row.cells):
+            continue
+        count = max((int(n) for name in values for k, _, n in [name.rpartition(" ")]
+                     if k in keys and n.isdecimal()), default=0)
+        if count:
+            for row in rows[2:]:
+                table._tbl.remove(row._tr)
+            for i in range(2, count + 1):
+                clone = deepcopy(rows[1]._tr)
+                for text in clone.iter(qn("w:t")):
+                    if text.text:
+                        text.text = text.text.replace(" 1}}", f" {i}}}}}")
+                table._tbl.append(clone)
+
+    # Single-column CVs use paragraphs. Sidebar CVs use several runs in one paragraph.
+    blocks = [doc.paragraphs]
+    for table in doc.tables:
+        if len(table.rows) == 1:
+            for cell in table.rows[0].cells:
+                blocks.extend(p.runs for p in cell.paragraphs)
+    for block in blocks:
+        for keys in _CV_SECTIONS.values():
+            matches = [item for item in block if any(m[1].rpartition(" ")[0] in keys
+                       and m[1].rpartition(" ")[2].isdigit() for m in BLANK.finditer(item.text))]
+            if matches:
+                repeat([item._element for item in matches], keys)
 
 
 def _sub(text: str, values: dict, blank: str) -> str:
@@ -213,6 +299,8 @@ def fill(t: Template, values: dict, out: Path, opts: FillOptions | None = None) 
         from docx import Document  # noqa: PLC0415
         from docx.shared import Mm, Pt  # noqa: PLC0415
         doc = Document(str(t.path))
+        if t.folder == "CVs":
+            _expand_cv(doc, values)
         if opts.header_title or opts.header_line or opts.left_photo or opts.right_photo:
             _header_table(doc, opts)
         for p in _docx_texts(doc):

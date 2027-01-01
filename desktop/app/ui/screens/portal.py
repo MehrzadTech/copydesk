@@ -1,15 +1,19 @@
 """Portal presets: pick the portal → its checklist → drop/capture each item → px + KB → token folder."""
 from __future__ import annotations
 
-from PySide6.QtCore import QUrl
+from pathlib import Path
+
+from PySide6.QtCore import QSignalBlocker, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QListWidget, QSpinBox,
+from PySide6.QtWidgets import (QComboBox, QHeaderView, QListWidget, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ...modules.bills import counter as C
 from ...modules.portal_resize import resize as R
 from ...modules.scan_pdf.pages import build_pdf, clean_page
 from .. import theme as T
+from ..preview import DocPreview
+from ..responsive import AutoGrid, WrapRow
 from ..capture import CaptureBar
 
 
@@ -19,19 +23,19 @@ class PortalScreen(QWidget):
         self.ctx, self.go = ctx, go
         self.presets = []
         self.done: dict[int, str] = {}
+        self.files: dict[int, Path] = {}   # item → the file made for it
+        self.done_job = 0                  # the token those files belong to
         self.charged = set()
-        root = QHBoxLayout(self)
+        root = WrapRow(self, spacing=14, fill=True)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(14)
 
         c1, l1 = T.card(title="Portal")
-        c1.setFixedWidth(260)
         self.portals = QListWidget()
         self.portals.currentTextChanged.connect(self._load_presets)
         l1.addWidget(self.portals, 1)
         l1.addWidget(T.label("Limits marked 'check' are examples until Mehrzad Technologies confirms them in an "
                              "update pack. Always compare with the portal's own instructions.", "Muted", wrap=True))
-        root.addWidget(c1)
+        root.addWidget(c1, 0, 240)
 
         mid = QVBoxLayout()
         mid.addWidget(T.page_header("Portal upload pack", "Each item is sized to the portal's pixel and KB limit and "
@@ -39,10 +43,12 @@ class PortalScreen(QWidget):
         c2, l2 = T.card(title="Checklist")
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["Item", "Size", "KB limit", "Status", "Note"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.currentCellChanged.connect(lambda r, _c, was, _d: self._show(r) if r != was else None)
         l2.addWidget(self.table, 1)
         l2.addWidget(T.label("Select an item, then capture or import it:", "Muted"))
         self.bar = CaptureBar(ctx, sides=("item",), multi=True)
@@ -51,7 +57,7 @@ class PortalScreen(QWidget):
         mid.addWidget(c2, 1)
 
         c3, l3 = T.card(title="Custom size")
-        f = QFormLayout()
+        l3.addWidget(T.label("W · H · min · max · kind", "Muted"))
         self.cw, self.chh, self.cmin, self.cmax = QSpinBox(), QSpinBox(), QSpinBox(), QSpinBox()
         for s, v, suf in ((self.cw, 350, " px"), (self.chh, 450, " px"), (self.cmin, 10, " KB"), (self.cmax, 100, " KB")):
             s.setRange(0, 20000)
@@ -59,23 +65,27 @@ class PortalScreen(QWidget):
             s.setSuffix(suf)
         self.ctype = QComboBox()
         self.ctype.addItems(["photo", "signature", "thumb", "document"])
-        row = QHBoxLayout()
+        row = AutoGrid(cell=110)
         for w in (self.cw, self.chh, self.cmin, self.cmax, self.ctype):
             row.addWidget(w)
-        f.addRow("W · H · min · max · kind", row)
-        l3.addLayout(f)
+        l3.addLayout(row)
         l3.addWidget(T.label("Choose 'Custom size' in the checklist to use these numbers. 0 px keeps that side free.",
                              "Muted", wrap=True))
         mid.addWidget(c3)
-        acts = QHBoxLayout()
+        acts = WrapRow()
         self.status = T.label("", "Muted")
-        acts.addWidget(self.status, 1)
+        acts.addWidget(self.status, 1, 200)
         acts.addWidget(T.button("Open token folder", "primary", self._open_folder))
         mid.addLayout(acts)
         mw = QWidget()
         mw.setLayout(mid)
-        root.addWidget(mw, 1)
+        root.addWidget(mw, 1, 560)
+        c4, l4 = T.card(title="Preview", sub="The file for upload")
+        self.preview = DocPreview("Capture an item to see the finished file here", 380)
+        l4.addWidget(self.preview, 1)
+        root.addWidget(c4, 0, 300)
         self.pending_image = None
+        ctx.job_changed.connect(self._job_changed)
 
     def showEvent(self, e):
         cur = self.portals.currentItem().text() if self.portals.currentItem() else None
@@ -87,6 +97,21 @@ class PortalScreen(QWidget):
         elif names:
             self.portals.setCurrentRow(0)
         super().showEvent(e)
+
+    def _job_changed(self, job_id: int):
+        """Another customer's token: their list starts empty, and the last customer's files are not on show."""
+        if self.files and job_id != self.done_job:
+            self.done, self.files = {}, {}
+            for r in range(self.table.rowCount()):
+                self.table.setItem(r, 3, QTableWidgetItem("Waiting"))
+            self.preview.clear()
+
+    def _show(self, row: int):
+        p = self.files.get(self.presets[row]["id"]) if 0 <= row < len(self.presets) else None
+        if p is not None:
+            self.preview.show_file(p)
+        else:
+            self.preview.clear()
 
     def receive(self, image=None, **_):
         """Called when another screen hands over a picture (e.g. the passport photo)."""
@@ -154,6 +179,7 @@ class PortalScreen(QWidget):
         self.ctx.register(out, "photo" if p.doc_type in ("photo", "signature", "thumb") else "scan")
         pid = self.presets[self.table.currentRow()]["id"]
         self.done[pid] = ("✔ " if ok else "⚠ ") + msg
+        self.files[pid], self.done_job = out, self.ctx.job_id
         self.table.setItem(self.table.currentRow(), 3, QTableWidgetItem(self.done[pid]))
         self.status.setText(f"Saved {out.name}")
         key = (self.ctx.job_id, p.portal)
@@ -164,8 +190,10 @@ class PortalScreen(QWidget):
             except C.CounterError:
                 pass
         nxt = self.table.currentRow() + 1
+        self.preview.show_file(out)
         if nxt < len(self.presets) - 1:
-            self.table.selectRow(nxt)
+            with QSignalBlocker(self.table):   # ready for the next item, with this one still on show
+                self.table.selectRow(nxt)
 
     def _open_folder(self):
         try:

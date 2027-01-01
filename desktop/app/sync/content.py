@@ -3,14 +3,16 @@ admissions, scholarships, notices) and their forms. Kept in the shop DB so it op
 from __future__ import annotations
 
 import re
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 from .. import config
+from . import recruitment
 
 K_JOBS = "jobs_cache"     # {"at": iso, "version": str, "jobs": [...]}
 KINDS = {"job": "Job", "result": "Result", "admit_card": "Admit card", "admission": "Admission",
-         "scholarship": "Scholarship", "notice": "Notice"}
+         "scholarship": "Scholarship", "notice": "Notice", "form": "Form"}
 
 
 def cached(db) -> dict:
@@ -18,7 +20,10 @@ def cached(db) -> dict:
 
 
 def refresh(db, client) -> dict:
-    d = client.call("GET", "/v1/jobs")
+    return store_feed(db, client.call("GET", "/v1/jobs"))
+
+
+def store_feed(db, d):
     out = {"at": datetime.now().isoformat(timespec="seconds"), "version": d.get("version", ""),
            "jobs": d.get("jobs", []), "provinces": d.get("provinces", [])}
     old = cached(db)
@@ -40,22 +45,42 @@ def jobs_dir() -> Path:
 
 
 def local_file(f: dict) -> Path:
-    safe = re.sub(r"[^A-Za-z0-9._ -]", "_", f.get("name") or "form")[:80]
-    return jobs_dir() / f"{f['id']}_{safe}"
+    safe = re.sub(r"[^A-Za-z0-9._ -]", "_", f.get("name") or "form")
+    uid = re.sub(r"[^A-Za-z0-9_-]", "-", str(f["id"]))[:64]
+    name = Path(safe)
+    return jobs_dir() / f"{uid}_{name.stem[:80]}{name.suffix}"
+
+
+def ready(f):
+    path = local_file(f)
+    return path.is_file() and path.stat().st_size > 0 and (not f.get("size") or path.stat().st_size == f["size"])
 
 
 def download(client, f: dict) -> Path:
-    """The form file, from this PC's copy when it has one."""
-    import urllib.request  # noqa: PLC0415
+    """Store only fully downloaded files. Never edit the cached original."""
+    import urllib.request
     dest = local_file(f)
-    if dest.exists() and dest.stat().st_size == f.get("size"):
+    if ready(f):
         return dest
-    req = urllib.request.Request(client.base + f["url"], headers={"User-Agent": f"CopyDesk-Desktop/{config.APP_VERSION}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        data = r.read()
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    tmp.write_bytes(data)
-    tmp.replace(dest)
+    if f.get("official_pdf"):
+        if dest.suffix.lower() != ".pdf":
+            raise ValueError("Expected an official PDF.")
+        data = recruitment.read(f["url"], recruitment.MAX_PDF)
+        if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-4096:]:
+            raise ValueError("This site did not return a complete PDF. Use Official page.")
+    else:
+        req = urllib.request.Request(client.base + f["url"], headers={"User-Agent": f"CopyDesk-Desktop/{config.APP_VERSION}"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read()
+    if not data or (f.get("size") and len(data) != f["size"]):
+        raise ValueError("Incomplete file. Please try again.")
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as temp:
+        tmp = Path(temp.name)
+        temp.write(data)
+    try:
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
     return dest
 
 
@@ -72,5 +97,11 @@ def share_text(j: dict) -> str:
         lines.append(f"Who can apply: {j['qualification']}")
     if j.get("last_date"):
         lines.append(f"Last date: {j['last_date']}")
+    if j.get("source") in recruitment.SOURCES:
+        lines.append(j.get("how_to_apply", ""))
+        lines.append("Official page: " + j["official_url"])
+        if j.get("files"):
+            lines.append("PDF: " + j["files"][0]["url"])
+        return "\n".join(lines)
     lines.append(f"Details and form: https://copydesk.mehrzad.pk/jobs/#{j.get('id', '')}")
     return "\n".join(lines)
