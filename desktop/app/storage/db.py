@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .. import config
+from . import hub_seed
 from .schema import CATALOG_SCHEMA, SHOP_SCHEMA
 
 
@@ -118,10 +119,12 @@ DEFAULT_PRICES = [
     ("portal_pack", "Portal upload pack", "پورٹل اپلوڈ", "job", 100, None, None),
     ("scan_pdf", "Scan to PDF", "اسکین پی ڈی ایف", "page", 30, None, None),
     ("pvc_card", "PVC card copy", "پی وی سی کارڈ", "card", 150, None, None),
+    ("bulk_card", "School / staff ID card (from a list)", "اسکول / اسٹاف کارڈ (لسٹ سے)", "card", 60, 50, 50),
     ("form_typing", "Form / application typing", "درخواست ٹائپنگ", "job", 300, None, None),
     ("urdu_typing", "Urdu composing", "اردو کمپوزنگ", "page", 300, None, None),
     ("form_print", "Online form / result printout", "فارم پرنٹ", "page", 40, None, None),
     ("lamination", "Lamination", "لیمینیشن", "page", 50, None, None),
+    ("card_design", "Wedding / visiting card design", "شادی یا وزٹنگ کارڈ ڈیزائن", "job", 300, None, None),
     ("binding", "Binding", "بائنڈنگ", "job", 80, None, None),
 ]
 
@@ -148,7 +151,18 @@ class ShopDB(_Base):
                          ("order_note", "TEXT NOT NULL DEFAULT ''")):
             if col not in cols:
                 self.exec(f"ALTER TABLE job ADD COLUMN {col} {ddl}")
-        if self.get("rates_v6") or not self.one("SELECT 1 FROM shop WHERE id=1"):
+        if not self.get("rates_cards") and self.one("SELECT 1 FROM shop WHERE id=1") \
+                and self.val("SELECT COUNT(*) FROM price_item", (), 0):   # a service newer than this shop's rates
+            code, en, ur, unit, price, _, _ = next(r for r in DEFAULT_PRICES if r[0] == "card_design")
+            price = round_to(price * AREA_FACTOR.get(self.shop()["area_type"], 1.0), 5)
+            self.exec("INSERT OR IGNORE INTO price_item(service_code,label_en,label_ur,unit,unit_price) VALUES(?,?,?,?,?)",
+                      (code, en, ur, unit, price))
+            self.set("rates_cards", 1)
+        shop = self.shop()
+        if shop and self.val("SELECT COUNT(*) FROM price_item", (), 0) \
+                and not self.one("SELECT 1 FROM price_item WHERE service_code='bulk_card'"):
+            self.seed_prices(shop["area_type"], only="bulk_card")
+        if self.get("rates_v6") or not shop:
             return
         from ..modules import rates  # noqa: PLC0415
         if self.val("SELECT COUNT(*) FROM price_item", (), 0):
@@ -170,9 +184,12 @@ class ShopDB(_Base):
             "area_type=excluded.area_type, language=excluded.language",
             (name, city, area_type, language))
 
-    def seed_prices(self, area_type: str, replace: bool = False) -> None:
+    def seed_prices(self, area_type: str, replace: bool = False, only: str = "") -> None:
+        """only: just this rate, for shops that set up before it existed."""
         f = AREA_FACTOR.get(area_type, 1.0)
         for code, en, ur, unit, price, bulk, bulk_from in DEFAULT_PRICES:
+            if only and code != only:
+                continue
             p = round_to(price * f, 1 if price * f < 10 else 5)
             b = round_to(bulk * f, 1) if bulk else None
             if replace:
@@ -184,7 +201,8 @@ class ShopDB(_Base):
                 self.exec("INSERT OR IGNORE INTO price_item(service_code,label_en,label_ur,unit,unit_price,"
                           "bulk_price,bulk_from_qty) VALUES(?,?,?,?,?,?,?)",
                           (code, en, ur, unit, p, b, bulk_from))
-        self.set("rates_v6", 1)
+        if not only:
+            self.set("rates_v6", 1)
 
     # ---- settings
     def get(self, key: str, default: Any = None) -> Any:
@@ -297,12 +315,6 @@ SEED_BLOCKED = [
     ("layout", "mrz_band"),
 ]
 
-SEED_LINKS = [
-    ("BISP status (official)", "https://8171.bisp.gov.pk", "This check is free. Never pay an agent and never share a PIN or OTP."),
-    ("FPSC (official)", "https://www.fpsc.gov.pk", "Apply only on the official site; fees by PSID."),
-    ("Passport (official DGIP)", "https://onlinemrp.dgip.gov.pk", "Check photo rules on the official site."),
-]
-
 
 class CatalogDB(_Base):
     def __init__(self, path: Path | str | None = None, seed: bool = True):
@@ -311,6 +323,26 @@ class CatalogDB(_Base):
             self.conn.executescript(CATALOG_SCHEMA)
         if seed and not self.one("SELECT 1 FROM meta WHERE key='seeded'"):
             self.seed()
+        self.load_hub()
+
+    def load_hub(self) -> None:
+        """Checklists and official links: also on PCs whose catalogue is older than this version of the app."""
+        with self._lock:
+            have = {r[1] for r in self.conn.execute("PRAGMA table_info(official_link)")}
+            for col in ("category", "charge"):
+                if col not in have:
+                    self.conn.execute(f"ALTER TABLE official_link ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        if int(self.val("SELECT value FROM meta WHERE key='hub_version'", (), 0)) >= hub_seed.HUB_VERSION:
+            return
+        with self.tx():
+            self.conn.execute("DELETE FROM checklist")
+            self.conn.execute("DELETE FROM official_link")
+            for name, match, portal, fee, items, url, seen in hub_seed.CHECKLISTS:
+                self.conn.execute("INSERT INTO checklist(exam_or_portal,items_json,source_url,verified_on) VALUES(?,?,?,?)",
+                                  (name, json.dumps({"match": match, "portal": portal, "fee": fee, "items": items}, ensure_ascii=False), url, seen))
+            self.conn.executemany("INSERT INTO official_link(label,url,category,charge,free_service_note,verified_on) "
+                                  "VALUES(?,?,?,?,?,?)", hub_seed.LINKS)
+            self.conn.execute("INSERT OR REPLACE INTO meta VALUES('hub_version', ?)", (str(hub_seed.HUB_VERSION),))
 
     def seed(self, forms_dir: Path | None = None) -> None:
         with self.tx():
@@ -325,8 +357,6 @@ class CatalogDB(_Base):
                                   "background,sheet_layouts) VALUES(?,?,?,?,?,?,?)", row)
             for row in SEED_BLOCKED:
                 self.conn.execute("INSERT INTO blocked_pattern(kind,value) VALUES(?,?)", row)
-            for row in SEED_LINKS:
-                self.conn.execute("INSERT INTO official_link(label,url,free_service_note) VALUES(?,?,?)", row)
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES('seeded', ?)", (now_iso(),))
             self.conn.execute("INSERT OR REPLACE INTO meta VALUES('pack_version', 'builtin-0.1')")
         self.load_forms(forms_dir or (config.shared_dir() / "print-templates" / "forms"))

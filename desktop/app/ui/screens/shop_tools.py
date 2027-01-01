@@ -9,12 +9,13 @@ from datetime import date, datetime
 from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt
-from PySide6.QtWidgets import (QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGridLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGridLayout,
                                QHBoxLayout, QLineEdit, QSpinBox, QVBoxLayout, QWidget)
 
 from ...modules.bills import counter as C
 from ...storage import archive
 from .. import theme as T
+from ...i18n import tr
 from ..preview import DocPreview
 from ..responsive import AutoGrid, WrapRow, shrinkable
 from .extra import _row, _rows_of, _table
@@ -209,7 +210,7 @@ class CustomersScreen(QWidget):
         old = C.job(db, jid)
         new = C.new_job(db, self.ctx.staff_id, customer_id=old["customer_id"])
         for it in C.items(db, jid):
-            C.add_item(db, new, it["service_code"], it["qty"], it["label"])
+            C.add_item(db, new, it["service_code"], it["qty"], it["label"], source="repeat")
         self.ctx.set_job(new) if hasattr(self.ctx, "set_job") else None
         self.ctx.jobs_updated.emit()
         T.info(self, f"New token {C.job(db, new)['token_no']} with the same work. Print the files with Print again.")
@@ -317,24 +318,27 @@ class BulkOrderDialog(QDialog):
 # ---------------------------------------------------------------- page count check
 
 class PageCountDialog(QDialog):
-    """Each printer's own counter at the start and end of the day, against the pages billed."""
+    """Pages printed (counted by the PC, or a printer's own counter) against the pages billed."""
 
     def __init__(self, ctx, parent=None, day: str | None = None):
         super().__init__(parent)
-        from ...devices import printers  # noqa: PLC0415
-        from ...modules import stock as ST  # noqa: PLC0415
-        self.ctx, self.day = ctx, day or date.today().isoformat()
+        from ...devices import page_meter, printers  # noqa: PLC0415
+        from ...modules import print_check as PC  # noqa: PLC0415
+        self.ctx, self.PC, self.day = ctx, PC, day or date.today().isoformat()
         self.setWindowTitle("Page count check")
-        self.setMinimumWidth(620)
+        self.setMinimumWidth(680)
         lay = QVBoxLayout(self)
-        lay.addWidget(T.label("Read each printer's page counter (on its screen or its status page) when you open and when you close. "
-                              "CopyDesk compares the pages printed with the pages billed today.", "Muted", wrap=True))
-        names = [n for n in printers.printer_names() if "pdf" not in n.lower() and "onenote" not in n.lower() and "xps" not in n.lower()] or ["Photocopier / printer 1"]
+        lay.addWidget(T.label("CopyDesk counts what this PC prints from any program while it is open. For a photocopier, type its own page counter when you open and when you close.", "Muted", wrap=True))
+        self.seen = PC.queue(ctx.db, self.day)
+        typed = [r["printer"] for r in ctx.db.q("SELECT printer FROM printer_count WHERE day=?", (self.day,))]
+        # the photocopier always has a row: it is the one the PC can't count
+        names = list(dict.fromkeys([*self.seen, *typed, *[n for n in printers.printer_names() if page_meter.is_paper(n)][:5],
+                                    "Photocopier / printer 1"]))
         self.rows = []
         g = QGridLayout()
-        for c, h in enumerate(("Printer", "Start of day", "End of day", "Printed")):
+        for c, h in enumerate(("Printer", "Counted by the PC", "Start of day", "End of day", "Printed")):
             g.addWidget(T.label(h, "H2"), 0, c)
-        for i, n in enumerate(names[:6], 1):
+        for i, n in enumerate(names, 1):
             r = ctx.db.one("SELECT * FROM printer_count WHERE day=? AND printer=?", (self.day, n))
             s, e = QSpinBox(), QSpinBox()
             for w, v in ((s, r["start_count"] if r else None), (e, r["end_count"] if r else None)):
@@ -343,14 +347,20 @@ class PageCountDialog(QDialog):
                 w.valueChanged.connect(self._sum)
             out = T.label("")
             g.addWidget(T.label(n), i, 0)
-            g.addWidget(s, i, 1)
-            g.addWidget(e, i, 2)
-            g.addWidget(out, i, 3)
+            g.addWidget(T.label(str(self.seen[n]) if n in self.seen else "–"), i, 1)
+            g.addWidget(s, i, 2)
+            g.addWidget(e, i, 3)
+            g.addWidget(out, i, 4)
             self.rows.append((n, s, e, out))
         lay.addLayout(g)
-        self.billed = ST.pages_on(ctx.db, self.day)
+        self.separate = QCheckBox("Photocopies are made on a machine this PC can't count")
+        self.separate.setChecked(bool(ctx.db.get(PC.K_SEPARATE, True)))
+        self.separate.toggled.connect(self._sum)
+        lay.addWidget(self.separate)
         self.result = T.label("", "H2", wrap=True)
         lay.addWidget(self.result)
+        self.note = T.label("", "Muted", wrap=True)
+        lay.addWidget(self.note)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         sv = bb.addButton("Save", QDialogButtonBox.ButtonRole.AcceptRole)
         sv.clicked.connect(self._save)
@@ -358,33 +368,34 @@ class PageCountDialog(QDialog):
         lay.addWidget(bb)
         self._sum()
 
-    def _sum(self):
-        total = 0
-        for _, s, e, out in self.rows:
-            n = max(0, e.value() - s.value()) if e.value() else 0
-            out.setText(str(n) if e.value() else "")
-            total += n
-        if not total:
-            self.result.setText(f"Pages billed today: {self.billed}. Enter the counters to compare.")
-            return
-        diff = total - self.billed
-        msg = f"Printed {total} pages; billed {self.billed}."
-        if diff > 0:
-            msg += f" {diff} pages printed without a bill (spoiled copies, tests, or work not entered)."
-            self.result.setStyleSheet(f"color: {T.WARN};")
+    def _sum(self, *_):
+        total, typed = 0, False
+        for n, s, e, out in self.rows:
+            by_counter = bool(s.value()) and e.value() >= s.value()
+            typed |= by_counter
+            pages = e.value() - s.value() if by_counter else self.seen.get(n)
+            out.setText("" if pages is None else str(pages))
+            total += pages or 0
+        billed, left_out = self.PC.billed(self.ctx.db, self.day, typed or not self.separate.isChecked())
+        self.note.setText(tr("Photocopies billed but not compared:") + f" {left_out}" if left_out else "")
+        chk = self.PC.Check(total, billed, left_out)
+        msg = f"{tr('Pages printed')}: {total} · {tr('Pages billed')}: {billed}\n"
+        if chk.missed:
+            msg += f"{tr('Printed without a bill')}: {chk.missed}"
         else:
-            msg += " Everything printed is billed."
-            self.result.setStyleSheet(f"color: {T.OK};")
+            msg += tr("Everything printed is billed.") if total else tr("Nothing counted yet today.")
+        self.result.setStyleSheet(f"color: {T.WARN if chk.missed else T.OK};" if total else "")
         self.result.setText(msg)
 
     def _save(self):
         from ...storage.db import now_iso  # noqa: PLC0415
         for n, s, e, _ in self.rows:
-            if s.value() or e.value():
+            if s.value() or e.value() or self.ctx.db.one("SELECT 1 FROM printer_count WHERE day=? AND printer=?", (self.day, n)):
                 self.ctx.db.exec("INSERT INTO printer_count(day, printer, start_count, end_count, staff_id, updated_at) VALUES(?,?,?,?,?,?) "
                                  "ON CONFLICT(day, printer) DO UPDATE SET start_count=excluded.start_count, end_count=excluded.end_count, "
                                  "staff_id=excluded.staff_id, updated_at=excluded.updated_at",
                                  (self.day, n, s.value() or None, e.value() or None, self.ctx.staff_id, now_iso()))
+        self.ctx.db.set(self.PC.K_SEPARATE, self.separate.isChecked())
         self.ctx.db.audit("page_count", self.ctx.staff_id, self.result.text()[:120])
         T.info(self.parent() or self, "Counters saved.")
         self.accept()

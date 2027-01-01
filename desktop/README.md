@@ -99,6 +99,10 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
   "check" until confirmed in an update pack; a custom size is always available.
 * **Scan to PDF** — pages from any source, cleaned (deskew, shadows, B&W/grey/colour),
   reordered by drag, merged into one PDF with an optional KB limit.
+* **Bulk ID cards** — school, staff and club cards from an Excel or CSV list and a folder of photos
+  (matched by roll number or name). Ten cards on an A4 sheet with the back behind the front, or one per
+  page for a PVC card printer. Official wording, CNIC numbers and CNIC-like colours are refused
+  (`app/modules/id_cards/guard.py`), and this can't be switched off.
 * **PVC copy** — school, staff, club, business and event cards only. Green CNIC-style
   layouts and machine-readable zones are refused, logged, and offered as a paper copy.
 * **Print inbox** — new files from the WhatsApp Desktop download folder, other watched
@@ -106,10 +110,23 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
 * **Forms** — 25 starter templates (applications, affidavit text, office/HR, school,
   college/university, jobs, utilities) in English, Urdu and Sindhi, searchable in Roman Urdu;
   fill the blanks, preview, PDF/.docx/print. Phonetic Urdu/Sindhi typing built in.
+* **Wedding and visiting cards** (Pro) — 6 wedding and 5 visiting card designs in 8 colours, in Urdu or
+  English. Type the names, dates and places and the card changes at once. Prints on A4 with cut marks
+  (2, 3 or 10 cards a sheet) or on card-size paper, front and back; also a picture for WhatsApp and a
+  PDF. Designing is billed once per token (rate "Wedding / visiting card design"), and each printed side as
+  a normal colour or B&W page. The designs are drawn by `app/modules/cards/render.py`.
 * **Urdu typing** — phonetic keyboard pad, PDF/.docx.
+* **School paper maker** — MCQs, short and long questions in English, Urdu or Sindhi (or two languages in
+  one question). Type them, or paste many from Word or WhatsApp. Two papers on one A4 or one, text sized to
+  fit, marks added up, "attempt any 5", lines to write on. The answer key is a page of its own. Papers are
+  saved by themselves for next term. The bill gets the typing once and every page printed.
 * **Ledger** — customers, balances, payments, udhaar, owner adjustments, statement PDF.
 * **Cash close** — expected vs counted cash, digital and udhaar totals, summary PDF and a
   backup.
+* **Time saved** — about how much counter time CopyDesk saved: the real count of ID copies, photo
+  sheets, forms, scans, prints and day closings on this PC, times the minutes each one saves. The
+  minutes are estimates (`KINDS` in `app/modules/savings.py`); the owner changes them on the screen.
+  In the last days of a free trial, and after it ends, the yellow or red line at the top says the same.
 * **Settings (owner PIN)** — shop, prices, staff and PINs, printers and duplex profiles,
   scanner, watched folders, privacy (auto-delete 1–72 h, screen lock), backup/restore with the
   recovery code, licence, update packs, audit log.

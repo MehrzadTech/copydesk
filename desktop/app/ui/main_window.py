@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainW
                                QVBoxLayout, QWidget)
 
 from .. import config, i18n
+from ..modules import savings
 from ..modules.bills import counter as C
 from ..storage import backup as B
 from ..storage import workspace as ws
@@ -20,15 +21,20 @@ from .dialogs import PinPad
 from .home import HomeScreen
 from .phone_notice import PhoneNotice
 from .responsive import PageScroll, PageStack, WrapRow, fit_window
+from .screens.bulk_cards import BulkCardsScreen
+from .screens.cards import CardsScreen
 from .screens.counter import CounterScreen
 from .screens.forms_screen import FormsScreen, UrduPadScreen
 from .screens.id_copy import IdCopyScreen
+from .screens.job_tools import ChecklistsScreen, LinksScreen
 from .screens.ledger import CashCloseScreen, LedgerScreen
 from .screens.passport import PassportScreen
 from .screens.portal import PortalScreen
 from .screens.print_inbox import PrintInboxScreen
 from .screens.pvc import PvcScreen
+from .screens.savings import SavingsScreen
 from .screens.scan_pdf import ScanPdfScreen
+from .screens.school_paper import SchoolPaperScreen
 from .screens.settings import SettingsScreen
 from .screens.shop_tools import CustomersScreen, ExpensesScreen
 from .screens.templates_screen import TemplatesScreen
@@ -42,22 +48,29 @@ NAV = [
     ("portal", "Portal presets", PortalScreen, "portal", False),
     ("scan_pdf", "Scan to PDF", ScanPdfScreen, "scan_pdf", False),
     ("pvc", "PVC copy", PvcScreen, "pvc_copy", False),
+    ("bulk_cards", "Bulk ID cards", BulkCardsScreen, "pvc_copy", False),
     ("id_batch", "ID batch", IdBatchScreen, "id_copy", False),
     ("print_inbox", "Print inbox", PrintInboxScreen, "print_inbox", False),
     ("forms", "Forms", FormsScreen, "forms", False),
     ("templates", "Word & Excel templates", TemplatesScreen, "forms", False),
+    ("cards", "Wedding and visiting cards", CardsScreen, "phase3", False),
     ("urdu", "Urdu typing", UrduPadScreen, "urdu", False),
+    ("school_paper", "School paper maker", SchoolPaperScreen, "forms", False),
     ("customers", "Customer forms", CustomerFormsScreen, "forms", False),
     ("jobs", "Govt jobs", JobsScreen, None, False),
+    ("checklists", "Job checklists", ChecklistsScreen, None, False),
+    ("links", "Official links", LinksScreen, None, False),
     ("shop_today", "Shop today (all PCs)", ShopTodayScreen, None, False),
     ("customers_book", "Customers and orders", CustomersScreen, None, False),
     ("ledger", "Ledger", LedgerScreen, "ledger_read", False),
     ("cash", "Cash close", CashCloseScreen, "ledger_read", False),
     ("stock", "Stock", StockScreen, None, False),
+    ("savings", "Time saved", SavingsScreen, None, False),
     ("expenses", "Expenses and profit", ExpensesScreen, None, True),
     ("settings", "Settings", SettingsScreen, None, True),
 ]
-JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch"}
+JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch",
+               "bulk_cards", "cards", "school_paper"}
 
 
 class IdleFilter(QObject):
@@ -194,6 +207,8 @@ class MainWindow(QMainWindow):
         self.banner_lbl = QLabel("")
         self.banner_lbl.setWordWrap(True)
         bl.addWidget(self.banner_lbl, 1)
+        self.saved_btn = T.button("See time saved", "", lambda: self.go("savings"))
+        bl.addWidget(self.saved_btn)
         bl.addWidget(T.button("Licence…", "", lambda: self.go("settings", tab=6)))
         right.addWidget(self.banner)
         top = QFrame()
@@ -286,6 +301,7 @@ class MainWindow(QMainWindow):
         ctx.phone_batch.connect(self._phone_batch)
         ctx.language_changed.connect(self._restart_for_language)
         ctx.cloud_done.connect(lambda _: (self._brand(), self._stock_check()))
+        ctx.start_page_meter()
         QTimer.singleShot(60_000, self._check_update)
         self.update_timer = QTimer(self)
         self.update_timer.timeout.connect(self._check_update)
@@ -477,6 +493,10 @@ class MainWindow(QMainWindow):
             if st.state == "valid" and st.days_left <= warn:
                 msg = (f"Licence expiring in {st.days_left} day(s). Renew on copydesk.mehrzad.pk (My account) or the "
                        f"CopyDesk phone app to keep working." + (" " + st.message.split(". ", 1)[1] if "internet" in st.message else ""))
+            trial = savings.trial_message(self.ctx.db, st) if st.state == "expired" or st.days_left <= warn else ""
+            if trial:   # what the shop gets from CopyDesk, before it decides
+                msg = trial + (" " + st.message.split(". ", 1)[1] if st.state == "valid" and "internet" in st.message else "")
+            self.saved_btn.setVisible(bool(trial))
             self.banner_lbl.setText(msg)
 
     def _current(self) -> str:

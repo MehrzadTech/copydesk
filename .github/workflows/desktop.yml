@@ -11,6 +11,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: desktop
@@ -28,4 +29,32 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest
       - name: Tests
-        run: python -m pytest -q
+        run: python -m pytest -q --durations=10 -o faulthandler_timeout=300
+
+  # The page count check reads the real Windows print queue, so it is tested on one.
+  windows-print-queue:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -r requirements.txt pytest
+      - name: Test printer that prints to a file
+        shell: powershell
+        run: |
+          Set-Service Spooler -StartupType Manual; Start-Service Spooler
+          New-Item -ItemType Directory -Force C:\cdtest | Out-Null
+          Add-PrinterPort -Name "C:\cdtest\out.prn"
+          Add-PrinterDriver -Name "Generic / Text Only"
+          Add-Printer -Name "CopyDesk test" -DriverName "Generic / Text Only" -PortName "C:\cdtest\out.prn"
+          Get-Printer | Format-Table Name, DriverName, PortName
+      - name: Print queue test
+        env:
+          QT_QPA_PLATFORM: windows
+        run: python -m pytest -q -rs tests/test_page_meter_windows.py

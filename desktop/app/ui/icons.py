@@ -44,6 +44,17 @@ SHAPES = {
         '<path d="M9 3h3" />'
         '<rect x="3" y="11" width="10" height="10" rx="1" />'
     ),
+    "checklists": (   # list-checks
+        '<path d="M13 5h8" />'
+        '<path d="M13 12h8" />'
+        '<path d="M13 19h8" />'
+        '<path d="m3 17 2 2 4-4" />'
+        '<path d="m3 7 2 2 4-4" />'
+    ),
+    "links": (   # link
+        '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />'
+        '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />'
+    ),
     "scan_pdf": (   # scan-text
         '<path d="M3 7V5a2 2 0 0 1 2-2h2" />'
         '<path d="M17 3h2a2 2 0 0 1 2 2v2" />'
@@ -57,6 +68,13 @@ SHAPES = {
         '<rect width="20" height="14" x="2" y="5" rx="2" />'
         '<line x1="2" x2="22" y1="10" y2="10" />'
         '<path d="M6 14h2" />'
+    ),
+    "bulk_cards": (   # id-card-lanyard
+        '<path d="M13.5 8h-3" />'
+        '<path d="m15 2-1 2h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3" />'
+        '<path d="M16.899 22A5 5 0 0 0 7.1 22" />'
+        '<path d="m9 2 3 6" />'
+        '<circle cx="12" cy="15" r="3" />'
     ),
     "print_inbox": (   # printer
         '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />'
@@ -158,6 +176,19 @@ SHAPES = {
     ),
     "open": (   # folder-open
         '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />'
+    ),
+    "school_paper": (   # graduation-cap
+        '<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" />'
+        '<path d="M22 10v6" />'
+        '<path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />'
+    ),
+    "cards": (   # mail
+        '<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7" />'
+        '<rect x="2" y="4" width="20" height="16" rx="2" />'
+    ),
+    "savings": (   # clock
+        '<circle cx="12" cy="12" r="10" />'
+        '<path d="M12 6v6l4 2" />'
     ),
     "phone": (   # smartphone
         '<rect x="6" y="2" width="12" height="20" rx="2" ry="2" />'

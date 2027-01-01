@@ -16,16 +16,16 @@ def test_by_hand_waits_between_the_sides(sheet, qapp, monkeypatch):
     from app.devices import printers
     from app.ui import dialogs, theme as T
     log = []
-    monkeypatch.setattr(printers, "print_pdf", lambda p, pr, col, mode, n, pages=None: log.append((mode, n, pages)))
+    monkeypatch.setattr(printers, "print_pdf", lambda p, pr, col, mode, n, pages=None, count=None: log.append((mode, n, pages, count)))
     monkeypatch.setattr(T, "ask", lambda *a, **k: log.append("ask") or True)
     assert dialogs.print_two_sided(None, sheet, "P", True, "manual_flip", 2)
-    assert log == [("none", 2, [0]), "ask", ("none", 2, [1])]
+    assert log == [("none", 2, [0], None), "ask", ("none", 2, [1], None)]
     log.clear()
     monkeypatch.setattr(T, "ask", lambda *a, **k: False)
     assert not dialogs.print_two_sided(None, sheet, "P", True, "manual_flip")
-    assert log == [("none", 1, [0])]
+    assert log == [("none", 1, [0], None)]
     log.clear()
-    assert dialogs.print_two_sided(None, sheet, "P", True, "auto_long", 3) and log == [("auto_long", 3, None)]
+    assert dialogs.print_two_sided(None, sheet, "P", True, "auto_long", 3) and log == [("auto_long", 3, None, None)]
 
 
 def test_printer_without_duplex_is_done_by_hand(db, qapp, monkeypatch):
@@ -58,7 +58,7 @@ def test_duplex_job_keeps_the_page_size_between_pages(sheet, tmp_path, qapp, mon
             sizes.append(s)
             return super().setPageSize(s)
 
-    def fake(name, colour, duplex, copies):
+    def fake(name, colour, duplex, copies, count):
         pr = Rec()
         pr.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         pr.setOutputFileName(str(out))
@@ -85,7 +85,7 @@ def test_print_and_bill_follow_the_number_of_copies(home, issuer, qapp, monkeypa
     ctx = AppContext(db=db, licence=lic)
     ctx.staff = db.one("SELECT * FROM staff WHERE id=?", (db.add_staff("Owner", "owner", "1234"),))
     log = []
-    monkeypatch.setattr(printers, "print_pdf", lambda p, pr, col, mode, n, pages=None: log.append((mode, n, pages)))
+    monkeypatch.setattr(printers, "print_pdf", lambda p, pr, col, mode, n, pages=None, count=None: log.append((mode, n, pages, count)))
     monkeypatch.setattr(T, "info", lambda *a, **k: None)
     monkeypatch.setattr(id_copy.PrintOptions, "exec", lambda self: True)
     scr = id_copy.IdCopyScreen(ctx, lambda k: None)
@@ -96,7 +96,7 @@ def test_print_and_bill_follow_the_number_of_copies(home, issuer, qapp, monkeypa
         return db.one("SELECT SUM(qty) n FROM job_item WHERE job_id=?", (ctx.job_id,))["n"]
     scr.copies.setValue(12)
     scr._print()
-    assert log == [("none", 2, [0]), ("none", 1, [2])] and billed() == 12
+    assert log == [("none", 2, [0], 12), ("none", 1, [2], 0)] and billed() == 12
     scr._save_pdf()
     assert billed() == 12  # the same copies are not billed twice
     scr.copies.setValue(15)

@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS daily_totals (
   updated_at TEXT NOT NULL,
   pages INTEGER NOT NULL DEFAULT 0,
   stock TEXT NOT NULL DEFAULT '',
+  printed INTEGER,
+  printed_billed INTEGER,
   PRIMARY KEY (shop_id, pc, day)
 );
 

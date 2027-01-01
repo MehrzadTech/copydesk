@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
@@ -37,13 +38,14 @@ import pk.mehrzad.copydesk.link.LinkState
 import pk.mehrzad.copydesk.ui.components.CdButton
 import pk.mehrzad.copydesk.ui.components.CdCard
 import pk.mehrzad.copydesk.ui.components.Kind
-import pk.mehrzad.copydesk.ui.components.StatusChip
-import pk.mehrzad.copydesk.ui.components.Tile
+import pk.mehrzad.copydesk.ui.components.MenuGrid
+import pk.mehrzad.copydesk.ui.components.MenuIcons
+import pk.mehrzad.copydesk.ui.components.MenuItem
 import pk.mehrzad.copydesk.ui.theme.Cd
 
 /**
  * Home after sign-in: Connect to Desktop first (the PC link and its state), then every module of
- * the app. A capture module opens Connect to Desktop first when no PC is connected.
+ * the app in a grid, like the desktop home screen. A capture module opens Connect to Desktop first when no PC is connected.
  */
 @Composable
 fun HomeScreen(
@@ -114,7 +116,7 @@ fun HomeScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             CdCard(title = "Connect to Desktop") {
                 LinkStatusLine(link)
@@ -133,70 +135,35 @@ fun HomeScreen(
                     )
                 }
             }
-            if (account?.shops?.isNotEmpty() == true) {
-                Tile(
-                    emoji = "\uD83E\uDDFE",
-                    title = "Counter",
-                    sub = "Every PC's jobs as they happen · take the bills · rates for all PCs",
-                    onClick = onCounter,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (isAdmin) {
-                Tile(
-                    emoji = "\uD83D\uDEE1\uFE0F",
-                    title = "Admin",
-                    sub = "Payments to approve, shops, licences and keys",
-                    onClick = onAdmin,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
             if (account == null) {
                 CdCard {
                     Text(tr("Sign in with Google to see your shop's day and licence on this phone."), style = MaterialTheme.typography.bodyMedium)
                     CdButton("Login with Google", onSignIn, Modifier.fillMaxWidth())
                 }
             }
-            Text(tr("Capture for the PC"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
-            JobKind.entries.forEach { kind ->
-                Tile(
-                    emoji = kind.emoji,
-                    title = kind.title,
-                    sub = kind.subtitle,
-                    // The admin can open every screen without a PC; photos wait in the send queue.
-                    onClick = { if (pairing == null && !isAdmin) onConnect() else onJob(kind) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            val capture = JobKind.entries.map { kind ->
+                // The admin can open every screen without a PC; photos wait in the send queue.
+                MenuItem(kind.icon, kind.title, onClick = { if (pairing == null && !isAdmin) onConnect() else onJob(kind) })
             }
-            Tile(
-                emoji = "\uD83D\uDCC2",
-                title = "Send files to PC",
-                sub = "PDF, Word, pictures from WhatsApp or your files · Wi-Fi or Bluetooth",
-                onClick = onSendFiles,
-                modifier = Modifier.fillMaxWidth(),
+            MenuGrid(
+                "Capture for the PC",
+                capture + listOf(
+                    MenuItem(MenuIcons.Files, "Send files to PC", onSendFiles),
+                    MenuItem(MenuIcons.Queue, "Send queue", onQueue, count = unsent),
+                ),
+                colour = Cd.Pri,
+                back = Cd.PriLight,
             )
-            Tile(
-                emoji = "\uD83D\uDCE4",
-                title = "Send queue",
-                sub = if (unsent > 0) "$unsent photo${if (unsent == 1) "" else "s"} waiting for the PC" else "Every photo has reached the PC",
-                onClick = onQueue,
-                modifier = Modifier.fillMaxWidth(),
-                badge = if (unsent > 0) { { StatusChip("$unsent", Cd.Warn) } } else null,
-            )
-            Text(tr("Shop"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
-            Tile(
-                emoji = "\uD83D\uDCCA",
-                title = "Owner dashboard",
-                sub = "Today's jobs, cash, udhaar and licence",
-                onClick = onOwner,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Tile(
-                emoji = "\u2699\uFE0F",
-                title = "Settings and account",
-                sub = "Phone name, auto-capture, connection, sign out",
-                onClick = onSettings,
-                modifier = Modifier.fillMaxWidth(),
+            MenuGrid(
+                "Shop",
+                buildList {
+                    if (account?.shops?.isNotEmpty() == true) add(MenuItem(MenuIcons.Counter, "Counter", onCounter))
+                    add(MenuItem(MenuIcons.Owner, "Owner dashboard", onOwner))
+                    if (isAdmin) add(MenuItem(MenuIcons.Admin, "Admin", onAdmin))
+                    add(MenuItem(MenuIcons.Settings, "Settings and account", onSettings))
+                },
+                colour = Cd.Shop,
+                back = Cd.ShopLight,
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -207,3 +174,11 @@ fun HomeScreen(
         }
     }
 }
+
+private val JobKind.icon: ImageVector
+    get() = when (this) {
+        JobKind.ID_CARD -> MenuIcons.IdCard
+        JobKind.DOCUMENT -> MenuIcons.Document
+        JobKind.ID_BATCH -> MenuIcons.IdBatch
+        JobKind.PASSPORT_PHOTO -> MenuIcons.Passport
+    }

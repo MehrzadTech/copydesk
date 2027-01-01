@@ -69,14 +69,16 @@ def load_from(db) -> str:
     return _lang
 
 
-def tr(text: str) -> str:
-    if _lang == "en" or not text or not isinstance(text, str):
+def tr(text: str, lang: str | None = None) -> str:
+    """In the screen language, or in `lang` for something a customer takes away."""
+    lang = lang or _lang
+    if lang == "en" or not text or not isinstance(text, str):
         return text
-    t = _table(_lang)
+    t = _table(lang)
     if text in t:
         return t[text]
     if "\n" in text:
-        return "\n".join(tr(x) for x in text.split("\n"))
+        return "\n".join(tr(x, lang) for x in text.split("\n"))
     m = _SPLIT.match(text)
     if not m:
         return text

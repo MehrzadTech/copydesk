@@ -252,17 +252,16 @@ class CashCloseScreen(QWidget):
         c1, l1 = T.card(title="Today")
         self.t = _table(["", "Amount"])
         self.t.setMinimumHeight(360)
-        l1.addWidget(self.t)
+        l1.addWidget(self.t, 1)
         row = WrapRow()
         row.addWidget(T.button("Cash paid out…", "", self._cash_out))
         row.addWidget(T.button("Set opening cash (owner)…", "ghost", self._opening))
         row.addStretch(1)
-        row.addWidget(T.button("Page count check…", "", self._page_count, "Printer counters against the pages billed"))
+        row.addWidget(T.button("Page count check…", "", self._page_count, "Pages printed against pages billed"))
         row.addWidget(T.button("Day report on WhatsApp", "", self._wa_report, "Today's totals to the owner's phone"))
         row.addWidget(T.button("Save…", "ghost", self._export, "Excel, Word or PDF"))
         l1.addLayout(row)
-        left.addWidget(c1)
-        left.addStretch(1)
+        left.addWidget(c1, 1)
         lw = QWidget()
         lw.setLayout(left)
         root.addWidget(lw, 1)
@@ -302,6 +301,10 @@ class CashCloseScreen(QWidget):
                 ("Cash paid out", C.money(s.cash_out)), ("Digital payments", C.money(s.digital_in))]
         rows += [(f"    {C.METHOD_NAMES.get(m, m)}", C.money(v)) for m, v in sorted(s.digital_by_method.items())]
         rows += [("New udhaar given", C.money(s.new_udhaar)), ("Udhaar received", C.money(s.udhaar_received))]
+        from ...modules import print_check as PC  # noqa: PLC0415
+        chk = PC.for_day(self.ctx.db)
+        if chk:
+            rows += [("Pages printed", str(chk.printed)), ("Pages billed", str(chk.billed)), ("Printed without a bill", str(chk.missed))]
         for r in rows:
             _set_row(self.t, list(r))
         self.expected.setText(C.money(s.expected))
@@ -323,10 +326,12 @@ class CashCloseScreen(QWidget):
 
     def _report_text(self):
         from ... import whatsapp as WA  # noqa: PLC0415
+        from ...modules import print_check as PC  # noqa: PLC0415
         from ...modules import stock as ST  # noqa: PLC0415
         db = self.ctx.db
         day = date.today().isoformat()
-        return WA.day_report_text(db.shop()["name"], date.today().strftime("%d-%m-%Y"), self.s, ST.pages_on(db, day), ST.low(db))
+        return WA.day_report_text(db.shop()["name"], date.today().strftime("%d-%m-%Y"), self.s, ST.pages_on(db, day), ST.low(db),
+                                  PC.for_day(db, day))
 
     def _wa_report(self):
         from ... import whatsapp as WA  # noqa: PLC0415

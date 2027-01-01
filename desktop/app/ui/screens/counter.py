@@ -421,7 +421,7 @@ class CounterScreen(QWidget):
         from ...devices import printers  # noqa: PLC0415
         try:
             printers.print_pdf(out, self.ctx.db.get("ticket_printer") or self.ctx.db.get("default_printer"),
-                               colour=False)
+                               colour=False, count=0)
             self.ctx.db.audit("print", self.ctx.staff_id, f"ticket token {C.job(self.ctx.db, self.ctx.job_id)['token_no']}")
         except printers.PrintError as e:
             T.warn(self, f"{e}\n\nThe ticket was saved as {out}.")

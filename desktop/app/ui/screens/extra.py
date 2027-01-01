@@ -159,6 +159,7 @@ class JobsScreen(QWidget):
         b1.addWidget(T.button("Download…", "", self._save_as))
         rl.addLayout(b1)
         b2 = WrapRow()
+        b2.addWidget(T.button("Checklist", "", self._checklist, "Documents, photo sizes, attested copies and fee for this post"))
         b2.addWidget(T.button("Official page", "ghost", self._official))
         b2.addWidget(T.button("Copy for WhatsApp", "ghost", self._copy_text, "Copies the post's details to send to a customer"))
         b2.addWidget(T.button("Send on WhatsApp…", "ghost", self._send_wa))
@@ -457,6 +458,13 @@ class JobsScreen(QWidget):
                     T.warn(self, f"Cannot save this file. {e}")
         self._with_file(save)
 
+    def _checklist(self):
+        j = self._job()
+        if j and j.get("kind") in ("job", "admission", "scholarship"):
+            self.go("checklists", advert=f"ad:{j['id']}")
+        elif j:
+            T.info(self, "Only jobs, admissions and scholarships have a checklist.")
+
     def _official(self):
         j = self._job()
         if j and QUrl(j.get("official_url") or "").scheme() in ("http", "https"):
@@ -718,15 +726,15 @@ class IdBatchScreen(QWidget):
         for c in todo:
             try:
                 job = C.new_job(self.ctx.db, self.ctx.staff_id)
-                C.add_item(self.ctx.db, job, "id_copy", c.copies, f"ID card copy × {c.copies} ({c.label})")
+                C.add_item(self.ctx.db, job, "id_copy", c.copies, f"ID card copy × {c.copies} ({c.label})", source="batch")
                 c.job_id = job
                 self.ctx.set_job(job)
                 pdf = self._render(c)
                 self.ctx.register(pdf, "id_scan")
                 mode = self._sides(self.ctx.db.printer_profile(printer))
                 if mode == "same_page" or c.back_img is None:
-                    printers.print_pdf(pdf, printer, False, "none", 1)
-                elif not print_two_sided(self, pdf, printer, False, mode):
+                    printers.print_pdf(pdf, printer, False, "none", 1, count=c.copies)
+                elif not print_two_sided(self, pdf, printer, False, mode, count=c.copies):
                     T.warn(self, f"{c.label}: stopped before the second side. The PDF is saved in the token folder.")
                     break
                 c.printed = True

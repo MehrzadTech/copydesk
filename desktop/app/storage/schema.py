@@ -210,6 +210,17 @@ CREATE TABLE IF NOT EXISTS archive_file (
 );
 CREATE INDEX IF NOT EXISTS archive_file_job ON archive_file(job_id);
 
+-- School papers typed at the counter, kept so a teacher can come back for changes or the next term.
+CREATE TABLE IF NOT EXISTS school_paper (
+    id INTEGER PRIMARY KEY,
+    school TEXT NOT NULL DEFAULT '',
+    class TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    exam TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Printer page counters read at the start and end of the day, against the pages billed.
 CREATE TABLE IF NOT EXISTS printer_count (
     id INTEGER PRIMARY KEY,
@@ -222,6 +233,19 @@ CREATE TABLE IF NOT EXISTS printer_count (
     UNIQUE (day, printer)
 );
 
+-- Pages each print job sent to this PC's printers, read from the Windows print queue. Never the document's name.
+CREATE TABLE IF NOT EXISTS print_log (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL,
+    at TEXT NOT NULL,
+    printer TEXT NOT NULL,
+    job_no INTEGER NOT NULL,
+    submitted TEXT NOT NULL,
+    pages INTEGER NOT NULL,
+    UNIQUE (printer, job_no, submitted)
+);
+CREATE INDEX IF NOT EXISTS print_log_day ON print_log(day);
+
 -- Optional: the shop's own expenses, for monthly profit (Main PC only).
 CREATE TABLE IF NOT EXISTS expense (
     id INTEGER PRIMARY KEY,
@@ -231,6 +255,28 @@ CREATE TABLE IF NOT EXISTS expense (
     note TEXT NOT NULL DEFAULT '',
     staff_id INTEGER,
     created_at TEXT NOT NULL
+);
+
+-- Document lists of job adverts the shop changed ("ad:<id>") or added itself ("own:<n>").
+CREATE TABLE IF NOT EXISTS job_checklist (
+    key TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT '',
+    last_date TEXT NOT NULL DEFAULT '',
+    fee_type TEXT NOT NULL DEFAULT 'ask',
+    fee_note TEXT NOT NULL DEFAULT '',
+    ad_url TEXT NOT NULL DEFAULT '',
+    items_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- What a customer (token) already has ready from a list.
+CREATE TABLE IF NOT EXISTS job_checklist_tick (
+    job_id INTEGER NOT NULL REFERENCES job(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    item TEXT NOT NULL,
+    PRIMARY KEY (job_id, key, item)
 );
 
 """
@@ -304,7 +350,9 @@ CREATE TABLE IF NOT EXISTS official_link (
     label TEXT NOT NULL,
     url TEXT NOT NULL,
     free_service_note TEXT NOT NULL DEFAULT '',
-    verified_on TEXT NOT NULL DEFAULT ''
+    verified_on TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    charge TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS blocked_pattern (

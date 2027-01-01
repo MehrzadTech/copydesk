@@ -94,6 +94,11 @@ function nowIso() {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+/** When a shop day begins, as a stored UTC time: midnight in Karachi is 19:00 UTC the evening before. */
+function dayStart(day) {
+  return new Date(day + "T00:00:00+05:00").toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 function todayIso() {
   // Shops are in Pakistan (UTC+5); the shop day follows Karachi time.
   return new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
@@ -876,7 +881,7 @@ async function ownerSnapshot(env, request, shopId, url) {
     db.prepare("SELECT COUNT(*) AS pcs, SUM(jobs) AS jobs, SUM(delivered) AS delivered, SUM(billed) AS billed, SUM(opening) AS opening, " +
       "SUM(cash_in) AS cash_in, SUM(cash_out) AS cash_out, SUM(digital_in) AS digital_in, SUM(new_udhaar) AS new_udhaar, " +
       "SUM(udhaar_received) AS udhaar_received, SUM(udhaar_total) AS udhaar_total, MIN(closed) AS closed, SUM(counted) AS counted, " +
-      "MAX(updated_at) AS updated_at, SUM(pages) AS pages FROM daily_totals WHERE shop_id = ? AND day = ?").bind(shop.id, day),
+      "MAX(updated_at) AS updated_at, SUM(pages) AS pages, SUM(printed) AS printed, SUM(printed_billed) AS printed_billed FROM daily_totals WHERE shop_id = ? AND day = ?").bind(shop.id, day),
     db.prepare("SELECT SUM(d.udhaar_total) AS udhaar_total, MAX(d.updated_at) AS updated_at FROM daily_totals d WHERE d.shop_id = ? " +
       "AND d.day = (SELECT MAX(day) FROM daily_totals x WHERE x.shop_id = d.shop_id AND x.pc = d.pc)").bind(shop.id),
     db.prepare("SELECT token_no, time, services, total, paid, status, pc, pages, pay, customer, staff FROM token_lines WHERE shop_id = ? AND day = ? ORDER BY time, token_no").bind(shop.id, day),
@@ -884,7 +889,7 @@ async function ownerSnapshot(env, request, shopId, url) {
     db.prepare("SELECT id, plan, valid_until, grace_days, status, last_checkin_at, seats FROM licences WHERE shop_id = ? ORDER BY status = 'active' DESC, valid_until DESC LIMIT 1").bind(shop.id),
     db.prepare("SELECT id, kind, name, last_seen FROM devices WHERE shop_id = ? AND removed_at IS NULL ORDER BY kind, name").bind(shop.id),
     db.prepare("SELECT id, device_name, last_used_at FROM sessions WHERE account_id = ? AND expires_at > ? ORDER BY last_used_at DESC LIMIT 5").bind(s.account_id, nowIso()),
-    db.prepare("SELECT d.pc, d.jobs, d.delivered, d.billed, d.cash_in, d.cash_out, d.digital_in, d.new_udhaar, d.closed, d.counted, d.updated_at, d.pages, d.stock, " +
+    db.prepare("SELECT d.pc, d.jobs, d.delivered, d.billed, d.cash_in, d.cash_out, d.digital_in, d.new_udhaar, d.closed, d.counted, d.updated_at, d.pages, d.stock, d.printed, d.printed_billed, " +
       "(SELECT v.name FROM devices v WHERE v.shop_id = d.shop_id AND v.kind = 'desktop' AND substr(v.machine_hash, 1, 16) = d.pc ORDER BY v.last_seen DESC LIMIT 1) AS name " +
       "FROM daily_totals d WHERE d.shop_id = ? AND d.day = ? ORDER BY d.pc").bind(shop.id, day),
   ]);
@@ -894,12 +899,13 @@ async function ownerSnapshot(env, request, shopId, url) {
     jobs: t.jobs, delivered: t.delivered, billed: t.billed, opening: t.opening, cash_in: t.cash_in, cash_out: t.cash_out,
     digital_in: t.digital_in, new_udhaar: t.new_udhaar, udhaar_received: t.udhaar_received, udhaar_total: t.udhaar_total,
     closed: !!t.closed, counted: t.counted, pcs: t.pcs, pages: t.pages || 0,
+    printed: t.printed, printed_billed: t.printed_billed,
   } : {
     jobs: 0, delivered: 0, billed: 0, opening: 0, cash_in: 0, cash_out: 0, digital_in: 0, new_udhaar: 0, udhaar_received: 0,
     udhaar_total: last ? last.udhaar_total : 0, closed: false, counted: null,
   };
   const cmds = (await db.prepare("SELECT id, pc, payload, created_at, done_at, ok, result FROM shop_commands WHERE shop_id = ? AND created_at >= ? ORDER BY id DESC LIMIT 100")
-    .bind(shop.id, day).all()).results;
+    .bind(shop.id, dayStart(day)).all()).results;
   const l = lic.results[0];
   const devs = devices.results.map((d) => ({ id: d.id, kind: d.kind, name: d.name, last_seen: d.last_seen }));
   for (const o of owners.results) devs.push({ id: o.id, kind: "owner", name: o.device_name || "Owner phone", last_seen: o.last_used_at });
@@ -917,7 +923,7 @@ async function ownerSnapshot(env, request, shopId, url) {
     devices: devs,
     per_pc: perPc.results.map((x, i) => ({ pc: x.pc, name: x.name || ("PC " + (i + 1)), jobs: x.jobs, delivered: x.delivered, billed: x.billed,
       cash_in: x.cash_in, cash_out: x.cash_out, digital_in: x.digital_in, new_udhaar: x.new_udhaar, closed: !!x.closed, counted: x.counted,
-      pages: x.pages || 0, stock_low: x.stock ? JSON.parse(x.stock) : [], updated_at: x.updated_at })),
+      pages: x.pages || 0, printed: x.printed, printed_billed: x.printed_billed, stock_low: x.stock ? JSON.parse(x.stock) : [], updated_at: x.updated_at })),
     keys: await shopKeys(env, shop.id),
     collections: cmds.map((c) => { const v = JSON.parse(c.payload); return { id: c.id, pc: c.pc, pc_name: pcName(perPc.results, c.pc), day: v.day, token_no: v.token_no,
       method: v.method, amount: v.amount, customer: v.customer, at: c.created_at, state: !c.done_at ? "sent" : (c.ok ? "recorded" : "failed"), result: c.result || "" }; }),
@@ -1073,7 +1079,13 @@ function cleanTotals(t) {
     closed: t.closed ? 1 : 0, counted: t.counted === null || t.counted === undefined ? null : n("counted"),
     pages: int(t.pages || 0, "pages", 0, 10000000),
     stock: cleanStock(t.stock),
+    printed: optPages(t.printed, "printed"), printed_billed: optPages(t.printed_billed, "printed_billed"),
   };
+}
+
+// Page counts are missing from a PC that doesn't count its prints; that is not the same as 0.
+function optPages(v, name) {
+  return v === null || v === undefined ? null : int(v, name, 0, 10000000);
 }
 
 // Stock running low on a PC: item name, what is left and its unit. Nothing about customers.
@@ -1124,13 +1136,13 @@ async function desktopSync(env, request) {
     if (d.day > addDays(todayIso(), 1)) fail(400, "bad_request", "A day in the future was sent");
     const x = cleanTotals(d.totals);
     stmts.push(db.prepare(
-      "INSERT INTO daily_totals(shop_id, pc, day, jobs, delivered, billed, opening, cash_in, cash_out, digital_in, new_udhaar, udhaar_received, udhaar_total, closed, counted, updated_at, pages, stock) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(shop_id, pc, day) DO UPDATE SET jobs = excluded.jobs, delivered = excluded.delivered, pages = excluded.pages, stock = excluded.stock, " +
+      "INSERT INTO daily_totals(shop_id, pc, day, jobs, delivered, billed, opening, cash_in, cash_out, digital_in, new_udhaar, udhaar_received, udhaar_total, closed, counted, updated_at, pages, stock, printed, printed_billed) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(shop_id, pc, day) DO UPDATE SET jobs = excluded.jobs, delivered = excluded.delivered, pages = excluded.pages, stock = excluded.stock, " +
         "billed = excluded.billed, opening = excluded.opening, cash_in = excluded.cash_in, cash_out = excluded.cash_out, digital_in = excluded.digital_in, " +
         "new_udhaar = excluded.new_udhaar, udhaar_received = excluded.udhaar_received, udhaar_total = excluded.udhaar_total, closed = excluded.closed, " +
-        "counted = excluded.counted, updated_at = excluded.updated_at"
+        "counted = excluded.counted, updated_at = excluded.updated_at, printed = excluded.printed, printed_billed = excluded.printed_billed"
     ).bind(dev.shop_id, pc, d.day, x.jobs, x.delivered, x.billed, x.opening, x.cash_in, x.cash_out, x.digital_in, x.new_udhaar,
-      x.udhaar_received, x.udhaar_total, x.closed, x.counted, t, x.pages, x.stock));
+      x.udhaar_received, x.udhaar_total, x.closed, x.counted, t, x.pages, x.stock, x.printed, x.printed_billed));
     // Rows from before PCs were counted apart belong to this PC's day now.
     stmts.push(db.prepare("DELETE FROM daily_totals WHERE shop_id = ? AND pc = '' AND day = ?").bind(dev.shop_id, d.day));
     if (Array.isArray(d.tokens)) {
