@@ -777,3 +777,27 @@ test("template library: admin adds a template with its file and source; shops li
   assert.equal((await call("GET", "/v1/templates")).data.templates.length, 0);
   assert.equal((await call("POST", "/v1/admin/templates/" + id + "/delete", { token: ADMIN, body: {} })).status, 200);
 });
+
+test("missed billing: pages printed and billed add up over a shop's PCs, and an older app sends none", async () => {
+  let r = await call("POST", "/v1/admin/shops", { token: ADMIN, body: { name: "Missed Billing Copy", city: "Sukkur", owner_email: "missed@example.com" } });
+  const shop = r.data.shop.id;
+  const owner = (await call("POST", "/v1/auth/google", { body: { id_token: googleToken({ sub: "mb-1", email: "missed@example.com" }) } })).data.token;
+  r = await call("POST", "/v1/admin/licences", { token: ADMIN, body: { shop_id: shop, months: 1, pcs: 2 } });
+  const key = r.data.activation_key;
+  const pc = async (machine, ip) => (await call("POST", "/v1/desktop/activate", { headers: { "cf-connecting-ip": ip },
+    body: { activation_key: key, machine_code: machine, app_version: "0.6.0", device_name: "PC" } })).data.device_key;
+  const a = await pc("DDDD-DDDD-DDDD-DDD1", "10.7.1.1"), b = await pc("DDDD-DDDD-DDDD-DDD2", "10.7.1.2");
+  const today = (await call("GET", "/v1/health")).data.today;
+  const send = (token, totals) => call("POST", "/v1/desktop/sync", { token, body: { days: [{ day: today, totals, tokens: [] }] } });
+  const snap = async () => (await call("GET", "/v1/owner/shops/" + shop + "/snapshot?day=" + today, { token: owner })).data;
+  assert.equal((await send(a, { jobs: 1 })).status, 200);
+  let s = await snap();
+  assert.equal(s.totals.printed, null);
+  assert.equal((await send(a, { jobs: 1, printed: 120, printed_billed: 90 })).status, 200);
+  assert.equal((await send(b, { jobs: 1, printed: 10, printed_billed: 25 })).status, 200);
+  s = await snap();
+  assert.equal(s.totals.printed, 130);
+  assert.equal(s.totals.printed_billed, 115);
+  assert.deepEqual(s.per_pc.map((p) => p.printed).sort((x, y) => x - y), [10, 120]);
+  assert.equal((await send(a, { jobs: 1, printed: -4, printed_billed: 0 })).status, 400);
+});

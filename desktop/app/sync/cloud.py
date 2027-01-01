@@ -2,7 +2,7 @@
 
 Only runs when the PC is online, and nothing in the shop's work depends on it. What goes up:
   * activation and check-in: the signed licence, the machine code and the app version;
-  * the day's totals (jobs, cash, digital payments, udhaar) and token lines (token number, time,
+  * the day's totals (jobs, cash, digital payments, udhaar, pages printed and billed) and token lines (token number, time,
     services from the price list, total, paid, status);
   * only if the owner switches on ledger sync: each customer's display name and balance.
 Never sent: scans, photos, ID numbers, form values, customer phone numbers, job purposes or notes.
@@ -129,6 +129,7 @@ def _pay_kind(db: ShopDB, job_id: int, total: float, paid: float) -> str:
 def day_payload(db: ShopDB, day: str, with_names: bool = False) -> dict:
     """Totals and token lines for one day. Services come from the price list. A customer's display name
     goes only when the owner switched ledger sync on; never phone numbers, ID numbers or notes."""
+    from ..modules import print_check as PC  # noqa: PLC0415
     from ..modules import stock as ST  # noqa: PLC0415
     s = C.day_summary(db, day)
     totals = {"jobs": s.jobs, "delivered": s.delivered, "billed": _rs(s.billed), "opening": _rs(s.opening),
@@ -137,6 +138,9 @@ def day_payload(db: ShopDB, day: str, with_names: bool = False) -> dict:
               "udhaar_total": udhaar_total(db), "closed": bool(s.closed),
               "counted": _rs(s.counted) if s.closed else None,
               "pages": ST.pages_on(db, day)}
+    chk = PC.for_day(db, day)
+    if chk:   # pages printed against pages billed; the owner's app shows the difference
+        totals["printed"], totals["printed_billed"] = chk.printed, chk.billed
     if day == date.today().isoformat():
         try:
             totals["stock"] = ST.cloud_low(db)

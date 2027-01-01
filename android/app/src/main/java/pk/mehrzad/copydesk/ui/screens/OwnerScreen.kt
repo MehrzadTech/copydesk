@@ -55,6 +55,7 @@ import pk.mehrzad.copydesk.BuildConfig
 import pk.mehrzad.copydesk.auth.GoogleResult
 import pk.mehrzad.copydesk.auth.googleIdToken
 import pk.mehrzad.copydesk.core.owner.CloudException
+import pk.mehrzad.copydesk.core.owner.OwnerAlerts
 import pk.mehrzad.copydesk.core.owner.OwnerRepository
 import pk.mehrzad.copydesk.data.OwnerAccount
 import pk.mehrzad.copydesk.core.owner.AlertLevel
@@ -381,6 +382,20 @@ private fun androidx.compose.foundation.lazy.LazyListScope.todayTab(s: OwnerSnap
             t.counted?.let { InfoRow("Counted", Money.rs(it)) }
             t.difference?.let { InfoRow("Difference", Money.rs(it), if (it == 0L) Cd.Ok else Cd.Bad) }
             InfoRow("Total udhaar owed", Money.rs(t.udhaarTotal), Cd.Warn)
+        }
+    }
+    t.missedPages?.let { missed ->
+        item {
+            CdCard(title = "Missed billing", trailing = { if (missed >= OwnerAlerts.MISSED_WARN_FROM) StatusChip("Check", Cd.Bad) }) {
+                InfoRow("Pages printed", "${t.printed}")
+                InfoRow("Pages billed", "${t.printedBilled ?: 0}")
+                HorizontalDivider(color = Cd.Line)
+                InfoRow("Printed without a bill", "$missed", if (missed == 0) Cd.Ok else Cd.Bad)
+                Text(
+                    tr("The shop PC counts these while CopyDesk is open. ID cards count as one page. Photocopies count only when the copier's counter is typed on the PC."),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
     }
     if (s.alerts.isNotEmpty()) {

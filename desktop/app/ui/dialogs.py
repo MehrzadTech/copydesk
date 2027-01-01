@@ -314,23 +314,24 @@ class PrintOptions(QDialog):
 
 
 def print_two_sided(parent, pdf, printer, colour: bool, mode: str, copies: int = 1,
-                    pages: list[int] | None = None) -> bool:
+                    pages: list[int] | None = None, count: int | None = None) -> bool:
     """Print a PDF whose pages go front, back, front, back. Without automatic duplex, each sheet's first
-    side is printed, the operator turns the paper, and the second side follows. False if stopped halfway."""
+    side is printed, the operator turns the paper, and the second side follows. False if stopped halfway.
+    count: pages of the whole job that need a bill (default all)."""
     from ..devices import printers  # noqa: PLC0415
     if mode != "manual_flip":
-        printers.print_pdf(pdf, printer, colour, mode, copies, pages=pages)
+        printers.print_pdf(pdf, printer, colour, mode, copies, pages=pages, count=count)
         return True
     if pages is None:
         from pypdf import PdfReader  # noqa: PLC0415
         pages = list(range(len(PdfReader(str(pdf)).pages)))
     for i in range(0, len(pages), 2):
-        printers.print_pdf(pdf, printer, colour, "none", copies, pages=[pages[i]])
+        printers.print_pdf(pdf, printer, colour, "none", copies, pages=[pages[i]], count=None if count is None else count if i == 0 else 0)
         if i + 1 < len(pages):
             if not T.ask(parent, "The first side is printing. When it has finished, turn the paper over along its LONG "
                                  "edge and put it back in the tray.\n\nPrint the second side now?"):
                 return False
-            printers.print_pdf(pdf, printer, colour, "none", copies, pages=[pages[i + 1]])
+            printers.print_pdf(pdf, printer, colour, "none", copies, pages=[pages[i + 1]], count=None if count is None else 0)
     return True
 
 

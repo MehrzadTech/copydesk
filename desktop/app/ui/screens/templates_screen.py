@@ -387,7 +387,7 @@ class TemplatesScreen(QWidget):
         dlg = PrintOptions(self.ctx, self, colour=False, service="form_print", title="Print the stamp paper test page")
         if dlg.exec():
             try:
-                printers.print_pdf(out, dlg.opts["printer"], False, "none", 1)
+                printers.print_pdf(out, dlg.opts["printer"], False, "none", 1, count=0)
             except printers.PrintError as e:
                 T.warn(self, str(e))
                 return

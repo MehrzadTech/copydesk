@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QListWidget, QListWidgetI
                                QVBoxLayout, QWidget)
 
 from ...devices import printers
+from ...modules import print_check as PC
 from ...modules.bills import counter as C
 from ...modules.cnic_copy.detect import save_image
 from ...modules.scan_pdf import pages as PG
@@ -188,7 +189,7 @@ class ScanPdfScreen(QWidget):
         if out:
             o = dlg.opts
             try:
-                printers.print_pdf(out, o["printer"], o["colour"], "none", o["copies"])
+                printers.print_pdf(out, o["printer"], o["colour"], "none", o["copies"], count=PC.extra_copies(out, o["copies"]))
                 self.ctx.db.audit("print", self.ctx.staff_id, f"scan pdf {out.name}")
             except printers.PrintError as e:
                 T.warn(self, str(e))

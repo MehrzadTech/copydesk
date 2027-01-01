@@ -19,6 +19,7 @@ import pk.mehrzad.copydesk.core.owner.JobStatus
 import pk.mehrzad.copydesk.core.owner.LicenceState
 import pk.mehrzad.copydesk.core.owner.Plan
 import pk.mehrzad.copydesk.core.owner.SnapshotCache
+import pk.mehrzad.copydesk.core.owner.SnapshotParser
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -98,6 +99,19 @@ class CloudOwnerTest {
         assertEquals("/v1/owner/shops/JAC-0001/snapshot?day=2026-12-25", req.path)
         assertEquals("Bearer cds_x", req.getHeader("Authorization"))
         assertTrue(cache.m.containsKey("JAC-0001"))
+    }
+
+    @Test fun missedBillingShowsOnlyWhenThePcCountsItsPrints() = runBlocking {
+        fun load(json: String) = SnapshotParser.parse(json, today, karachi)
+        val none = load(snapshot)
+        assertNull(none.totals.missedPages)
+        val s = load(snapshot.replace("\"counted\":null", "\"counted\":null,\"printed\":130,\"printed_billed\":115"))
+        assertEquals(15, s.totals.missedPages)
+        assertTrue(s.alerts.any { it.title == "Missed billing" })
+        val few = load(snapshot.replace("\"counted\":null", "\"counted\":null,\"printed\":118,\"printed_billed\":115"))
+        assertEquals(3, few.totals.missedPages)
+        assertFalse(few.alerts.any { it.title == "Missed billing" })
+        assertEquals(0, load(snapshot.replace("\"counted\":null", "\"counted\":null,\"printed\":5,\"printed_billed\":9")).totals.missedPages)
     }
 
     @Test fun offlineShowsTheLastSavedSnapshot() = runBlocking {
