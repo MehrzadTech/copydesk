@@ -21,6 +21,7 @@ from .dialogs import PinPad
 from .home import HomeScreen
 from .phone_notice import PhoneNotice
 from .responsive import PageScroll, PageStack, WrapRow, fit_window
+from .screens.cards import CardsScreen
 from .screens.counter import CounterScreen
 from .screens.forms_screen import FormsScreen, UrduPadScreen
 from .screens.id_copy import IdCopyScreen
@@ -49,6 +50,7 @@ NAV = [
     ("print_inbox", "Print inbox", PrintInboxScreen, "print_inbox", False),
     ("forms", "Forms", FormsScreen, "forms", False),
     ("templates", "Word & Excel templates", TemplatesScreen, "forms", False),
+    ("cards", "Wedding and visiting cards", CardsScreen, "phase3", False),
     ("urdu", "Urdu typing", UrduPadScreen, "urdu", False),
     ("school_paper", "School paper maker", SchoolPaperScreen, "forms", False),
     ("customers", "Customer forms", CustomerFormsScreen, "forms", False),
@@ -62,7 +64,7 @@ NAV = [
     ("expenses", "Expenses and profit", ExpensesScreen, None, True),
     ("settings", "Settings", SettingsScreen, None, True),
 ]
-JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch", "school_paper"}
+JOB_SCREENS = {"id_copy", "passport", "portal", "scan_pdf", "pvc", "print_inbox", "forms", "urdu", "id_batch", "school_paper", "cards"}
 
 
 class IdleFilter(QObject):

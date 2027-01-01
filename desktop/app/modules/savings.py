@@ -34,6 +34,7 @@ KINDS = [
     Kind("pvc", "PVC cards", 6, 2, "(i.service_code='pvc_card' AND i.source='scanner')"),
     Kind("forms", "Forms and applications", 15, 6, "(i.service_code='form_typing' AND i.label LIKE 'Form: %' "
          "AND i.source<>'repeat')"),
+    Kind("cards", "Wedding and visiting cards", 40, 8, "(i.service_code='card_design' AND i.source='cards')"),
     Kind("templates", "Word and Excel templates", 8, 3, "(i.source='template')"),
     Kind("papers", "School papers typed", 40, 25, "(i.service_code='form_typing' AND i.source='paper')"),
     Kind("inbox", "Customer files printed", 2, 1, "(i.source='inbox')"),

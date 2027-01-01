@@ -104,6 +104,11 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
 * **Forms** — 25 starter templates (applications, affidavit text, office/HR, school,
   college/university, jobs, utilities) in English, Urdu and Sindhi, searchable in Roman Urdu;
   fill the blanks, preview, PDF/.docx/print. Phonetic Urdu/Sindhi typing built in.
+* **Wedding and visiting cards** (Pro) — 6 wedding and 5 visiting card designs in 8 colours, in Urdu or
+  English. Type the names, dates and places and the card changes at once. Prints on A4 with cut marks
+  (2, 3 or 10 cards a sheet) or on card-size paper, front and back; also a picture for WhatsApp and a
+  PDF. Designing is billed once per token (rate "Wedding / visiting card design"), and each printed side as
+  a normal colour or B&W page. The designs are drawn by `app/modules/cards/render.py`.
 * **Urdu typing** — phonetic keyboard pad, PDF/.docx.
 * **School paper maker** — MCQs, short and long questions in English, Urdu or Sindhi (or two languages in
   one question). Type them, or paste many from Word or WhatsApp. Two papers on one A4 or one, text sized to
