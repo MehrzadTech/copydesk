@@ -18,7 +18,8 @@ def _wait(fn, seconds=40):
     return False
 
 
-@pytest.mark.parametrize("again", range(6))   # quick jobs are a race, so once proves little
+# quick jobs are a race, so once proves little; in the last two rounds every write to the database is slow
+@pytest.mark.parametrize("again", range(8))
 def test_prints_from_copydesk_and_other_programs_are_counted(again, db, tmp_path, monkeypatch):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QGuiApplication, QPainter, QPdfWriter
@@ -29,7 +30,7 @@ def test_prints_from_copydesk_and_other_programs_are_counted(again, db, tmp_path
     if PRINTER not in QPrinterInfo.availablePrinterNames():
         pytest.skip("no test printer")
     from app.devices import printers
-    from app.devices.page_meter import PageMeter, Spooler
+    from app.devices.page_meter import PageMeter, Spooler, Tracker
     from app.modules import print_check as PC
     assert PRINTER in [n for n, _ in Spooler().printers()]
     assert not any("PDF" in n for n, _ in Spooler().printers())
@@ -54,7 +55,16 @@ def test_prints_from_copydesk_and_other_programs_are_counted(again, db, tmp_path
 
     def hear(self, name, at):
         real_hear(self, name, at)
-        heard.append({k[1]: dict(v) for k, v in self.heard.items()})
+        with self.lock:
+            heard.append({k[1]: dict(v) for k, v in self.heard.items()})
+    if again >= 6:
+        save = Tracker._save
+
+        def slow(self, j, pages):
+            if self.saved.get(j.key) != pages:
+                time.sleep(0.7)
+            save(self, j, pages)
+        monkeypatch.setattr(Tracker, "_save", slow)
     monkeypatch.setattr(Spooler, "jobs", jobs)
     monkeypatch.setattr(Spooler, "_hear", hear)
     meter = PageMeter(db)
@@ -78,7 +88,7 @@ def test_prints_from_copydesk_and_other_programs_are_counted(again, db, tmp_path
                 p.drawText(200, 200, "hello")
             p.end()
             time.sleep(0.25)
-        _wait(lambda: PC.queue(db, today).get(PRINTER) == 28, 15)
+        _wait(lambda: PC.queue(db, today).get(PRINTER) == 28, 30)
         time.sleep(3)
         kept = {r[0]: r[1] for r in db.q("SELECT job_no, pages FROM print_log")}
         assert PC.queue(db, today) == {PRINTER: 28}, f"{kept}\nlooks {looks}\nheard {heard[-3:]}"

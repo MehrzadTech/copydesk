@@ -149,6 +149,10 @@ class PageMeter:
             spool = Spooler()
         except Exception:  # noqa: BLE001
             return
+        # Listening has its own thread: a slow disk or a busy database must not make it late, because
+        # Windows keeps only the newest numbers, and once a job is over its page count has gone back to 0.
+        ear = threading.Thread(target=self._listen, args=(spool,), name="copydesk-pages-listen", daemon=True)
+        ear.start()
         tracker = Tracker(self.db)
         fails = 0
         while not self._stop.is_set():
@@ -161,12 +165,23 @@ class PageMeter:
             if fails:
                 self._stop.wait(min(60, 2 * fails))
             else:
-                spool.wait(1000)
-        spool.close()
+                spool.news.wait(1)
+                spool.news.clear()
+        ear.join(2)
+        if not ear.is_alive():      # its handles are not closed while it may still be using them
+            spool.close()
+
+    def _listen(self, spool: Spooler) -> None:
+        while not self._stop.is_set():
+            try:
+                spool.wait(500)
+            except Exception:  # noqa: BLE001
+                self._stop.wait(1)
 
 
 class Spooler:
-    """The few winspool calls needed, through ctypes."""
+    """The few winspool calls needed, through ctypes. wait() runs on one thread and jobs() on another:
+    only wait() touches the watched printers, and `heard` is shared under the lock."""
 
     def __init__(self):
         import ctypes as ct  # noqa: PLC0415
@@ -232,7 +247,10 @@ class Spooler:
         self.watched: dict[str, tuple] = {}         # printer: (printer handle, change handle)
         self.heard: dict[tuple, dict] = {}          # (printer, job number): what the change list said
         self.listed: dict[tuple, None] = {}         # jobs already handed on, oldest first
-        self._watch([n for n, _ in self.printers()])
+        self.lock = threading.Lock()
+        self.news = threading.Event()               # set when something was heard
+        self.names = [n for n, _ in self.printers()]
+        self._watch(self.names)
 
     def _watch(self, names: list[str]) -> None:
         ct = self.ct
@@ -285,7 +303,9 @@ class Spooler:
     def jobs(self) -> list[QueueJob]:
         ct, out = self.ct, []
         found = self.printers()
-        self._watch([n for n, _ in found])
+        self.names = [n for n, _ in found]          # wait() watches these
+        with self.lock:
+            before = list(self.heard)       # one heard of later may be missing below only because it is newer
         for name, waiting in found:
             if not waiting:
                 continue
@@ -302,21 +322,33 @@ class Spooler:
                 self.sp.ClosePrinter(h)
         now = {(j.printer, j.job_no) for j in out}
         # over before it was looked at: known only from the change list, and handed on once
-        for key in [k for k in self.heard if k not in now]:
-            v = self.heard[key]
-            if SUBMITTED not in v:
-                # the rest is still coming, or it is a last word about a job that was already counted
-                if time.monotonic() - v["heard"] > 2:
-                    del self.heard[key]
-                continue
-            del self.heard[key]
-            if (*key, v[SUBMITTED]) not in self.listed:
-                self.listed[(*key, v[SUBMITTED])] = None
-                out.append(QueueJob(*key, v[SUBMITTED], v.get(DOCUMENT, ""), v.get(TOTAL, 0), 0, v.get(DEVMODE, 1), 0))
+        with self.lock:
+            out += self._over([k for k in before if k not in now], time.monotonic())
         for j in out:
             self.listed[j.key] = None
         while len(self.listed) > 2000:
             del self.listed[next(iter(self.listed))]
+        return out
+
+    def _over(self, keys: list[tuple], now: float) -> list[QueueJob]:
+        out = []
+        for key in keys:
+            v = self.heard[key]
+            if SUBMITTED not in v:
+                # the rest is still coming, or it is a last word about a job that was already counted
+                if now - v["heard"] > 2:
+                    del self.heard[key]
+                continue
+            new = (*key, v[SUBMITTED]) not in self.listed
+            copies = max(1, v.get(DEVMODE, 1))
+            # Heard late, the pages left are already 0, but the pages printed (of all copies) are still there.
+            one = v.get(TOTAL, 0) or -(-v.get(PRINTED, 0) // copies)
+            if new and not one and now - v["heard"] < 1:
+                continue        # its page count may still be coming
+            del self.heard[key]
+            if new:
+                self.listed[(*key, v[SUBMITTED])] = None
+                out.append(QueueJob(*key, v[SUBMITTED], v.get(DOCUMENT, ""), one, 0, copies, 0))
         return out
 
     @staticmethod
@@ -333,12 +365,19 @@ class Spooler:
     def wait(self, ms: int) -> None:
         """Sleeps until a job changes on any printer, or for ms."""
         ct = self.ct
+        self._watch(self.names)
         if not self.watched:
             self.k.Sleep(300)
             return
         names = list(self.watched)
         handles = (self.wt.HANDLE * len(names))(*[self.watched[n][1] for n in names])
-        if self.k.WaitForMultipleObjects(len(names), handles, False, ms) == 0x102:
+        got = self.k.WaitForMultipleObjects(len(names), handles, False, ms)
+        if got == 0x102:
+            return
+        if got == 0xFFFFFFFF:       # a handle went bad: open them all again
+            for name in names:
+                self._unwatch(name)
+            self.k.Sleep(300)
             return
         for name, change in zip(names, handles):
             if self.k.WaitForMultipleObjects(1, (self.wt.HANDLE * 1)(change), False, 0) != 0:
@@ -354,6 +393,7 @@ class Spooler:
                     self.sp.FreePrinterNotifyInfo(info)
                 if lost:    # too much at once: Windows says no more until it is asked to start again
                     self._refresh(name, change)
+        self.news.set()
 
     def _refresh(self, name: str, change) -> None:
         ct = self.ct
@@ -375,19 +415,23 @@ class Spooler:
         ct = self.ct
         n = self.INFO.from_address(at).count
         first = at + self.INFO.data.offset
-        for i in range(n):
-            d = self.DATA.from_address(first + i * ct.sizeof(self.DATA))
-            v = self.heard.setdefault((name, d.id), {"heard": time.monotonic()})
-            if d.field == TOTAL:
-                v[TOTAL] = max(v.get(TOTAL, 0), d.value.num[0])
-            elif d.field in (DOCUMENT, SUBMITTED, DEVMODE) and d.value.buf.at and d.value.buf.size:
-                buf = d.value.buf
-                if d.field == DOCUMENT:
-                    v[DOCUMENT] = ct.wstring_at(buf.at)
-                elif d.field == SUBMITTED:
-                    v[SUBMITTED] = self._when(self.ST.from_address(buf.at))
-                else:
-                    v[DEVMODE] = self._copies(buf.at)
+        with self.lock:
+            for i in range(n):
+                self._note(name, self.DATA.from_address(first + i * ct.sizeof(self.DATA)))
+
+    def _note(self, name: str, d) -> None:
+        ct = self.ct
+        v = self.heard.setdefault((name, d.id), {"heard": time.monotonic()})
+        if d.field in (TOTAL, PRINTED):
+            v[d.field] = max(v.get(d.field, 0), d.value.num[0])
+        elif d.field in (DOCUMENT, SUBMITTED, DEVMODE) and d.value.buf.at and d.value.buf.size:
+            buf = d.value.buf
+            if d.field == DOCUMENT:
+                v[DOCUMENT] = ct.wstring_at(buf.at)
+            elif d.field == SUBMITTED:
+                v[SUBMITTED] = self._when(self.ST.from_address(buf.at))
+            else:
+                v[DEVMODE] = self._copies(buf.at)
 
     def close(self) -> None:
         for name in list(self.watched):

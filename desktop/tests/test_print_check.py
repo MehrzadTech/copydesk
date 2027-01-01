@@ -2,7 +2,8 @@
 from datetime import date, datetime, timezone
 
 from app import whatsapp as WA
-from app.devices.page_meter import STATUS_DELETING, STATUS_PRINTING, QueueJob, Tracker, is_paper, tag
+from app.devices.page_meter import (DEVMODE, DOCUMENT, PRINTED, STATUS_DELETING, STATUS_PRINTING, SUBMITTED, TOTAL,
+                                     QueueJob, Spooler, Tracker, _Seen, is_paper, tag)
 from app.modules import print_check as PC
 from app.modules.bills import counter as C
 from app.sync import cloud as CL
@@ -129,3 +130,19 @@ def test_two_sided_card_is_one_page_to_bill(monkeypatch):
     dialogs.print_two_sided(None, "x", "p", False, "auto_long", 3, [0, 1], 3)
     dialogs.print_two_sided(None, "x", "p", False, "manual_flip", 3, [0, 1])
     assert got == [3, 0, 3, None, None]
+
+
+def test_a_job_over_before_it_was_looked_at_keeps_its_pages():
+    sp = Spooler.__new__(Spooler)       # only the sums: the Windows calls are in test_page_meter_windows.py
+    job_info = {"heard": 10.0, DEVMODE: 3, DOCUMENT: "x", SUBMITTED: "2026-12-29T04:24:44.120"}
+    sp.listed = {}
+    sp.heard = {("HP", 1): {**job_info, TOTAL: 2, PRINTED: 4},
+                ("HP", 2): {**job_info, TOTAL: 0, PRINTED: 6},     # heard late: pages left are already 0
+                ("HP", 3): {**job_info, TOTAL: 0}}
+    got = sp._over(list(sp.heard), 10.1)
+    assert [(j.job_no, _Seen(j, 0).to_bill(1, gone=True)) for j in got] == [(1, 6), (2, 6)]
+    assert list(sp.heard) == [("HP", 3)]            # its count may still come
+    sp.heard[("HP", 3)][PRINTED] = 5                # the last page was not reported
+    assert [(j.job_no, _Seen(j, 0).to_bill(1, gone=True)) for j in sp._over(list(sp.heard), 10.2)] == [(3, 6)]
+    sp.heard[("HP", 2)] = dict(job_info)            # a last word about a counted job is not a new job
+    assert sp._over(list(sp.heard), 20.0) == [] and not sp.heard
