@@ -37,6 +37,12 @@ def is_paper(name: str, driver: str = "", port: str = "") -> bool:
     return not any(v in text for v in _VIRTUAL) and port.strip().lower() not in _VIRTUAL_PORTS
 
 
+def one_copy(total: int, printed: int, copies: int) -> int:
+    """Pages in one copy of a job known only from the change list. When this PC was busy, Windows gives just
+    the last value of each: pages left is back at 0, and pages printed has gone through all the copies."""
+    return max(total, -(-printed // max(1, copies)))
+
+
 @dataclass(frozen=True)
 class QueueJob:
     printer: str
@@ -312,7 +318,9 @@ class Spooler:
             del self.heard[key]
             if (*key, v[SUBMITTED]) not in self.listed:
                 self.listed[(*key, v[SUBMITTED])] = None
-                out.append(QueueJob(*key, v[SUBMITTED], v.get(DOCUMENT, ""), v.get(TOTAL, 0), 0, v.get(DEVMODE, 1), 0))
+                copies = v.get(DEVMODE, 1)
+                pages = one_copy(v.get(TOTAL, 0), v.get(PRINTED, 0), copies)
+                out.append(QueueJob(*key, v[SUBMITTED], v.get(DOCUMENT, ""), pages, 0, copies, 0))
         for j in out:
             self.listed[j.key] = None
         while len(self.listed) > 2000:
@@ -378,8 +386,8 @@ class Spooler:
         for i in range(n):
             d = self.DATA.from_address(first + i * ct.sizeof(self.DATA))
             v = self.heard.setdefault((name, d.id), {"heard": time.monotonic()})
-            if d.field == TOTAL:
-                v[TOTAL] = max(v.get(TOTAL, 0), d.value.num[0])
+            if d.field in (TOTAL, PRINTED):
+                v[d.field] = max(v.get(d.field, 0), d.value.num[0])
             elif d.field in (DOCUMENT, SUBMITTED, DEVMODE) and d.value.buf.at and d.value.buf.size:
                 buf = d.value.buf
                 if d.field == DOCUMENT:

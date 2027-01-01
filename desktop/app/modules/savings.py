@@ -32,6 +32,7 @@ KINDS = [
          "AND i.source<>'repeat')"),
     Kind("scan_pdf", "Scans made into a PDF", 4, 2, "(i.service_code='scan_pdf' AND i.source='scanner')"),
     Kind("pvc", "PVC cards", 6, 2, "(i.service_code='pvc_card' AND i.source='scanner')"),
+    Kind("bulk_cards", "Bulk ID cards (a whole list)", 30, 10, "(i.service_code='bulk_card' AND i.source='cards')"),
     Kind("forms", "Forms and applications", 15, 6, "(i.service_code='form_typing' AND i.label LIKE 'Form: %' "
          "AND i.source<>'repeat')"),
     Kind("cards", "Wedding and visiting cards", 40, 8, "(i.service_code='card_design' AND i.source='cards')"),

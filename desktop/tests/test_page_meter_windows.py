@@ -85,3 +85,56 @@ def test_prints_from_copydesk_and_other_programs_are_counted(again, db, tmp_path
         assert "Ali" not in str([tuple(r) for r in db.q("SELECT * FROM print_log")])
     finally:
         meter.stop()
+
+
+@pytest.mark.parametrize("again", range(3))
+def test_quick_prints_are_counted_in_full_when_the_pc_was_busy(again, db, monkeypatch):
+    """Windows then tells only the last value of everything, when no pages are left."""
+    import threading
+
+    from PySide6.QtGui import QPainter
+    from PySide6.QtPrintSupport import QPrinter, QPrinterInfo
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    if PRINTER not in QPrinterInfo.availablePrinterNames():
+        pytest.skip("no test printer")
+    from app.devices.page_meter import PageMeter, Spooler
+    from app.modules import print_check as PC
+    go, held, heard = threading.Event(), threading.Event(), []
+    go.set()
+    real_wait, real_hear = Spooler.wait, Spooler._hear
+
+    def wait(self, ms):
+        if not go.is_set():
+            held.set()
+            go.wait(60)
+        real_wait(self, ms)
+
+    def hear(self, name, at):
+        real_hear(self, name, at)
+        heard.append({k[1]: dict(v) for k, v in self.heard.items()})
+    monkeypatch.setattr(Spooler, "wait", wait)
+    monkeypatch.setattr(Spooler, "_hear", hear)
+    meter = PageMeter(db)
+    assert meter.start()
+    today = date.today().isoformat()
+    try:
+        assert _wait(lambda: PC.for_day(db) is not None)
+        go.clear()
+        assert held.wait(20)
+        for n, copies in ((2, 3), (1, 1), (4, 1)):
+            pr = QPrinter(QPrinterInfo.printerInfo(PRINTER))
+            pr.setCopyCount(copies)
+            p = QPainter(pr)
+            for i in range(n):
+                if i:
+                    pr.newPage()
+                p.drawText(200, 200, "hello")
+            p.end()
+        assert _wait(lambda: dict(Spooler().printers())[PRINTER] == 0)
+        go.set()
+        _wait(lambda: PC.queue(db, today).get(PRINTER) == 11, 10)
+        assert PC.queue(db, today) == {PRINTER: 11}, f"heard {heard}"
+    finally:
+        go.set()
+        meter.stop()

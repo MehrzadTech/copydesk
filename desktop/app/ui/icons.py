@@ -58,6 +58,13 @@ SHAPES = {
         '<line x1="2" x2="22" y1="10" y2="10" />'
         '<path d="M6 14h2" />'
     ),
+    "bulk_cards": (   # id-card-lanyard
+        '<path d="M13.5 8h-3" />'
+        '<path d="m15 2-1 2h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3" />'
+        '<path d="M16.899 22A5 5 0 0 0 7.1 22" />'
+        '<path d="m9 2 3 6" />'
+        '<circle cx="12" cy="15" r="3" />'
+    ),
     "print_inbox": (   # printer
         '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />'
         '<path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6" />'
