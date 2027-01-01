@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .photo_detect import find_card_in_photo
+
 CARD_SIZES_MM = {
     "ID-1": (85.6, 54.0),   # CNIC, SNIC, NICOP, licence, student, bank cards
     "ID-2": (105.0, 74.0),
@@ -25,15 +27,15 @@ class CardResult:
     kind: str                    # ID-1 / ID-2 / ID-3 / custom
     size_mm: tuple[float, float]
     confidence: float            # 0..1
+    turned: int = 0              # quarter turns clockwise given to the photo to make the card upright: 0..3
 
 
 def order_corners(pts: np.ndarray) -> np.ndarray:
     pts = np.asarray(pts, dtype=np.float32).reshape(4, 2)
-    s = pts.sum(axis=1)
-    d = np.diff(pts, axis=1).ravel()
-    tl, br = pts[np.argmin(s)], pts[np.argmax(s)]
-    tr, bl = pts[np.argmin(d)], pts[np.argmax(d)]
-    return np.array([tl, tr, br, bl], dtype=np.float32)
+    # Clockwise round the middle, so a card lying at 45 degrees keeps four different corners.
+    mid = pts - pts.mean(axis=0)
+    pts = pts[np.argsort(np.arctan2(mid[:, 1], mid[:, 0]))]
+    return np.roll(pts, -int(np.argmin(pts.sum(axis=1))), axis=0)
 
 
 def _quad_size(c: np.ndarray) -> tuple[float, float]:
@@ -162,15 +164,44 @@ def round_corners(card: np.ndarray, size_mm: tuple[float, float], radius_mm: flo
 
 
 def flatten(img: np.ndarray, corners: np.ndarray, size_mm: tuple[float, float], dpi: int = 300) -> np.ndarray:
+    return _flatten(img, corners, size_mm, dpi)[0]
+
+
+def _flatten(img: np.ndarray, corners: np.ndarray, size_mm: tuple[float, float], dpi: int) -> tuple[np.ndarray, int]:
+    """The flattened card and the quarter turns (clockwise) it needed to lie on its long side."""
     w_px = int(round(size_mm[0] / 25.4 * dpi))
     h_px = int(round(size_mm[1] / 25.4 * dpi))
     c = order_corners(corners)
     w, h = _quad_size(c)
-    if h > w:  # card photographed in portrait: rotate corner order so the long side is horizontal
+    turned = int((h > w) != (h_px > w_px))
+    if turned:  # card photographed in portrait: rotate corner order so the long side is horizontal
         c = np.array([c[3], c[0], c[1], c[2]], dtype=np.float32)
     dst = np.array([[0, 0], [w_px - 1, 0], [w_px - 1, h_px - 1], [0, h_px - 1]], dtype=np.float32)
     m = cv2.getPerspectiveTransform(c, dst)
-    return cv2.warpPerspective(img, m, (w_px, h_px), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    # Shrinking a large photo in one step loses fine print: average it down first.
+    shrink = min(_quad_size(c)[0] / w_px, _quad_size(c)[1] / h_px)
+    if shrink > 1.5:
+        img = cv2.GaussianBlur(img, (0, 0), 0.35 * shrink)
+    return cv2.warpPerspective(img, m, (w_px, h_px), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE), turned
+
+
+def _face_strength(card: np.ndarray) -> float:
+    """How surely an upright portrait is seen on the card (0 = none)."""
+    global _FACES
+    if _FACES is None:
+        _FACES = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    gray = cv2.cvtColor(card, cv2.COLOR_BGR2GRAY)
+    gray = cv2.resize(gray, None, fx=640 / gray.shape[1], fy=640 / gray.shape[1], interpolation=cv2.INTER_AREA)
+    _, _, weights = _FACES.detectMultiScale3(gray, 1.08, 5, minSize=(50, 50), maxSize=(260, 260), outputRejectLevels=True)
+    return float(np.max(weights)) if len(weights) else 0.0
+
+
+_FACES = None
+
+
+def is_upside_down(card: np.ndarray) -> bool:
+    """True when the portrait on the card stands on its head. Cards without a portrait: False."""
+    return _face_strength(cv2.rotate(card, cv2.ROTATE_180)) > _face_strength(card)
 
 
 def reduce_glare(img: np.ndarray) -> np.ndarray:
@@ -197,34 +228,92 @@ def enhance(img: np.ndarray, grey: bool = False, glare: bool = True) -> np.ndarr
     return img
 
 
+def true_aspect(corners: np.ndarray, photo_w: int, photo_h: int) -> float:
+    """Long side / short side of the real card, with the slant of the photo taken out. A card held at an
+    angle looks shorter than it is; the lens of a usual phone camera tells how much."""
+    c = order_corners(corners).astype(np.float64) - (photo_w / 2, photo_h / 2)
+    c /= 0.75 * max(photo_w, photo_h)  # focal length of a phone's main camera, against the photo's long side
+    m = cv2.getPerspectiveTransform(np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32), c.astype(np.float32))
+    a = float(np.linalg.norm(m[:, 0]) / max(np.linalg.norm(m[:, 1]), 1e-6))
+    return max(a, 1 / a)
+
+
+def size_for(aspect: float) -> tuple[str, tuple[float, float]]:
+    """The card size that goes with a shape. ID-2 and ID-3 have the same shape: the passport page is far more
+    common. A card of any other shape keeps its own proportions at the width of an ID-1 card."""
+    if 1.47 <= aspect <= 1.72:
+        return "ID-1", CARD_SIZES_MM["ID-1"]
+    if 1.35 <= aspect < 1.47:
+        return "ID-3", CARD_SIZES_MM["ID-3"]
+    w = CARD_SIZES_MM["ID-1"][0]
+    return "custom", (w, round(w / aspect, 1))
+
+
+def find_card(img: np.ndarray, kind: str | None = None, custom_mm: tuple[float, float] | None = None
+              ) -> tuple[np.ndarray | None, float]:
+    """Corners of the card in a scan, a photo on a mat, or a phone photo with anything behind it."""
+    if kind == "custom" and custom_mm:
+        sizes = [custom_mm]
+    elif kind in CARD_SIZES_MM:
+        sizes = [CARD_SIZES_MM[kind]]
+    else:
+        sizes = list(CARD_SIZES_MM.values())
+    aspects = [max(s) / min(s) for s in sizes]
+    quick, quick_score = find_card_corners(img)
+    corners, score = find_card_in_photo(img, aspects, [quick] if quick is not None else None)
+    h, w = img.shape[:2]
+    id1 = CARD_SIZES_MM["ID-1"][0] / CARD_SIZES_MM["ID-1"][1]
+    if id1 in aspects and abs(np.log(max(w, h) / min(w, h) / id1)) < 0.02:
+        # The picture has the exact shape of a card: it was cropped before. A small box found in it is
+        # the portrait or the QR code, not the card.
+        if corners is None or cv2.contourArea(corners.astype(np.float32)) < 0.35 * w * h:
+            return np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], np.float32), 0.9
+    if corners is not None:
+        return order_corners(corners), score
+    if quick is not None:  # low contrast, e.g. a white card on a white scanner lid
+        w, h = _quad_size(quick)
+        if min(abs(np.log(max(w, h) / max(min(w, h), 1.0) / a)) for a in aspects) < 0.12:
+            return quick, quick_score
+    return None, 0.0
+
+
 def process_card(img: np.ndarray, kind: str | None = None, dpi: int = 300, grey: bool = False,
-                 custom_mm: tuple[float, float] | None = None, clean: bool = True) -> CardResult:
+                 custom_mm: tuple[float, float] | None = None, clean: bool = True,
+                 corners: np.ndarray | None = None, turned: int | None = None) -> CardResult:
     """Full pipeline: corners → perspective fix → true size → clean-up.
-    clean=False returns the flattened card untouched, for a tone preset chosen on screen."""
-    corners, score = find_card_corners(img)
+    clean=False returns the flattened card untouched, for a tone preset chosen on screen.
+    corners: set by hand on screen, so nothing is searched. turned: how the other side of the same card
+    was turned upright (CardResult.turned), used when this side has no portrait to go by."""
+    if corners is not None:
+        corners, score = order_corners(corners), 1.0
+    else:
+        corners, score = find_card(img, kind, custom_mm)
     if corners is None:
         h, w = img.shape[:2]
         corners = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32)
         found = False
     else:
         found = True
-    w, h = _quad_size(corners)
-    aspect = max(w, h) / max(min(w, h), 1.0)
-    auto_kind, _ = guess_kind(aspect)
     if kind == "custom" and custom_mm:
         size = custom_mm
         k = "custom"
     elif kind in CARD_SIZES_MM:
         size, k = CARD_SIZES_MM[kind], kind
-    elif auto_kind in CARD_SIZES_MM:
-        size, k = CARD_SIZES_MM[auto_kind], auto_kind
+    elif found:
+        k, size = size_for(true_aspect(corners, img.shape[1], img.shape[0]))
     else:
         size, k = CARD_SIZES_MM["ID-1"], "ID-1"
-    flat = flatten(img, corners, size, dpi)
+    flat, turn = _flatten(img, corners, size, dpi)
+    if turned is not None and turned % 2 == turn % 2:
+        flip = turned != turn
+    else:
+        flip = is_upside_down(flat)
+    if flip:
+        flat, turn = cv2.rotate(flat, cv2.ROTATE_180), turn + 2
     out = enhance(flat, grey) if clean else flat
     if found and k != "custom":
         out = round_corners(out, size)
-    return CardResult(out, corners if found else None, found, k, size, score if found else 0.0)
+    return CardResult(out, corners if found else None, found, k, size, score if found else 0.0, turn)
 
 
 def process_many(img: np.ndarray, dpi: int = 300, grey: bool = False, clean: bool = True) -> list[CardResult]:

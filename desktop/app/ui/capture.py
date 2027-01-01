@@ -17,6 +17,7 @@ from ..devices import scanner, webcam
 from ..devices.phone_server import local_ips
 from ..modules.cnic_copy.detect import load_image
 from . import theme as T
+from .responsive import WrapRow
 
 IMAGE_FILTER = "Images (*.jpg *.jpeg *.png *.bmp *.webp *.tif *.tiff)"
 
@@ -96,7 +97,8 @@ class ConnectPhoneDialog(QDialog):
         right.addSpacing(8)
         right.addWidget(T.label("Connected phones", "H2"))
         self.phones = QListWidget()
-        self.phones.setMaximumHeight(130)
+        self.code.setMinimumHeight(70)
+        self.phones.setMaximumHeight(150)
         right.addWidget(self.phones)
         prow = QHBoxLayout()
         prow.addWidget(T.button("Remove selected phone", "ghost", self._remove))
@@ -275,8 +277,7 @@ class CaptureBar(QWidget):
         self.ctx, self.multi = ctx, multi
         self.side = sides[0]
         self.webcam_overlay = webcam_overlay
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay = WrapRow(self, spacing=6)
         self.btn_phone = T.button("📱  Phone", "", self._phone, "Connect the shop phone and send photos")
         self.btn_scan = T.button("🖨  Scanner", "", self._scan, "Scan on the flatbed (WIA)")
         self.btn_cam = T.button("📷  Webcam", "", self._webcam)
@@ -287,7 +288,6 @@ class CaptureBar(QWidget):
             self.btn_scan.hide()
         elif not scanner.available():
             self.btn_scan.setToolTip("Scanner needs Windows with pywin32; use phone, webcam or file.")
-        lay.addStretch(1)
         ctx.phone_file.connect(self._phone_file)
 
     def _emit(self, img, source: str):
@@ -301,8 +301,10 @@ class CaptureBar(QWidget):
         ConnectPhoneDialog(self.ctx, self).show()
 
     def _phone_file(self, path: str, side: str):
-        if not self.isVisible():
-            return
+        if self.isVisible():
+            self.take_phone_file(path, side)
+
+    def take_phone_file(self, path: str, side: str):
         try:
             img = load_image(path)
         except ValueError as e:

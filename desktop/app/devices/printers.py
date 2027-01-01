@@ -24,6 +24,12 @@ def default_printer() -> str:
     return QPrinterInfo.defaultPrinter().printerName()
 
 
+def can_duplex(name: str | None) -> bool:
+    """Whether the printer turns the paper over by itself, as its driver reports."""
+    info = QPrinterInfo.printerInfo(name) if name else QPrinterInfo.defaultPrinter()
+    return not info.isNull() and any(m != QPrinter.DuplexMode.DuplexNone for m in info.supportedDuplexModes())
+
+
 def _printer(name: str | None, colour: bool, duplex: str, copies: int) -> QPrinter:
     pr = QPrinter(QPrinterInfo.printerInfo(name) if name else QPrinterInfo.defaultPrinter(),
                   QPrinter.PrinterMode.HighResolution)
@@ -32,6 +38,7 @@ def _printer(name: str | None, colour: bool, duplex: str, copies: int) -> QPrint
     pr.setFullPage(True)  # no driver margins: we place everything ourselves
     pr.setColorMode(QPrinter.ColorMode.Color if colour else QPrinter.ColorMode.GrayScale)
     pr.setCopyCount(max(1, copies))
+    pr.setCollateCopies(True)  # 1-2, 1-2: otherwise page 1 of the next copy lands on the back of page 1
     pr.setDuplex({"auto_long": QPrinter.DuplexMode.DuplexLongSide,
                   "auto_short": QPrinter.DuplexMode.DuplexShortSide}.get(duplex, QPrinter.DuplexMode.DuplexNone))
     return pr
@@ -60,7 +67,9 @@ def print_pdf(path: Path, printer: str | None = None, colour: bool = True, duple
         for k, i in enumerate(idx):
             pt = doc.pagePointSize(i)
             if k:
-                pr.setPageSize(QPageSize(QSizeF(pt.width(), pt.height()), QPageSize.Unit.Point, "Doc"))
+                # Setting the size again makes Windows drivers start a new sheet, which breaks double-sided.
+                if pt != doc.pagePointSize(idx[k - 1]):
+                    pr.setPageSize(QPageSize(QSizeF(pt.width(), pt.height()), QPageSize.Unit.Point, "Doc"))
                 pr.newPage()
             img = doc.render(i, QSize(int(pt.width() / 72 * dpi), int(pt.height() / 72 * dpi)))
             if not colour:
@@ -71,6 +80,35 @@ def print_pdf(path: Path, printer: str | None = None, colour: bool = True, duple
     finally:
         painter.end()
     return len(idx)
+
+
+def _place_photo(painter: QPainter, page_w: float, page_h: float, res: float, img: QImage, fit_a4: bool = True) -> None:
+    """A photo on its sheet: turned to fill the page, 5 mm margin, proportions kept."""
+    m = 5 / 25.4 * res
+    box = QRectF(m, m, page_w - 2 * m, page_h - 2 * m)
+    if img.width() > img.height() and fit_a4:
+        from PySide6.QtGui import QTransform  # noqa: PLC0415
+        img = img.transformed(QTransform().rotate(90))
+    s = min(box.width() / img.width(), box.height() / img.height())
+    w, h = img.width() * s, img.height() * s
+    painter.drawImage(QRectF(box.x() + (box.width() - w) / 2, box.y() + (box.height() - h) / 2, w, h), img)
+
+
+def _blank_page(w_mm: float, h_mm: float, dpi: float) -> QImage:
+    from PySide6.QtCore import Qt  # noqa: PLC0415
+    page = QImage(max(1, round(_mm(w_mm, dpi))), max(1, round(_mm(h_mm, dpi))), QImage.Format.Format_RGB32)
+    page.fill(Qt.GlobalColor.white)
+    return page
+
+
+def photo_page(img: QImage, dpi: float = 100) -> QImage:
+    """The A4 sheet print_image would print, as a picture for the screen."""
+    page = _blank_page(210, 297, dpi)
+    painter = QPainter(page)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    _place_photo(painter, page.width(), page.height(), dpi, img)
+    painter.end()
+    return page
 
 
 def print_image(path: Path, printer: str | None = None, colour: bool = True, copies: int = 1,
@@ -86,15 +124,7 @@ def print_image(path: Path, printer: str | None = None, colour: bool = True, cop
         raise PrintError("The printer did not start.")
     try:
         page = pr.paperRect(QPrinter.Unit.DevicePixel)
-        res = pr.resolution()
-        m = 5 / 25.4 * res
-        box = QRectF(m, m, page.width() - 2 * m, page.height() - 2 * m)
-        if img.width() > img.height() and fit_a4:
-            from PySide6.QtGui import QTransform  # noqa: PLC0415
-            img = img.transformed(QTransform().rotate(90))
-        s = min(box.width() / img.width(), box.height() / img.height())
-        w, h = img.width() * s, img.height() * s
-        painter.drawImage(QRectF(box.x() + (box.width() - w) / 2, box.y() + (box.height() - h) / 2, w, h), img)
+        _place_photo(painter, page.width(), page.height(), pr.resolution(), img, fit_a4)
     finally:
         painter.end()
     return 1
@@ -126,7 +156,23 @@ OFFICE = {".doc", ".docx", ".rtf", ".odt", ".xls", ".xlsx", ".csv", ".ods", ".pp
 IMAGES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
-def office_to_pdf(path: Path, out_dir: Path) -> Path:
+def _office_script(src: str, dst: str, ext: str, quiet: bool) -> str:
+    """PowerShell that saves an Office file as PDF. quiet is for previews, which open by themselves: macros
+    are off, and a file with a password fails at once instead of waiting for someone to type it."""
+    safe = "{0}.AutomationSecurity=3;" if quiet else ""
+    if ext in (".xls", ".xlsx", ".csv", ".ods"):
+        more = ",[Type]::Missing,'-'" if quiet else ""
+        return (f"$x=New-Object -ComObject Excel.Application;$x.DisplayAlerts=$false;{safe.format('$x')}"
+                f"$b=$x.Workbooks.Open('{src}',0,$true{more});$b.ExportAsFixedFormat(0,'{dst}');$b.Close($false);$x.Quit()")
+    if ext in (".ppt", ".pptx"):
+        return (f"$p=New-Object -ComObject PowerPoint.Application;{safe.format('$p')}"
+                f"$d=$p.Presentations.Open('{src}',$true,$false,$false);$d.SaveAs('{dst}',32);$d.Close();$p.Quit()")
+    alerts, more = ("$w.DisplayAlerts=0;", ",$false,'-'") if quiet else ("", "")
+    return (f"$w=New-Object -ComObject Word.Application;$w.Visible=$false;{alerts}{safe.format('$w')}"
+            f"$d=$w.Documents.Open('{src}',$false,$true{more});$d.ExportAsFixedFormat('{dst}',17);$d.Close($false);$w.Quit()")
+
+
+def office_to_pdf(path: Path, out_dir: Path, quiet: bool = False) -> Path:
     """Word/Excel/PowerPoint to PDF, so a preset's page size and header can be applied.
     Uses Microsoft Office on Windows (through PowerShell), or LibreOffice when it is installed."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -136,15 +182,7 @@ def office_to_pdf(path: Path, out_dir: Path) -> Path:
     flags = 0x08000000 if sys.platform.startswith("win") else 0
     if sys.platform.startswith("win"):
         src, dst = str(path).replace("'", "''"), str(out).replace("'", "''")
-        if ext in (".xls", ".xlsx", ".csv", ".ods"):
-            ps = (f"$x=New-Object -ComObject Excel.Application;$x.DisplayAlerts=$false;"
-                  f"$b=$x.Workbooks.Open('{src}',0,$true);$b.ExportAsFixedFormat(0,'{dst}');$b.Close($false);$x.Quit()")
-        elif ext in (".ppt", ".pptx"):
-            ps = (f"$p=New-Object -ComObject PowerPoint.Application;$d=$p.Presentations.Open('{src}',$true,$false,$false);"
-                  f"$d.SaveAs('{dst}',32);$d.Close();$p.Quit()")
-        else:
-            ps = (f"$w=New-Object -ComObject Word.Application;$w.Visible=$false;"
-                  f"$d=$w.Documents.Open('{src}',$false,$true);$d.ExportAsFixedFormat('{dst}',17);$d.Close($false);$w.Quit()")
+        ps = _office_script(src, dst, ext, quiet)
         try:
             subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
                            timeout=120, creationflags=flags)
@@ -233,6 +271,47 @@ def _source_pages(path: Path, dpi: int, tmp: Path):
     raise PrintError(f"{path.name}: this file type can't be printed with a preset.")
 
 
+def _place_with_preset(painter: QPainter, page: QRectF, res: float, preset: dict, header: dict | None, img: QImage,
+                       wpt: float, hpt: float, k: int) -> None:
+    """Paints page k of a file on its sheet with the preset's margins, fit, colour and header."""
+    from ..modules import doc_presets as DP  # noqa: PLC0415
+    m = _mm(preset["margin_mm"], res)
+    use_header = bool(header) and preset.get("header", "none") != "none" and DP.has_header(header)
+    if not preset["colour"]:
+        img = img.convertToFormat(QImage.Format.Format_Grayscale8)
+    area = QRectF(page.left() + m, page.top() + m, page.width() - 2 * m, page.height() - 2 * m)
+    head_here = use_header and (preset["header"] == "all" or k == 0)
+    if head_here:
+        hb = QRectF(area.left(), area.top(), area.width(), _mm(header.get("height_mm", 28), res))
+        if preset.get("header_mode") == "shrink":
+            gap = _mm(3, res)
+            area = QRectF(area.left(), hb.bottom() + gap, area.width(), area.height() - hb.height() - gap)
+    if preset["fit"] == "actual":
+        w, h = _mm(wpt / 72 * 25.4, res), _mm(hpt / 72 * 25.4, res)
+        s = min(1.0, area.width() / w, area.height() / h)
+    else:
+        w, h = img.width(), img.height()
+        s = min(area.width() / w, area.height() / h)
+    dw, dh = w * s, h * s
+    painter.drawImage(QRectF(area.left() + (area.width() - dw) / 2, area.top(), dw, dh), img)
+    if head_here:
+        if preset.get("header_mode") == "overlay":
+            from PySide6.QtCore import Qt  # noqa: PLC0415
+            painter.fillRect(hb, Qt.GlobalColor.white)
+        paint_header(painter, hb, header, res)
+
+
+def preset_page(img: QImage, wpt: float, hpt: float, k: int, preset: dict, header: dict | None, dpi: float = 100) -> QImage:
+    """One sheet as the preset would print it, as a picture for the screen."""
+    from ..modules import doc_presets as DP  # noqa: PLC0415
+    page = _blank_page(*DP.page_mm(preset), dpi)
+    painter = QPainter(page)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    _place_with_preset(painter, QRectF(page.rect()), dpi, preset, header, img, wpt, hpt, k)
+    painter.end()
+    return page
+
+
 def paint_with_preset(device, path: Path, preset: dict, header: dict | None, tmp: Path, dpi: int = 200) -> int:
     """Paints the file onto a QPrinter or QPdfWriter with the preset's page, margins, fit and header."""
     from ..modules import doc_presets as DP  # noqa: PLC0415
@@ -244,8 +323,6 @@ def paint_with_preset(device, path: Path, preset: dict, header: dict | None, tmp
         device.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
     res = float(device.resolution())
     page = QRectF(0, 0, _mm(w_mm, res), _mm(h_mm, res))
-    m = _mm(preset["margin_mm"], res)
-    use_header = bool(header) and preset.get("header", "none") != "none" and DP.has_header(header)
     painter = QPainter()
     n = 0
     try:
@@ -255,28 +332,7 @@ def paint_with_preset(device, path: Path, preset: dict, header: dict | None, tmp
                     raise PrintError("The printer did not start. Check it is on and not paused.")
             else:
                 device.newPage()
-            if not preset["colour"]:
-                img = img.convertToFormat(QImage.Format.Format_Grayscale8)
-            area = QRectF(page.left() + m, page.top() + m, page.width() - 2 * m, page.height() - 2 * m)
-            head_here = use_header and (preset["header"] == "all" or k == 0)
-            if head_here:
-                hb = QRectF(area.left(), area.top(), area.width(), _mm(header.get("height_mm", 28), res))
-                if preset.get("header_mode") == "shrink":
-                    gap = _mm(3, res)
-                    area = QRectF(area.left(), hb.bottom() + gap, area.width(), area.height() - hb.height() - gap)
-            if preset["fit"] == "actual":
-                w, h = _mm(wpt / 72 * 25.4, res), _mm(hpt / 72 * 25.4, res)
-                s = min(1.0, area.width() / w, area.height() / h)
-            else:
-                w, h = img.width(), img.height()
-                s = min(area.width() / w, area.height() / h)
-            dw, dh = w * s, h * s
-            painter.drawImage(QRectF(area.left() + (area.width() - dw) / 2, area.top(), dw, dh), img)
-            if head_here:
-                if preset.get("header_mode") == "overlay":
-                    from PySide6.QtCore import Qt  # noqa: PLC0415
-                    painter.fillRect(hb, Qt.GlobalColor.white)
-                paint_header(painter, hb, header, res)
+            _place_with_preset(painter, page, res, preset, header, img, wpt, hpt, k)
             n += 1
     finally:
         if painter.isActive():

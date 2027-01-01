@@ -11,7 +11,7 @@ map for it. Everything here follows the product plan of 25 December 2026.
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ Desktop shell (PySide6)                                                      │
-│  Setup wizard → PIN sign-in → Main window (sidebar + stacked screens)        │
+│  Setup wizard → PIN sign-in → Main window (home grid + stacked screens)      │
 │  Counter · ID copy · Passport photo · Portal presets · Scan to PDF ·         │
 │  PVC copy · Print inbox · Forms · Urdu pad · Ledger · Cash close · Settings  │
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -164,7 +164,7 @@ First run ─► Setup wizard
 Every start ─► Licence check ─► PIN sign-in (staff picker + PIN pad)
                                      │
                                      ▼
- ┌──────────── Main window: sidebar ─────────────────────────────────────────┐
+ ┌──────────── Main window: home grid ────────────────────────────────────────┐
  │ Counter (home): token queue | module tiles + today's cash | job ticket   │
  │   New token → module → result adds a ticket line → Take payment          │
  │   → paid / udhaar → Mark ready → Delivered → print ticket with consent    │

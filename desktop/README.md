@@ -79,13 +79,21 @@ first check-in once you add that key's public half to the Worker's `TRUSTED_KEYS
 * **Counter** — token queue, job tiles, today's cash, and the job ticket (add items, take
   cash/JazzCash/Easypaisa/Raast/bank payment, move the rest to udhaar, ready, delivered,
   print ticket with the consent line, delete files now).
-* **ID copy** — capture front and back (phone QR, scanner, webcam or file); edges are found,
-  perspective fixed and the card cropped to 85.6 × 54 mm (ID-1), 105 × 74 or 125 × 88 mm.
-  Up to 10 cards per side; backs are placed at 210 − x − w so they land behind the fronts;
+* **ID copy** — capture front and back (phone QR, scanner, webcam or file); the card is
+  found in a scan or an ordinary phone photo (in a hand, on a busy table), perspective fixed,
+  turned upright by its portrait and cropped to its true size: 85.6 × 54 mm (ID-1), 105 × 74,
+  125 × 88 mm, or its own proportions. **Set corners by hand** covers the photos it can't read.
+  Type any number of copies: both sides on one page (five copies a sheet) or double-sided (ten a
+  sheet, with the matching sides exactly behind each other), going on to more sheets when needed. A printer that can't turn the paper prints one side,
+  waits for the paper to be turned, then prints the other;
   optional "For … only, date" stamp; Print, PDF or editable .docx. Print the calibration
   sheet once per printer and enter the offsets in Settings.
-* **Passport photo** — face guide with checks (no face, tilt, shadow, eyes), white
-  background, nudge/zoom, 35 × 45 mm and other sizes, sheets of 4/6/8/12 on A4, 4×6 or 5×7.
+* **Passport photo** — face guide with checks (no face, tilt, turned head, shadow, small or cut-off
+  head, open mouth), sideways photos turned upright, uneven light corrected, plain background in seven
+  colours, eight real coats to put on (movable), optional black border, nudge/zoom. 35 × 45 mm by
+  default, then the other sizes used in Pakistan, visa sizes or any size typed in; sheets on A4, 4×6
+  or 5×7 with a preview. Works offline with the small models in `assets/models`; a portal upload gets
+  the photo without the border.
 * **Portal presets** — pick the portal, then size each item to its pixel and KB limit;
   files are named and saved in the token folder. Preset limits ship as examples marked
   "check" until confirmed in an update pack; a custom size is always available.

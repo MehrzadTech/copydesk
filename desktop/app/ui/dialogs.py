@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDia
                                QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QPushButton, QRadioButton, QSpinBox, QVBoxLayout, QWidget)
 
+from ..i18n import tr
 from ..modules.bills import counter as C
 from . import theme as T
 
@@ -29,8 +30,8 @@ class PinPad(QWidget):
         keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK"]
         for i, k in enumerate(keys):
             b = QPushButton(k)
-            b.setMinimumSize(72, 52)
-            b.setStyleSheet("font-size: 18px; font-weight: 600;")
+            b.setMinimumSize(80, 58)
+            b.setStyleSheet("font-size: 22px; font-weight: 600;")
             if k == "OK":
                 b.setProperty("kind", "primary")
                 b.clicked.connect(lambda: self.submitted.emit(self.edit.text()))
@@ -155,7 +156,7 @@ class PaymentDialog(QDialog):
         self.amount.setDecimals(0)
         self.amount.setPrefix("Rs ")
         self.amount.setValue(due)
-        self.amount.setStyleSheet("font-size: 18px;")
+        self.amount.setStyleSheet("font-size: 22px;")
         lay.addWidget(T.label("Amount received"))
         lay.addWidget(self.amount)
         row = QHBoxLayout()
@@ -220,7 +221,7 @@ class PrintOptions(QDialog):
     """Printer, copies, colour, duplex. Values in .result_opts after accept."""
 
     def __init__(self, ctx, parent=None, duplex: bool = False, colour: bool = True, title: str = "Print",
-                 service: str = "bw_print"):
+                 service: str = "bw_print", ask_copies: bool = True):
         super().__init__(parent)
         from ..devices import printers  # noqa: PLC0415
         from ..modules import rates as R  # noqa: PLC0415
@@ -236,6 +237,7 @@ class PrintOptions(QDialog):
         if default in names:
             self.printer.setCurrentText(default)
         self.names = names
+        self.can_duplex = printers.can_duplex
         self.copies = QSpinBox()
         self.copies.setRange(1, 99)
         self.colour = QCheckBox("Colour")
@@ -244,20 +246,36 @@ class PrintOptions(QDialog):
         self._papers()
         self.colour.toggled.connect(self._colour_changed)
         self.duplex = QComboBox()
-        self.duplex.addItems(["Use printer profile", "Single-sided"])
-        self.duplex.setEnabled(duplex)
+        for k, v in (("auto_long", "Automatic, long edge"), ("auto_short", "Automatic, short edge"),
+                     ("manual_flip", "Turn the paper by hand"), ("none", "Single-sided")):
+            self.duplex.addItem(tr(v), k)
+        self.duplex_note = T.label("", "Muted", wrap=True)
+        self.two_sided = duplex
         lay.addRow("Printer", self.printer)
-        lay.addRow("Copies", self.copies)
+        if ask_copies:  # otherwise the screen has its own number of copies
+            lay.addRow("Copies", self.copies)
         lay.addRow("", self.colour)
         lay.addRow("Paper", self.paper)
         if duplex:
             lay.addRow("Double-sided", self.duplex)
+            lay.addRow("", self.duplex_note)
+            self.printer.currentTextChanged.connect(self._printer_changed)
+            self._printer_changed()
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.button(QDialogButtonBox.StandardButton.Ok).setText("Print")
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addRow(bb)
         self.has_printer = bool(names)
+
+    def _printer_changed(self, *_):
+        """The printer's saved way of doing two sides; by hand when it can't turn the paper itself."""
+        name = self.printer.currentText() if self.names else ""
+        mode = self.ctx.db.printer_profile(name)["duplex_mode"]
+        by_hand = bool(name) and mode != "manual_flip" and not self.can_duplex(name)
+        self.duplex.setCurrentIndex(self.duplex.findData("manual_flip" if by_hand else mode))
+        self.duplex_note.setText(tr("This printer can't turn the paper by itself. Fronts print first, then you put the "
+                                    "paper back for the other side.") if by_hand else "")
 
     def _base(self) -> str:
         if self.service in ("bw_print", "colour_print"):
@@ -289,10 +307,31 @@ class PrintOptions(QDialog):
     def opts(self) -> dict:
         name = self.printer.currentText() if self.has_printer else None
         prof = self.ctx.db.printer_profile(name or "")
-        mode = prof["duplex_mode"] if self.duplex.currentIndex() == 0 else "none"
+        mode = self.duplex.currentData() if self.two_sided else prof["duplex_mode"]
         return {"printer": name, "copies": self.copies.value(), "colour": self.colour.isChecked(),
                 "duplex": mode, "offset_x": prof["offset_x_mm"], "offset_y": prof["offset_y_mm"],
                 "paper": self.paper.currentData() or ""}
+
+
+def print_two_sided(parent, pdf, printer, colour: bool, mode: str, copies: int = 1,
+                    pages: list[int] | None = None) -> bool:
+    """Print a PDF whose pages go front, back, front, back. Without automatic duplex, each sheet's first
+    side is printed, the operator turns the paper, and the second side follows. False if stopped halfway."""
+    from ..devices import printers  # noqa: PLC0415
+    if mode != "manual_flip":
+        printers.print_pdf(pdf, printer, colour, mode, copies, pages=pages)
+        return True
+    if pages is None:
+        from pypdf import PdfReader  # noqa: PLC0415
+        pages = list(range(len(PdfReader(str(pdf)).pages)))
+    for i in range(0, len(pages), 2):
+        printers.print_pdf(pdf, printer, colour, "none", copies, pages=[pages[i]])
+        if i + 1 < len(pages):
+            if not T.ask(parent, "The first side is printing. When it has finished, turn the paper over along its LONG "
+                                 "edge and put it back in the tray.\n\nPrint the second side now?"):
+                return False
+            printers.print_pdf(pdf, printer, colour, "none", copies, pages=[pages[i + 1]])
+    return True
 
 
 def text_prompt(parent, title: str, label: str, value: str = "") -> str | None:

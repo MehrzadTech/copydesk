@@ -7,11 +7,12 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QHBoxLayout, QLabel, QScrollArea, QSlider, QToolButton,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QHBoxLayout, QLabel, QSizePolicy, QSlider, QToolButton,
                                QVBoxLayout, QWidget)
 
 from ..modules import tone
 from . import theme as T
+from .responsive import AutoGrid, WrapRow
 
 THUMB = QSize(118, 80)
 
@@ -33,46 +34,35 @@ class TonePicker(QWidget):
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        top = QHBoxLayout()
+        top = WrapRow()
         self.hint = T.label("Capture a picture to see each correction on it.", "Muted", wrap=True)
-        top.addWidget(self.hint, 1)
+        top.addWidget(self.hint, 1, 220)
         self.auto = QCheckBox("Suggest for each new picture")
         self.auto.setChecked(True if ctx is None else ctx.db.get(f"tone_{kind}_auto", "1") == "1")
         self.auto.toggled.connect(self._auto_toggled)
         top.addWidget(self.auto)
         lay.addLayout(top)
 
-        row = QWidget()
-        rl = QHBoxLayout(row)
-        rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(6)
+        rl = AutoGrid(cell=THUMB.width() + 14, spacing=6)   # every correction in view, no sideways scrolling
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.buttons: dict[str, QToolButton] = {}
         for p in self.presets:
             b = QToolButton()
-            b.setText(p.name)
+            b.setText(T._tr(p.name).replace("&", "&&"))
             b.setToolTip(p.hint)
             b.setCheckable(True)
             b.setIconSize(THUMB)
             b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-            b.setFixedWidth(THUMB.width() + 14)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             b.setStyleSheet("QToolButton { background: white; border: 1px solid #DDE2EC; border-radius: 8px; "
-                            "padding: 4px; font-size: 11px; } QToolButton:checked { border: 2px solid #2447A8; "
+                            "padding: 7px 4px; font-size: 13px; } QToolButton:checked { border: 2px solid #2447A8; "
                             "background: #E6EEFF; font-weight: 600; }")
             b.clicked.connect(lambda _=False, pid=p.id: self._pick(pid, by_hand=True))
             self.group.addButton(b)
             self.buttons[p.id] = b
             rl.addWidget(b)
-        rl.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setWidget(row)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFixedHeight(THUMB.height() + 58)
-        lay.addWidget(scroll)
+        lay.addLayout(rl)
 
         sl = QHBoxLayout()
         sl.addWidget(QLabel("Strength"))
@@ -82,7 +72,7 @@ class TonePicker(QWidget):
         self.slider.sliderReleased.connect(self._strength)
         self.slider.valueChanged.connect(lambda v: self.pct.setText(f"{v}%"))
         self.pct = QLabel("100%")
-        self.pct.setFixedWidth(40)
+        self.pct.setFixedWidth(48)
         sl.addWidget(self.slider, 1)
         sl.addWidget(self.pct)
         lay.addLayout(sl)
