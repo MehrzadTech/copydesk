@@ -39,6 +39,7 @@ class AppContext(QObject):
         self.staff = None
         self._job_id = 0
         self._phone: PhoneServer | None = None
+        self._meter = None
         self._cloud_busy = False
         self.cloud_done.connect(self._after_cloud)
         self.cloud_activated.connect(self._after_cloud)
@@ -193,6 +194,15 @@ class AppContext(QObject):
         name = self.db.get("pc_name") or socket.gethostname()
         return {"name": name, "shop": shop["name"] if shop else ""}
 
+    def start_page_meter(self) -> None:
+        """Counts the pages this PC prints, for the missed billing check (Windows only)."""
+        from ..devices.page_meter import PageMeter  # noqa: PLC0415
+        if self._meter is None:
+            self._meter = PageMeter(self.db)
+            self._meter.start()
+
     def shutdown(self) -> None:
+        if self._meter:
+            self._meter.stop()   # before its database closes
         if self._phone:
             self._phone.stop()

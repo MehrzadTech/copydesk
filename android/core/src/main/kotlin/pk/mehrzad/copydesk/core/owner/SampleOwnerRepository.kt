@@ -32,6 +32,8 @@ class SampleOwnerRepository : OwnerRepository {
             udhaarTotal = 9_640,
             closed = false,
             counted = null,
+            printed = 64,
+            printedBilled = 49,
         )
         val udhaar = listOf(
             UdhaarBalance("Govt. Boys School office", 4_200, today.minusDays(1)),

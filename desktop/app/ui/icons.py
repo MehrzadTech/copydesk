@@ -159,6 +159,15 @@ SHAPES = {
     "open": (   # folder-open
         '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />'
     ),
+    "school_paper": (   # graduation-cap
+        '<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" />'
+        '<path d="M22 10v6" />'
+        '<path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />'
+    ),
+    "savings": (   # clock
+        '<circle cx="12" cy="12" r="10" />'
+        '<path d="M12 6v6l4 2" />'
+    ),
     "phone": (   # smartphone
         '<rect x="6" y="2" width="12" height="20" rx="2" ry="2" />'
         '<path d="M12 18h.01" />'

@@ -11,6 +11,8 @@ from PySide6.QtCore import QRectF, QSize, QSizeF
 from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter
 from PySide6.QtPrintSupport import QPrinter, QPrinterInfo
 
+from . import page_meter
+
 
 class PrintError(Exception):
     pass
@@ -30,11 +32,13 @@ def can_duplex(name: str | None) -> bool:
     return not info.isNull() and any(m != QPrinter.DuplexMode.DuplexNone for m in info.supportedDuplexModes())
 
 
-def _printer(name: str | None, colour: bool, duplex: str, copies: int) -> QPrinter:
+def _printer(name: str | None, colour: bool, duplex: str, copies: int, count: int | None = None) -> QPrinter:
     pr = QPrinter(QPrinterInfo.printerInfo(name) if name else QPrinterInfo.defaultPrinter(),
                   QPrinter.PrinterMode.HighResolution)
     if not pr.isValid():
         raise PrintError("No printer is set up on this PC. Add one in Windows settings, or save the PDF.")
+    if count is not None:
+        pr.setDocName(page_meter.tag(count))   # the page count check reads this back
     pr.setFullPage(True)  # no driver margins: we place everything ourselves
     pr.setColorMode(QPrinter.ColorMode.Color if colour else QPrinter.ColorMode.GrayScale)
     pr.setCopyCount(max(1, copies))
@@ -45,8 +49,9 @@ def _printer(name: str | None, colour: bool, duplex: str, copies: int) -> QPrint
 
 
 def print_pdf(path: Path, printer: str | None = None, colour: bool = True, duplex: str = "none",
-              copies: int = 1, pages: list[int] | None = None, dpi: int = 300) -> int:
-    """Render each PDF page at `dpi` and paint it over the whole sheet at 100 %. Returns pages sent."""
+              copies: int = 1, pages: list[int] | None = None, dpi: int = 300, count: int | None = None) -> int:
+    """Render each PDF page at `dpi` and paint it over the whole sheet at 100 %. Returns pages sent.
+    count: how many of them need a bill, when that isn't all of them (see modules/print_check.py)."""
     from PySide6.QtPdf import QPdfDocument  # noqa: PLC0415
     doc = QPdfDocument()
     err = doc.load(str(path))
@@ -56,7 +61,7 @@ def print_pdf(path: Path, printer: str | None = None, colour: bool = True, duple
     idx = [i for i in (pages if pages is not None else range(n)) if 0 <= i < n]
     if not idx:
         return 0
-    pr = _printer(printer, colour, duplex, copies)
+    pr = _printer(printer, colour, duplex, copies, len(idx) * max(1, copies) if count is None else count)
     first = doc.pagePointSize(idx[0])
     pr.setPageSize(QPageSize(QSizeF(first.width(), first.height()), QPageSize.Unit.Point, "Doc"))
     pr.setPageOrientation(QPageLayout.Orientation.Portrait)
@@ -117,7 +122,7 @@ def print_image(path: Path, printer: str | None = None, colour: bool = True, cop
     img = QImage(str(path))
     if img.isNull():
         raise PrintError(f"Cannot open {path.name}")
-    pr = _printer(printer, colour, "none", copies)
+    pr = _printer(printer, colour, "none", copies, max(1, copies))
     pr.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
     painter = QPainter()
     if not painter.begin(pr):

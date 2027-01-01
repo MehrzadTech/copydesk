@@ -45,7 +45,7 @@ For the Play Store, make a release build signed with your own upload key
 1. Open the app: welcome pages, then **Login with Google** (the shop owner's account). "Try with
    sample data" shows owner mode with made-up numbers; "Use this phone only as the shop camera"
    skips sign-in.
-2. Home shows **Connect to Desktop** and every module: ID card, Document pages, Passport photo,
+2. Home shows **Connect to Desktop** and every module in a grid (three in a row): ID card, Document pages, Passport photo,
    Send queue, Owner dashboard, Settings and account.
 3. On the PC (desktop v0.3): press **Connect phone** at the top right. On the phone: Connect to
    Desktop, then either scan the QR, or **Find PC on this Wi-Fi**, pick the PC and type its

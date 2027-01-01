@@ -338,6 +338,8 @@ object SnapshotParser {
             udhaarTotal = t.long("udhaar_total"),
             closed = t.bool("closed"),
             counted = t.longOrNull("counted"),
+            printed = t.longOrNull("printed")?.toInt(),
+            printedBilled = t.longOrNull("printed_billed")?.toInt(),
         )
         val jobs = o.arr("tokens")?.map { e ->
             val j = e.asJsonObject

@@ -210,6 +210,17 @@ CREATE TABLE IF NOT EXISTS archive_file (
 );
 CREATE INDEX IF NOT EXISTS archive_file_job ON archive_file(job_id);
 
+-- School papers typed at the counter, kept so a teacher can come back for changes or the next term.
+CREATE TABLE IF NOT EXISTS school_paper (
+    id INTEGER PRIMARY KEY,
+    school TEXT NOT NULL DEFAULT '',
+    class TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    exam TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Printer page counters read at the start and end of the day, against the pages billed.
 CREATE TABLE IF NOT EXISTS printer_count (
     id INTEGER PRIMARY KEY,
@@ -221,6 +232,19 @@ CREATE TABLE IF NOT EXISTS printer_count (
     updated_at TEXT NOT NULL,
     UNIQUE (day, printer)
 );
+
+-- Pages each print job sent to this PC's printers, read from the Windows print queue. Never the document's name.
+CREATE TABLE IF NOT EXISTS print_log (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL,
+    at TEXT NOT NULL,
+    printer TEXT NOT NULL,
+    job_no INTEGER NOT NULL,
+    submitted TEXT NOT NULL,
+    pages INTEGER NOT NULL,
+    UNIQUE (printer, job_no, submitted)
+);
+CREATE INDEX IF NOT EXISTS print_log_day ON print_log(day);
 
 -- Optional: the shop's own expenses, for monthly profit (Main PC only).
 CREATE TABLE IF NOT EXISTS expense (
