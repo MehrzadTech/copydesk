@@ -150,12 +150,13 @@ class Photos:
         if big > 1600:
             img = cv2.resize(img, None, fx=1600 / big, fy=1600 / big, interpolation=cv2.INTER_AREA)
         info = P.detect_face(img)
-        mask = None
+        person = None
         if info.box:
             img, info = P.straighten(img, info)
             if white:
-                mask = P.person_mask(img, info)
-        pic = P.crop_to_spec(img, info, PHOTO, PHOTO_DPI, mask=mask, colour=(255, 255, 255) if mask is not None else None)
+                person = P.find_person(img, info)
+        pic = P.crop_to_spec(img, info, PHOTO, PHOTO_DPI, person=person,
+                             colour=(255, 255, 255) if person is not None else None)
         ok, buf = cv2.imencode(".jpg", pic, [cv2.IMWRITE_JPEG_QUALITY, 93])
         return (buf.tobytes(), "" if info.box else "no face") if ok else (None, "unreadable")
 
