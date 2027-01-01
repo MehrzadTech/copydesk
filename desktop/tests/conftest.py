@@ -95,23 +95,6 @@ def _close_windows():
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-@pytest.fixture(autouse=True)
-def _close_windows():
-    """Windows left by a test are deleted. Otherwise every later style change repaints all of them, each
-    test is slower than the one before, and the whole run stalls."""
-    yield
-    if "PySide6.QtWidgets" not in sys.modules:
-        return
-    from PySide6.QtCore import QCoreApplication, QEvent
-    from PySide6.QtWidgets import QApplication
-    if QApplication.instance():
-        for w in QApplication.topLevelWidgets():
-            if w.parent() is None:
-                w.hide()
-                w.deleteLater()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-
-
 @pytest.fixture
 def window(home, issuer, qapp, monkeypatch):
     from app.licence.licence import LicenceService
